@@ -1,0 +1,87 @@
+# Game Link（鸽链）中继服务端 systemd unit 示例（Linux）。
+#
+# 安装步骤（示例，按发行版调整）：
+#   1. 创建专用用户与目录：
+#        sudo useradd --system --home-dir /var/lib/gamelink --shell /usr/sbin/nologin gamelink
+#        sudo install -d -o gamelink -g gamelink -m 0700 /var/lib/gamelink
+#        sudo install -d -o root -g gamelink -m 0750 /etc/gamelink /etc/gamelink/certs
+#   2. 安装二进制与 unit：
+#        sudo install -m 0755 gamelink-server /usr/local/bin/gamelink-server
+#        sudo install -m 0644 deploy/gamelink-server.service /etc/systemd/system/gamelink-server.service
+#   3. 以 gamelink 用户初始化（生成配置/证书/建房密钥；建房密钥只显示一次，请离线保存）：
+#        sudo -u gamelink /usr/local/bin/gamelink-server init \
+#          --config /etc/gamelink/server.json \
+#          --cert /etc/gamelink/certs/server.crt.pem \
+#          --key /etc/gamelink/certs/server.key.pem \
+#          --state /var/lib/gamelink/state.json \
+#          --listen 0.0.0.0:443
+#      （推荐直接以 gamelink 用户执行 init：新建的配置/证书/私钥天然属于 gamelink，无需 chown。
+#        若以 root 执行首次 init：新建文件属主为 root，请做一次性收尾，例如
+#          chown gamelink:gamelink /etc/gamelink/certs/server.key.pem && chmod 0600 …
+#          chown root:gamelink /etc/gamelink/server.json /etc/gamelink/certs/server.crt.pem && chmod 0640/0644 …
+#        或按需改为 gamelink:gamelink；分组配置 root:gamelink + 0640 为可选加固。）
+#        之后以 root（或文件属主）执行 --force / --rotate-host-key 覆盖已有文件时：保留原权限位，
+#        并在 Unix 上把新文件属主/属组保留为原文件（如 root:gamelink 的配置仍为 root:gamelink、
+#        gamelink:gamelink 的私钥仍为 gamelink:gamelink），无需再手工 chown。
+#        若属主无法保留（例如非属主且非 root 执行，或原文件属主本身就是 root:root 导致服务用户
+#        不可读）：命令报错退出（exit 1）且不替换原文件；先修正属主/权限（或改用 gamelink 用户
+#        执行）后重试。新建文件（首次 init）属主始终为执行者；Windows 不保留 POSIX 属主语义。
+#   4. 启动与查看：
+#        sudo systemctl daemon-reload
+#        sudo systemctl enable --now gamelink-server
+#        systemctl status gamelink-server
+#        journalctl -u gamelink-server -f
+#
+# 说明：
+#  - 服务以非 root 用户 gamelink 运行；绑定 443/udp（<1024）依赖 AmbientCapabilities=CAP_NET_BIND_SERVICE
+#    与 CapabilityBoundingSet=CAP_NET_BIND_SERVICE。若改用高位端口（如 --listen 0.0.0.0:8443 并配合
+#    防火墙/端口转发），可删除这两行并保持 CapabilityBoundingSet 为空（默认无任何 capability）。
+#  - state_file 必须是服务用户可写路径：StateDirectory=gamelink 会创建 /var/lib/gamelink（0700，属 gamelink），
+#    示例配置 deploy/server.example.json 使用 /var/lib/gamelink/state.json。
+#  - ProtectSystem=strict 使 /etc/gamelink 只读；只有 /var/lib/gamelink 可写（ReadWritePaths）。
+#  - 日志走 stderr → journald；不记录载荷、密钥或签名。
+#  - SIGTERM 触发优雅停机：停止接新连接，向已认证会话发 EVENT_GOING_AWAY 后关闭并落盘，退出码 0；
+#    TimeoutStopSec 内未完成则由 systemd 追加 SIGKILL。
+
+[Unit]
+Description=Game Link Relay (QUIC/TLS relay server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=gamelink
+Group=gamelink
+ExecStart=/usr/local/bin/gamelink-server run --config /etc/gamelink/server.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# 非 root 绑定 443/udp 所需的最小能力集合（高位端口部署可移除）。
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# ---- 沙箱与权限加固 ----
+NoNewPrivileges=true
+UMask=0077
+StateDirectory=gamelink
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/gamelink
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

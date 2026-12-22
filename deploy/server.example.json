@@ -1,0 +1,35 @@
+{
+  "_comment": "Game Link 服务端 systemd 部署示例配置（占位符）。请勿直接使用：先按 deploy/gamelink-server.service 头部步骤运行 gamelink-server init 生成真实配置（会写入真实 host_public_key 与证书路径）。本文件仅用于说明字段与路径布局。",
+  "version": 1,
+  "listen": "0.0.0.0:443",
+  "server_name": "Game Link Relay",
+  "cert_file": "/etc/gamelink/certs/server.crt.pem",
+  "key_file": "/etc/gamelink/certs/server.key.pem",
+  "host_public_key": "<由 gamelink-server init 写入的 64 位 hex 房主公钥；绝不要在此填建房密钥明文>",
+  "state_file": "/var/lib/gamelink/state.json",
+  "max_connections": 256,
+  "limits": {
+    "max_rooms": 16,
+    "max_services_per_room": 32,
+    "max_members_per_room": 32,
+    "max_relay_streams_per_conn": 128,
+    "max_relay_streams_per_host": 1024,
+    "max_udp_flows_per_conn": 64,
+    "max_udp_routes_per_host": 2048,
+    "max_control_payload": 65536,
+    "max_datagram_size": 1200,
+    "udp_flow_idle_seconds": 60
+  },
+  "rate_limits": {
+    "max_connections_per_ip": 32,
+    "connection_attempts_per_second_per_ip": 20,
+    "auth_failures_per_minute_per_ip": 10,
+    "join_attempts_per_minute_per_ip": 20,
+    "control_requests_per_second_per_conn": 50,
+    "relay_opens_per_second_per_conn": 50,
+    "datagrams_per_second_per_conn": 1000,
+    "datagrams_per_second_per_room": 5000,
+    "relay_bytes_per_second_per_room": 33554432
+  },
+  "log_level": "info"
+}

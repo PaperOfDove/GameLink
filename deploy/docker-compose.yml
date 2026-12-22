@@ -1,0 +1,65 @@
+# Game Link（鸽链）中继服务端 —— Docker Compose 部署示例（Linux 推荐）。
+#
+# 准备（一次性）：
+#   mkdir -p data
+#   sudo chown -R 65532:65532 data
+#   docker compose build
+#   docker compose run --rm gamelink-server init
+#     ↑ stdout 会显示一次建房密钥 glhost_… 与证书指纹；请立即妥善保存建房密钥。
+#       （init 在卷内自动创建 certs/ 并写入 server.json 与 certs/server.crt.pem、certs/server.key.pem；
+#        data/state.json 不在此刻创建，而是在服务端首次需要保存房间/成员状态时才生成。
+#        容器内以 uid/gid 65532 运行：新建文件归 65532；之后再次运行 init --force / init --rotate-host-key
+#        覆盖已有文件时保留其属主/属组/权限位，无需再次 chown。若卷内已有文件属主不是 65532 且容器进程
+#        无权 chown，命令会报错退出（exit 1）且不替换原文件：先修正宿主目录属主后重试。）
+#   docker compose up -d
+#
+# 说明：
+#  - 使用 host 网络（Linux）：避免 Docker 的 iptables DNAT 绕过 UFW/firewalld 对 INPUT 的过滤，
+#    也避免 docker-proxy（userland-proxy）转发后服务端只看到网桥地址、丢失真实客户端 IP
+#    （按 IP 的连接/认证失败/加入限速与日志均依赖真实源 IP）。
+#    host 网络下不要再写 ports: 映射；服务直接监听宿主机 cfg.listen（默认 0.0.0.0:443/udp）。
+#  - 非 root（65532:65532）在 host 网络下绑定 443/udp 需要 NET_BIND_SERVICE 能力：
+#    这里用 cap_drop: [ALL] + cap_add: [NET_BIND_SERVICE] 仅保留这一项。
+#    替代方案 A：容器内改为高位端口（command: ["run", "--listen", "0.0.0.0:8443"]）并去掉 cap_add，
+#    同时在宿主机用 nftables/iptables 把 443/udp 重定向到 8443（注意保留真实源 IP，不要用 DNAT 到
+#    非本机地址；可用 TPROXY/REDIRECT 视环境评估），或
+#    替代方案 B：宿主 sysctl net.ipv4.ip_unprivileged_port_start=0（影响宿主机所有进程，需评估）。
+#  - 若宿主机启用了 Docker 的 userland-proxy 且无法使用 host 网络，请至少设置
+#    `sysctls: net.ipv4.ip_unprivileged_port_start=0` 并接受源 IP 变为网桥地址（不推荐：按 IP 限速失效）。
+#  - 只读根文件系统：read_only: true；唯一可写卷是 ./data -> /var/lib/gamelink；/tmp 为小容量 tmpfs。
+
+services:
+  gamelink-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: gamelink-server:local
+    container_name: gamelink-server
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - "no-new-privileges:true"
+    tmpfs:
+      - /tmp:size=1m,mode=1777
+    volumes:
+      # 宿主目录须对 uid/gid 65532 可写（chown -R 65532:65532 deploy/data）。
+      # 容器内同时包含 server.json、certs/ 与 data/state.json。
+      - ./data:/var/lib/gamelink
+    # 等同 Dockerfile CMD；如需覆盖监听地址可加 --listen 0.0.0.0:8443（同时移除 cap_add）。
+    command: ["run"]
+    healthcheck:
+      # exec 形式（distroless 无 shell）：默认读取 /var/lib/gamelink/server.json。
+      test: ["CMD", "/usr/local/bin/gamelink-server", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    # 可按宿主资源追加加固，例如：
+    # pids_limit: 256
+    # mem_limit: 256m

@@ -1,0 +1,152 @@
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go checks, tests and builds (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l $(go list -f '{{.Dir}}' ./...))"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -count=1 ./...
+
+      - name: Build server and client CLI (-trimpath)
+        shell: bash
+        run: |
+          mkdir -p bin
+          go build -trimpath -ldflags "-s -w" -o bin/gamelink-server ./cmd/gamelink-server
+          go build -trimpath -ldflags "-s -w" -o bin/gamelink-client ./cmd/gamelink-client
+          ./bin/gamelink-server version
+          ./bin/gamelink-client version
+
+  race:
+    name: Race detector (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go test -race
+        run: go test -race -count=1 ./...
+
+  desktop:
+    name: Windows desktop (test and single exe)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+
+      - name: Install Wails CLI v2.17.4
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+          "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Frontend dependencies, tests and build
+        working-directory: desktop/frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Desktop Go checks
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirs = go list -f '{{.Dir}}' ./...
+          $bad = @($dirs | ForEach-Object { gofmt -l $_ } | Where-Object { $_ })
+          if ($bad.Count -gt 0) {
+            Write-Host 'gofmt needed:'
+            $bad | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build GameLink.exe (-trimpath, production)
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          wails build -clean -platform windows/amd64 -o GameLink.exe -s -skipbindings -trimpath -v 1
+          if (-not (Test-Path 'build\bin\GameLink.exe')) { throw 'GameLink.exe was not produced' }
+          New-Item -ItemType Directory -Force -Path '..\dist' | Out-Null
+          Copy-Item 'build\bin\GameLink.exe' '..\dist\GameLink.exe' -Force
+          Get-FileHash '..\dist\GameLink.exe' -Algorithm SHA256 | Format-List
+
+      - name: Upload unsigned desktop build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLink-windows-x64-unsigned
+          path: dist/GameLink.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  docker:
+    name: Server container image build (no push)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build image from deploy/Dockerfile
+        run: |
+          docker build --build-arg VERSION=0.1.0 -f deploy/Dockerfile -t gamelink-server:ci .
+
+      - name: Show image and binary version
+        run: |
+          docker images gamelink-server:ci
+          docker run --rm gamelink-server:ci version

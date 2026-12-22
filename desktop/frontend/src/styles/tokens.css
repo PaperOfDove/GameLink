@@ -1,0 +1,74 @@
+/* ============================================================
+   Game Link（鸽链）设计令牌 —— 暗色 + 樱花粉 / 紫罗兰
+   ============================================================ */
+:root {
+  --font-sans: 'Inter Variable', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC',
+    'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Cascadia Code', 'Cascadia Mono', Consolas, 'Microsoft YaHei UI',
+    monospace;
+
+  /* 背景与表面 */
+  --bg-0: #07050c;
+  --bg-1: #0c0913;
+  --bg-2: #120e1c;
+  --surface-1: #191325;
+  --surface-2: #20182f;
+  --surface-3: #28203b;
+  --surface-4: #312745;
+
+  /* 描边 */
+  --line-1: rgba(255, 255, 255, 0.07);
+  --line-2: rgba(255, 255, 255, 0.11);
+  --line-3: rgba(255, 255, 255, 0.18);
+
+  /* 文字 */
+  --text-1: #f7f3fb;
+  --text-2: #c9c0da;
+  --text-3: #9d92b3;
+  --text-4: #766c8c;
+
+  /* 樱花粉 */
+  --pink-100: #ffe4ef;
+  --pink-200: #ffc2da;
+  --pink-300: #ff9dc4;
+  --pink-400: #ff7fb0;
+  --pink-500: #f65a9c;
+  --pink-600: #e0438b;
+
+  /* 辅助色 */
+  --violet-200: #ddd3fe;
+  --violet-300: #c4b5fd;
+  --violet-400: #a78bfa;
+  --violet-500: #8b5cf6;
+  --blue-300: #93c5fd;
+  --blue-400: #60a5fa;
+  --cyan-300: #7dd3fc;
+  --green-300: #6ee7b7;
+  --green-400: #34d399;
+  --amber-300: #fcd34d;
+  --amber-400: #fbbf24;
+  --red-300: #fda4af;
+  --red-400: #fb7185;
+
+  /* 渐变与阴影 */
+  --grad-brand: linear-gradient(135deg, #ffb0d0 0%, #f0509b 46%, #7c5cff 100%);
+  --grad-primary: linear-gradient(135deg, #ff8fb8 0%, #f2529a 52%, #e64a8f 100%);
+  --grad-danger: linear-gradient(135deg, #fb8596 0%, #ec4b6d 55%, #d1375d 100%);
+  --shadow-card: 0 18px 46px -22px rgba(0, 0, 0, 0.72), 0 2px 6px rgba(0, 0, 0, 0.22);
+  --shadow-modal: 0 36px 96px -24px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --glow-pink: 0 8px 24px -8px rgba(242, 82, 154, 0.72);
+  --focus-ring: 0 0 0 2px #0c0913, 0 0 0 4px rgba(255, 127, 176, 0.72);
+
+  /* 圆角与尺寸 */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-2xl: 22px;
+  --sidebar-w: 244px;
+
+  /* 动效 */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+}

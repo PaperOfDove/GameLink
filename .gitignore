@@ -1,6 +1,7 @@
 # ============================================================
 # Game Link（鸽链）仓库忽略规则
 # 原则：工具链、依赖缓存、构建产物、真实配置/证书/密钥/日志一律不提交。
+# 注意：构建产物目录只忽略仓库根（前导 /），以免误伤 desktop/build 下需跟踪的打包资源。
 # ============================================================
 
 # --- 本地 Go 工具链与缓存（scripts/bootstrap-go.ps1 / scripts/go.ps1 使用）---
@@ -14,10 +15,11 @@ coverage/
 coverage.*
 *.coverprofile
 
-# --- 构建产物与打包文件 ---
-dist/
-build/
-bin/
+# --- 构建产物、发布打包与临时输出（仅仓库根；desktop 由 desktop/.gitignore 补充）---
+/dist/
+/build/
+/bin/
+/release/
 *.exe
 *.dll
 *.so
@@ -27,10 +29,15 @@ bin/
 *.AppImage
 *.zip
 *.tar.gz
+*.syso
+.wails/
 
 # --- 前端 / Wails / Node ---
 node_modules/
 desktop/frontend/dist/
+desktop/build/bin/
+desktop/frontend/wailsjs/
+desktop/frontend/package.json.md5
 .pnpm-store/
 npm-debug.log*
 pnpm-debug.log*
@@ -40,13 +47,20 @@ pnpm-debug.log*
 *.local.yaml
 *.local.yml
 config.local.*
+*.env
+.env
+.env.*
 /secrets/
+/secrets.dat
 /certs/
 /data/
 /state/
 /logs/
 /server.json
 /client.json
+/config.json
+/state.json
+/desktop.json
 *.pem
 *.key
 *.crt

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "GameLink",
+  "outputfilename": "GameLink",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "Game Link",
+    "email": "dev@gamelink.invalid"
+  },
+  "info": {
+    "companyName": "Game Link",
+    "productName": "Game Link（鸽链）",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright © 2026 Game Link contributors",
+    "comments": "Game Link — 基于 QUIC 的游戏联机中继客户端（Windows 桌面版）"
+  }
+}

@@ -1,0 +1,19 @@
+# BuildKit 会优先读取与 Dockerfile 同名的 .dockerignore（deploy/Dockerfile.dockerignore），
+# 使构建上下文（仓库根目录）只包含服务端构建所需文件，不把工具链、密钥或本地数据送入 daemon。
+.tools
+.git
+.agent-teams
+.vscode
+.idea
+desktop
+client
+cmd/gamelink-client
+docs
+tests
+scripts
+deploy/data
+**/*.pem
+**/*.key
+**/*.log
+**/*.exe
+coverage

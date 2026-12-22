@@ -1,0 +1,11 @@
+# Game Link 桌面端（desktop/）局部忽略规则。
+# 注意：仓库根 .gitignore 已忽略 node_modules/、frontend/dist/、*.exe 等；
+# 这里补充 Wails CLI 生成但无需提交的文件。
+
+# Wails CLI 生成的绑定/运行时垫片（本项目前端不导入它们，运行时由内嵌 Go 提供 window.go）
+frontend/wailsjs/
+frontend/package.json.md5
+
+# Wails 打包中间产物
+build/bin/
+*.syso
