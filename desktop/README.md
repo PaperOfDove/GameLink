@@ -116,8 +116,8 @@ pwsh -NoProfile -File ../scripts/go.ps1 vet ./...
 | 项 | 值 |
 | --- | --- |
 | 发布产物 | 仓库根 `dist/GameLink.exe`（Wails 原始输出 `desktop/build/bin/GameLink.exe`，两者内容一致） |
-| 大小 | **15,238,656 字节（14.53 MB）** |
-| SHA-256 | `3ad513446e2bade10393d7db783c0f29254e7716e4dde384b3313b5c09d16e30` |
+| 大小 | **15,242,752 字节（14.54 MB）** |
+| SHA-256 | `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`（t9 最终集成在提交 `4f7a922` 的干净工作区连续两次 `desktop/scripts/build.ps1` 重建一致；旧构建哈希见 [`../docs/release.md`](../docs/release.md) 与 [`../docs/final-acceptance.md`](../docs/final-acceptance.md)） |
 | 形态 | 单个 exe，内嵌前端 JS/CSS/字体与图标；无安装器、无需随附 DLL 或资源目录 |
 | 版本资源 | `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.0`、`FileDescription=Game Link（鸽链）桌面客户端`、`CompanyName=Game Link`、版权与说明；自定义品牌图标（16–256 多尺寸 ICO）已从 exe 提取核对 |
 | 签名 | **未签名**；首次运行可能触发 Windows SmartScreen「未知发布者」，由用户自行确认。公开发布前建议代码签名 |

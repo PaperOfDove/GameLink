@@ -7,8 +7,8 @@
 ## 1. 发布摘要
 
 - **交付形态**：Go 模块 `github.com/game-link/game-link`（QUIC/UDP 单端口中继服务端 `gamelink-server`、回环端口映射客户端核心 `client` 与测试 CLI `gamelink-client`、共享协议包 `pkg/*`）＋ 独立 Go 模块的 Windows 单 exe 图形客户端 `desktop/`（Wails v2.17.4，内嵌 React/Vite 前端）＋ Docker / systemd 部署模板与中文文档。
-- **测试结论**：独立 QA 报告 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) 总结论 **PASS**（验收项 1–10 全部通过）；t11 修复的两个客户端缺陷 F1/F2 及成员运行态竞态已由 t12 在最终代码状态上独立回归复验通过，**无遗留阻断缺陷**。未实跑项见第 5 节。
-- **发布状态**：`main` 分支待 captain 统一提交本次交付树后打标签发布（仓库当前只有基础架构初始提交 `1eaeb8a`；最终提交哈希以 GitHub 提交/标签为准）。`dist/` 被 `.gitignore` 忽略，**预构建 exe 作为 Release 附件单独上传，不提交进 git**。
+- **测试结论**：独立 QA 报告 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) 总结论 **PASS**（验收项 1–10 全部通过）；t11 修复的两个客户端缺陷 F1/F2 及成员运行态竞态已由 t12 在最终代码状态上独立回归复验通过，**无遗留阻断缺陷**。t9 最终集成（architect）另行复跑根质量门、QA 套件两轮随机顺序、桌面质量门、重建单 exe 与真实二进制黑盒中继/踢人冒烟，全部通过，详见 [`final-acceptance.md`](final-acceptance.md)。未实跑项见第 5 节。
+- **发布状态**：交付源码树已由 architect 在 t9 最终集成提交到 `main`（源码/交付树提交 `4f7a922`，随后由 docs 同步提交记录最终产物校验值与本报告；完整哈希以 `git log` 为准）。**打标签与上传 Release 附件由 captain 执行**。`dist/` 被 `.gitignore` 忽略，**预构建 exe 作为 Release 附件单独上传，不提交进 git**。
 
 组件版本字符串（以各自 `--help`/`version` 输出为准）：
 
@@ -34,19 +34,19 @@
 |---|---|
 | 发布资产 | `dist/GameLink.exe`（Windows x64 单文件；内嵌前端、字体与自定义图标；无安装器、无需随附 DLL 或资源目录） |
 | Wails 原始输出 | `desktop/build/bin/GameLink.exe`（与 `dist/GameLink.exe` 内容一致；被 `.gitignore` 忽略） |
-| 大小 | **15,238,656 字节**（约 14.53 MiB） |
-| SHA-256 | `3ad513446e2bade10393d7db783c0f29254e7716e4dde384b3313b5c09d16e30`（大小写不敏感；`dist` 与 `desktop/build/bin` 两处实测一致） |
+| 大小 | **15,242,752 字节**（约 14.54 MiB） |
+| SHA-256 | `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`（大小写不敏感；t9 在提交 `4f7a922` 的干净工作区连续两次执行 `desktop/scripts/build.ps1` 得到同一哈希，`dist` 与 `desktop/build/bin` 两处实测一致） |
 | 版本资源 | `ProductName=Game Link（鸽链）`、`ProductVersion`/`FileVersion=0.1.0`、`FileDescription=Game Link（鸽链）桌面客户端`、`CompanyName=Game Link`；多尺寸品牌图标已核对 |
 | 签名 | **未签名**；首次运行可能触发 Windows SmartScreen「未知发布者」，请核对来源与上面的 SHA-256 后自行决定是否运行；公开发布前建议代码签名 |
 | 运行要求 | Windows 10 2004 (build 19041) 及以上或 Windows 11 x64；Microsoft Edge WebView2 Runtime（Windows 11 通常自带）；普通用户权限，无需管理员 |
-| 构建方式 | `pwsh -NoProfile -File desktop/scripts/build.ps1`（`wails build ... -trimpath`，Wails v2.17.4、Go 1.27.5、Node 22+）；本次发布资产由该脚本干净构建产出 |
+| 构建方式 | `pwsh -NoProfile -File desktop/scripts/build.ps1`（`wails build ... -trimpath`，Wails v2.17.4、Go 1.27.5、Node 22+）；最终发布资产由该脚本在提交 `4f7a922` 的干净工作区构建产出（t9 连续两次重建哈希一致） |
 | 数据位置 | 默认 `%APPDATA%\GameLink`（`client.DefaultDataDir()`；可用 `GAMELINK_DATA_DIR` 覆盖）；`secrets.dat`（DPAPI 密文）、`config.json`、`state.json`、`desktop.json`；日志仅内存（≤500 条） |
 
 校验命令：
 
 ```powershell
 (Get-FileHash .\dist\GameLink.exe -Algorithm SHA256).Hash.ToLower()
-# 期望：3ad513446e2bade10393d7db783c0f29254e7716e4dde384b3313b5c09d16e30
+# 期望（t9 最终校验值）：e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90
 ```
 
 ```bash
@@ -54,6 +54,8 @@ sha256sum GameLink.exe
 ```
 
 > 若你从源码重新构建 exe，Wails/Go 构建未必逐字节可复现：请以实际产物的 SHA-256 为准，并在发布说明中更新大小与校验值（若与上表不同，以 Release 页面和随附校验文件为准）。
+>
+> **t9 重建记录（哈希变化说明）**：t5 交付时的旧产物为 15,238,656 字节 / `3ad51344…16e30`（QA-REPORT §10.1 记录的是这个值）；t9 用 `desktop/scripts/build.ps1` 从同一源码树重建，在未提交的脏工作区得到 15,242,752 字节 / `78701030…59a7`，提交 `4f7a922` 后在干净工作区连续两次得到 **15,242,752 字节 / `e7cef248…f90`**，两次一致，作为最终发布校验值。重建前后前端 16 个内嵌文件、版本资源、图标与依赖版本一致；旧值不再作为发布校验值，QA-REPORT §10 保留了当时核对的历史记录，`tests/QA-REPORT.md` §11 已追加说明。
 
 ### 2.3 服务端与客户端 CLI（从源码构建；不随仓库分发预编译二进制）
 
@@ -126,6 +128,7 @@ pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09|TestQA10' -cou
 | t11 修复（`client/`） | F1：房主更正建房密钥后 `ConnectNetwork/WaitReady` 不再返回过期终态 `UNAUTHORIZED`；F2：新增 `Options.InviteInvalidGrace`（默认 15 秒，显式负值禁用；仅已有历史成员身份的自动恢复回退 `MEMBER_JOIN` 遇到 `INVITE_INVALID` 时按瞬态重试，耗尽后才终态；首次导入立即终态）；同时修复成员自动重连时 `host_online`/revision 运行态基线被较低 revision 快照覆盖的竞态；测试稳定性收紧 |
 | t12 独立最终回归（QA-REPORT §10） | 在 t11 最终代码上 **PASS**：`scripts/check.ps1` exit 0；`tests` 28 个顶层测试 `-count=2 -shuffle=on` 两轮全过；`client` 45 个顶层测试、`cmd/gamelink-client` 5 个通过；`TestQA07` 5/5；`TestFindingF1/F2/F2b` 6/6；指定 10 项回归 10/10；`TestQA09` 扫描通过（`candidates=201 textScanned=191 binaryScanned=8 syntheticInviteVectorHits=3 distinctIPv4Seen=33`，当时状态） |
 | t8 发布审计（本节以下实测） | 见 4.3；新增 `LICENSE`、`SECURITY.md`、`.github/workflows/ci.yml`、`docs/release.md` 与文档更新后重新运行质量门、QA09/QA10、`desktop/scripts/check.ps1` 与产物/裁剪构建扫描 |
+| t9 最终集成（architect，见 [`final-acceptance.md`](final-acceptance.md)） | **PASS**：根 `scripts/check.ps1` exit 0（约 29.8 s）；`tests -count=2 -shuffle=on` exit 0（42.3 s）；`TestQA09/QA10` 通过；桌面 `check.ps1` exit 0（50 项 vitest + Go）；提交 `4f7a922` 干净工作区两次重建单 exe 哈希一致；真实二进制黑盒冒烟（init/run/healthcheck、建房、TCP+UDP 经 `127.77.0.1` 回显、踢人吊销）通过 |
 
 ## 4. 发布审计（t8）核对记录
 
@@ -164,6 +167,8 @@ pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09|TestQA10' -cou
 | 工作流文件解析 | PyYAML `safe_load` 通过：顶层键 `name/on/permissions/concurrency/jobs`，作业 `go`（6 步）、`race`（3 步）、`desktop`（8 步）、`docker`（3 步）；**仅本地解析，未在 GitHub 运行** |
 | `tests/QA-REPORT.md` 最终性核对 | QA 已在 t12（2026-12-23 04:00–04:06）针对 t11 最终代码独立回归并追加 §9、§10；结论 **PASS**（见 3.3）。本文件与 README 引用的是含 t12 记录的最新版本，而非 t6 初版 |
 
+> 本节 4.3 中 `GameLink.exe` 的 `3ad51344…16e30`（15,238,656 字节）以及服务端/客户端 CLI 的哈希是 t8 当时在本机核对的历史值：exe 已由 t9 在提交 `4f7a922` 的干净工作区重建为 15,242,752 字节 / `e7ce…f90`（见 §2.2 与 `final-acceptance.md`）；t8 的临时 CLI 二进制已删除，t9 独立重建的 CLI 哈希记录在 `final-acceptance.md`。QA 的测试结论来自同一源码状态，不受产物重建影响。
+
 ## 5. 未实跑边界（如实披露）
 
 以下项目**没有**在当前交付环境中实际执行；相关文档均已标注，不得把它们当作已验证通过：
@@ -195,6 +200,6 @@ pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09|TestQA10' -cou
 | 复核 QA 报告与 t11/t12 最终结果；未解决缺陷列为限制 | ✅ t12 最终报告 PASS；无遗留阻断缺陷；非阻断/未实跑项已列于本文第 5、6 节与 README |
 | 敏感信息审计：无真实服务器 IP/域名、建房密钥、邀请码、证书/私钥、日志、本机用户名/绝对路径；不提交依赖与工具链 | ✅ QA09 最终状态扫描 + t8 独立扫描（见 4.3）；仓库根无遗留 `*.exe`；忽略目录仅保留本地工具链与必要缓存 |
 | 发布清单（源码、二进制位置、校验值、使用命令） | ✅ 本文第 2、3 节；exe 大小与 SHA-256 已重新核对 |
-| 提交最终代码并打标签/上传 Release 附件（`dist/GameLink.exe` 作为资产、另附校验文件） | ⏳ 由 captain/architect 在统一提交与 t9 最终集成时执行（当前交付树尚未提交） |
+| 提交最终代码并打标签/上传 Release 附件（`dist/GameLink.exe` 作为资产、另附校验文件） | ✅ 交付源码树与校验值/验收报告已由 architect 在 t9 提交到 `main`（源码提交 `4f7a922` + docs 同步提交，哈希见 `git log`）；⏳ **打标签与上传 Release 附件由 captain 执行**（使用本文件 §2.2 的最终校验值） |
 
 > 发布打包建议：在最终提交上 `git archive` 生成源码包；把本次核对过 SHA-256 的 `dist/GameLink.exe` 作为 Release 附件单独上传，并附 `SHA256SUMS`（至少含 `GameLink.exe` 与源码包）。**不要**把 `.tools/`、`node_modules/`、`desktop/build/bin/`、`desktop/frontend/dist/`、`dist/` 目录本身、日志、真实配置/证书/密钥/状态或 `.agent-teams/` 打入源码包。若最终提交后重新构建了 exe，请把新的实际大小与 SHA-256 同步到 `README.md`、`docs/development.md`、`desktop/README.md` 与本文件。

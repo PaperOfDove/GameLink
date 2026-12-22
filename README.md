@@ -117,7 +117,7 @@ Game Link 的做法是：
 
 ## Windows 单 exe 使用流程
 
-图形客户端是单个可执行文件 `GameLink.exe`：仓库根 `dist/GameLink.exe`（Wails 原始输出 `desktop/build/bin/GameLink.exe`，两者内容一致），15,238,656 字节（约 14.53 MB），SHA-256 `3ad513446e2bade10393d7db783c0f29254e7716e4dde384b3313b5c09d16e30`，版本资源 `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.0`。单个 exe 内嵌前端与图标，不需要随附 DLL/资源目录，也没有安装器；不安装驱动、不创建虚拟网卡、不写路由表，普通用户权限即可，不需要管理员。
+图形客户端是单个可执行文件 `GameLink.exe`：仓库根 `dist/GameLink.exe`（Wails 原始输出 `desktop/build/bin/GameLink.exe`，两者内容一致），15,242,752 字节（约 14.54 MB），SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`（t9 最终集成在提交 `4f7a922` 的干净工作区用 `desktop/scripts/build.ps1` 连续两次重建结果一致；早先 t5 构建的 `3ad51344…` 与未提交工作区重建值不再作为发布校验值，见 [`docs/release.md`](docs/release.md) 与 [`docs/final-acceptance.md`](docs/final-acceptance.md)），版本资源 `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.0`。单个 exe 内嵌前端与图标，不需要随附 DLL/资源目录，也没有安装器；不安装驱动、不创建虚拟网卡、不写路由表，普通用户权限即可，不需要管理员。
 
 **运行要求**：Windows 10 2004 (19041) 及以上，或 Windows 11 x64；需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带；旧版 Windows 10 若缺失，请从 Microsoft 官方渠道安装）。exe 未做代码签名，首次运行可能触发 Windows SmartScreen「未知发布者」提示——本文不承诺无安全警告，请核对来源与发布页的 SHA-256 校验值后自行决定是否运行。
 
@@ -188,7 +188,8 @@ Game Link 的设计目标是「受信任的小圈子自建中继」，请如实�
 | [`docs/security.md`](docs/security.md) | 威胁模型、链路加密边界、邀请码泄露与吊销语义、建房密钥保管与轮换、服务端加固清单、Docker + UFW 风险、已知限制 |
 | [`docs/development.md`](docs/development.md) | 开发与测试：工具链脚本、构建/测试命令、仓库结构、测试分层、本地联调、编码与文档约定、提交前自查 |
 | [`docs/faq.md`](docs/faq.md) | 常见问题：与 port-forward/VPN 的区别、游戏连接、邀请码与踢人、部署运维、错误码与排障 |
-| [`docs/release.md`](docs/release.md) | 发布清单与发布说明：版本、源码与二进制位置、校验值、构建/使用命令、QA 与 t11 回归结果、验证边界、发布检查表 |
+| [`docs/release.md`](docs/release.md) | 发布清单与发布说明：版本、源码与二进制位置、校验值、构建/使用命令、QA 与 t11 回归结果、t9 最终集成复验、验证边界、发布检查表 |
+| [`docs/final-acceptance.md`](docs/final-acceptance.md) | t9 最终集成验收报告：复跑命令与实测结果、最终产物大小/SHA-256、协议与安全边界核对、真实二进制冒烟、集成清理项与未实跑边界 |
 | [`SECURITY.md`](SECURITY.md) | 漏洞报告流程、支持版本、处理范围、安全模型要点与披露约定 |
 | [`LICENSE`](LICENSE) | MIT 许可证 |
 | [`tests/QA-REPORT.md`](tests/QA-REPORT.md) | 独立安全审查与端到端验证报告（QA；含 F1/F2 缺陷记录、复验与未实跑项） |

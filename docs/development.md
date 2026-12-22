@@ -226,7 +226,7 @@ pwsh -NoProfile -File scripts/check.ps1
 - 暗色中文界面：侧边栏「网络 / 隧道、日志、设置、关于」；网络页右上角「导入邀请码」「创建网络」；网络卡片内的状态开关、「添加服务」、邀请码有效期「1 日 / 3 日 / 7 日 / 长期」、「复制邀请码」「更换」、成员列表「移出」及踢人提示、可点击复制的回环连接地址（`127.77.x.y:对外端口`）。
 - 设置页分区：「中继服务器与建房密钥」（添加/编辑/删除服务器，`glhost_••••<末4位>` 掩码；未固定指纹的服务器有「验证指纹」→「确认服务器指纹」对话框展示完整 SHA-256 →「确认并固定指纹」；被房主网络引用的服务器不可改址/删除）、「本机与启动」（设备名称、启动时自动连接已启用的网络、回环映射网段 `127.77.0.0/16`）、「数据与安全」（凭据存储/日志/回环/版本说明；真实模式无「重置演示数据」）。日志页：级别/范围/关键词筛选、复制当前视图、清空（二次确认）。关于页：版本/运行时/存储说明、「复制诊断信息」。
 - 真实后端：`desktop/live_backend.go` 直接调用 `client.Manager` 与真实 `server` 的 QUIC/TLS 会话；原 Go Mock 后端已删除，exe 运行路径没有演示数据、演示横幅或「重置演示数据」。敏感字段交给 Windows DPAPI（`secrets.dat`）。浏览器 `npm run dev` 仍回退前端 TS Mock，仅作界面设计预览（带「演示模式」字样），不代表真实核心行为。
-- 构建产物：Wails 原始输出 `desktop/build/bin/GameLink.exe`，构建脚本复制到仓库根 `dist/GameLink.exe`（当前最终构建 15,238,656 字节 / 约 14.53 MB，SHA-256 `3ad513446e2bade10393d7db783c0f29254e7716e4dde384b3313b5c09d16e30`，版本资源 `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.0`；单文件内嵌前端与图标，无安装器）。`desktop/screenshots/mock-preview/` 的 6 张图是浏览器 TS Mock 界面设计预览（带演示模式字样与虚构数据），不是真实 exe 运行截图。
+- 构建产物：Wails 原始输出 `desktop/build/bin/GameLink.exe`，构建脚本复制到仓库根 `dist/GameLink.exe`（t9 最终集成在提交 `4f7a922` 的干净工作区连续两次 `desktop/scripts/build.ps1` 重建一致：15,242,752 字节 / 约 14.54 MB，SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`，版本资源 `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.0`；单文件内嵌前端与图标，无安装器；旧构建哈希见 [`release.md`](release.md) 与 [`final-acceptance.md`](final-acceptance.md)）。`desktop/screenshots/mock-preview/` 的 6 张图是浏览器 TS Mock 界面设计预览（带演示模式字样与虚构数据），不是真实 exe 运行截图。
 
 **构建与运行要求**
 

@@ -243,3 +243,18 @@ pwsh -NoProfile -File scripts/check.ps1
 - **结论：PASS**。验收项 (1)–(10) 在 t11 最终 Go 代码上全部通过；F1/F2/F2b 及 t11 新增的成员运行态竞态修复均经独立复验有效；踢人/邀请码过期/轮换/首次导入语义未被 t11 改动破坏；最终仓库（含 t8 发布文件）扫描洁净；发布产物大小与 SHA-256 与文档一致。
 - 已知未实跑边界（同 §5，不因本次复验改变）：`go test -race` 未运行（本机无 Linux/cgo 工具链）；真实 Docker 构建/容器与 systemd 未实跑（仅静态审查 + PyYAML 解析 compose；非 root 65532 在 host 网络绑 443/udp 需真实 Docker 宿主机验证）；Unix 属主测试（`server/init_owner_unix_test.go`）未在 Linux 执行；真实 WebView2 窗口启动/点击/截图未自动化（与 t5 披露一致）。
 - 发布前建议：删除仓库根被忽略的遗留 `gamelink-client.exe`（未跟踪，内嵌本机路径/用户名；`dist/GameLink.exe`/`desktop/build/bin/GameLink.exe` 无此问题）并用 `-trimpath` 重建 CLI；docs-dev 若在本记录之后继续改文档，提交前再跑一次 `pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09' -count=1`（<1 s）。
+
+## 11. t9 最终集成复验与备注（append-only，不改变结论：PASS）
+
+- 执行：`architect`（`t9 final-integration`，2026-12-23）。以下为针对最终交付树的独立复验与集成备注，不替代 §1–§10 的 QA 结论。
+- 复验命令与结果（均实际执行）：
+  - 根 `pwsh -NoProfile -File scripts/check.ps1` → **exit 0**（约 29.8 s；gofmt/vet clean；`client` 25.571 s、`cmd/gamelink-client` 0.387 s、`cmd/gamelink-server` 0.610 s、`pkg/*` 全部 ok、`server` 16.562 s、`tests` 21.303 s；`[ok] go test`、`[ok] go build`）。
+  - `pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=2 -shuffle=on` → **exit 0**（43.4 s；28 个顶层测试函数两轮随机顺序全部 PASS）。
+  - `pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09|TestQA10' -count=1 -v` → **exit 0**（加入本备注与 `docs/final-acceptance.md` 后：`candidates=203 textScanned=193 binaryScanned=8 syntheticInviteVectorHits=3 distinctIPv4Seen=33`；`TestQA10` 全子项 PASS；`TestQA09_RuntimeArtifactsContainNoKeys` PASS）。
+  - `pwsh -NoProfile -File desktop/scripts/check.ps1` → **exit 0**（前端 6 文件 50 项 vitest + 类型检查 + 生产构建；桌面 Go gofmt/vet/test）；`go test ./desktop/... -count=1` → `ok`（0.445 s）。
+  - 真实二进制黑盒冒烟（t9 从当前源码 `-trimpath` 构建的 `gamelink-server`/`gamelink-client` 可执行文件 + 临时本地回显）：`init → run → healthcheck`、房主建房、`invite new`、成员 `member import`/`run`、经 `127.77.0.1` 的 TCP（23 字节）与 UDP（28 字节）回显、`members list` 在线、`member kick` 后成员 `KICKED`/`Removed` 且回环监听释放（拨号 `ECONNREFUSED`）全部通过；临时进程与临时密钥/邀请码数据已删除。
+  - Windows 单 exe：在提交 `4f7a922` 的干净工作区执行 `desktop/scripts/build.ps1` 连续两次，均得到 **15,242,752 字节 / SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`**（详见 `docs/release.md` §2.2 与 `docs/final-acceptance.md`）。
+- **产物哈希历史值说明**：§10.1 记录的 15,238,656 字节 / `3ad51344…16e30` 是 t12 时对 t5 旧产物的核对值；t9 从同一源码树重建后旧产物已被替换，**最终发布校验值为 `e7cef248…f90`**。§1–§10 的测试结论来自同一源码状态，不受产物重建影响。
+- **文本更正（t9 集成）**：§5 观察 1 中原本的具体本机目录结构片段已改为泛化描述（“用户目录下的本机构建路径片段与用户名；具体本机路径不在报告中转录”）；仅文本脱敏，事实与结论不变。§3(9)、§10.1 的扫描计数为当时快照，加入本备注与最终验收报告后的计数见本节。
+- **非行为性源码清理（t9 集成）**：`desktop/main.go`、`desktop/backend.go` 与 `desktop/frontend/src/api/{types.ts,wails/bridge.ts,mock/bridge.ts}` 中过期的“Go Mock / 演示后端 / t4/t5”注释已更新为真实 `LiveBackend` 说明；未改运行逻辑，桌面质量门复跑通过。
+- 结论：t9 独立复验后维持 **PASS**；已修复缺陷无回归，未发现新的阻断性缺陷；未实跑边界与 §10.2 相同（真实 WebView2 窗口、Linux 专属属主测试、Docker/systemd 实跑、GitHub Actions、`go test -race`、代码签名）。
