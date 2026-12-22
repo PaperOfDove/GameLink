@@ -31,7 +31,7 @@
 
 - `desktop/` 是独立 Go module，通过 `replace github.com/game-link/game-link => ../` 使用根模块 `client` 包；根模块 `go test ./...` 不覆盖它，需单独运行桌面质量门（本报告已执行）。
 - 提交作者为中性身份 `Game Link Dev <dev@gamelink.invalid>`；未使用任何真实个人信息。
-- 未创建 git tag、未上传 Release 附件：按团队分工由 captain 在 `main` 最新提交上打标签并上传 `dist/GameLink.exe` 与校验文件。
+- 发布收尾：按团队分工由 captain 在最终发布提交上创建 `v0.1.0` 标签，并在本地 `dist/` 生成 `GameLink.exe`、源码归档与校验文件；仓库未配置远端，未执行推送或 GitHub Release 上传。
 
 ### 2.2 最终 Windows 客户端产物（发布资产，不在 git 内）
 
@@ -167,7 +167,7 @@ Wails/Go 桌面构建并非跨环境逐字节可复现（`docs/release.md` §2.2
 
 ## 8. 发布动作清单（交接 captain）
 
-1. 以 `main` 最新提交（`4f7a922` + docs 同步提交）为发布提交，打版本标签（建议 `v0.1.0`）并推送。
-2. 上传 Release 附件：`dist/GameLink.exe`（15,242,752 字节，SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`，当前未签名）与 `SHA256SUMS`（可含源码归档校验值）。
+1. 以 `main` 最新提交（`4f7a922` + docs 同步提交 + 发布状态元数据提交）为发布提交，创建并推送版本标签 `v0.1.0`（本地标签已创建；仓库未配置远端，推送待维护者执行）。
+2. 上传 Release 附件：`dist/GameLink.exe`（15,242,752 字节，SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`，当前未签名）、源码归档与 `SHA256SUMS`（均已在本地 `dist/` 生成；GitHub Release 上传待维护者执行）。
 3. 源码包用 `git archive` 从发布提交生成；不要包含 `.tools/`、`node_modules/`、`desktop/frontend/dist`、`desktop/frontend/wailsjs`、`desktop/build/bin/`、`dist/` 目录本身、日志或运行期配置/密钥。
 4. 如需重新构建 exe：以发布提交的干净工作区运行 `desktop/scripts/build.ps1`，把实际大小/SHA-256 同步到 `README.md`、`desktop/README.md`、`docs/development.md`、`docs/release.md` 与 `SHA256SUMS`；本报告 §2.2 记录的是 `4f7a922` 干净构建的值。

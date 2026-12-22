@@ -8,7 +8,7 @@
 
 - **交付形态**：Go 模块 `github.com/game-link/game-link`（QUIC/UDP 单端口中继服务端 `gamelink-server`、回环端口映射客户端核心 `client` 与测试 CLI `gamelink-client`、共享协议包 `pkg/*`）＋ 独立 Go 模块的 Windows 单 exe 图形客户端 `desktop/`（Wails v2.17.4，内嵌 React/Vite 前端）＋ Docker / systemd 部署模板与中文文档。
 - **测试结论**：独立 QA 报告 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) 总结论 **PASS**（验收项 1–10 全部通过）；t11 修复的两个客户端缺陷 F1/F2 及成员运行态竞态已由 t12 在最终代码状态上独立回归复验通过，**无遗留阻断缺陷**。t9 最终集成（architect）另行复跑根质量门、QA 套件两轮随机顺序、桌面质量门、重建单 exe 与真实二进制黑盒中继/踢人冒烟，全部通过，详见 [`final-acceptance.md`](final-acceptance.md)。未实跑项见第 5 节。
-- **发布状态**：交付源码树已由 architect 在 t9 最终集成提交到 `main`（源码/交付树提交 `4f7a922`，随后由 docs 同步提交记录最终产物校验值与本报告；完整哈希以 `git log` 为准）。**打标签与上传 Release 附件由 captain 执行**。`dist/` 被 `.gitignore` 忽略，**预构建 exe 作为 Release 附件单独上传，不提交进 git**。
+- **发布状态**：交付源码树已由 architect 在 t9 最终集成提交到 `main`（源码/交付树提交 `4f7a922`，随后由 docs 同步提交记录最终产物校验值与本报告；完整哈希以 `git log` 为准）。captain 已在发布提交上创建 `v0.1.0` 标签，并在本地 `dist/` 生成 `GameLink.exe`、源码归档与 `SHA256SUMS`；仓库当前未配置远端，**推送与 GitHub Release 上传由维护者执行**。`dist/` 被 `.gitignore` 忽略，**预构建 exe 作为 Release 附件单独上传，不提交进 git**。
 
 组件版本字符串（以各自 `--help`/`version` 输出为准）：
 
@@ -200,6 +200,6 @@ pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09|TestQA10' -cou
 | 复核 QA 报告与 t11/t12 最终结果；未解决缺陷列为限制 | ✅ t12 最终报告 PASS；无遗留阻断缺陷；非阻断/未实跑项已列于本文第 5、6 节与 README |
 | 敏感信息审计：无真实服务器 IP/域名、建房密钥、邀请码、证书/私钥、日志、本机用户名/绝对路径；不提交依赖与工具链 | ✅ QA09 最终状态扫描 + t8 独立扫描（见 4.3）；仓库根无遗留 `*.exe`；忽略目录仅保留本地工具链与必要缓存 |
 | 发布清单（源码、二进制位置、校验值、使用命令） | ✅ 本文第 2、3 节；exe 大小与 SHA-256 已重新核对 |
-| 提交最终代码并打标签/上传 Release 附件（`dist/GameLink.exe` 作为资产、另附校验文件） | ✅ 交付源码树与校验值/验收报告已由 architect 在 t9 提交到 `main`（源码提交 `4f7a922` + docs 同步提交，哈希见 `git log`）；⏳ **打标签与上传 Release 附件由 captain 执行**（使用本文件 §2.2 的最终校验值） |
+| 提交最终代码并打标签/上传 Release 附件（`dist/GameLink.exe` 作为资产、另附校验文件） | ✅ 交付源码树与校验值/验收报告已由 architect 在 t9 提交到 `main`（源码提交 `4f7a922` + docs 同步提交，哈希见 `git log`）；✅ captain 已创建 `v0.1.0` 标签并在本地 `dist/` 生成 `GameLink.exe`、源码归档与 `SHA256SUMS`；⏳ 仓库未配置远端，**推送与 GitHub Release 上传由维护者执行** |
 
 > 发布打包建议：在最终提交上 `git archive` 生成源码包；把本次核对过 SHA-256 的 `dist/GameLink.exe` 作为 Release 附件单独上传，并附 `SHA256SUMS`（至少含 `GameLink.exe` 与源码包）。**不要**把 `.tools/`、`node_modules/`、`desktop/build/bin/`、`desktop/frontend/dist/`、`dist/` 目录本身、日志、真实配置/证书/密钥/状态或 `.agent-teams/` 打入源码包。若最终提交后重新构建了 exe，请把新的实际大小与 SHA-256 同步到 `README.md`、`docs/development.md`、`desktop/README.md` 与本文件。
