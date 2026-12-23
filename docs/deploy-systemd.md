@@ -3,7 +3,7 @@
 > 本文把 `gamelink-server` 安装为受加固的 systemd 服务。所有地址、路径、指纹、密钥均为占位符。
 > 部署完成后请继续阅读 [security.md](security.md) 第 5 节的加固清单；Docker 部署见 [deploy-docker.md](deploy-docker.md)。
 >
-> **模板状态（如实说明）**：`deploy/gamelink-server.service` 是经过静态断言测试的加固单元模板，编写环境为 Windows 开发机，**尚未在真实 Linux systemd 主机上启动实跑**；服务端二进制在 Windows 上做过 `init → run → healthcheck` 冒烟（健康检查返回 ok）。首次部署请按本文步骤逐项执行，并用 `systemctl status`、`journalctl`、`healthcheck`、`ss -lunp` 与外部 UDP 可达性验证结果。
+> **模板状态（如实说明）**：`deploy/gamelink-server.service` 是经过静态断言测试的加固单元模板，编写与开发环境为 Windows；**v0.1.1 未改动该单元与原生路径（仍默认 443/udp、由 systemd ambient capability 绑定）**，本次修订只改了 Docker 默认部署、服务端版本与测试/文档。仓库开发机未在此环境实跑真实 systemd；[`server-retest-v0.1.1.md`](server-retest-v0.1.1.md) 把 systemd 列为抽检/按可选，实机结果以外部测试报告为准。首次部署请按本文步骤逐项执行，并用 `systemctl status`、`journalctl`、`healthcheck`、`ss -lunp` 与外部 UDP 可达性验证结果。
 
 ## 1. 前提
 
@@ -31,14 +31,14 @@
 从源码构建（在仓库根目录，Go 1.27.5）：
 
 ```bash
-go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o bin/gamelink-server ./cmd/gamelink-server
+go build -trimpath -ldflags "-s -w -X main.version=0.1.1" -o bin/gamelink-server ./cmd/gamelink-server
 ```
 
 在 Windows 上交叉编译 Linux 二进制（用仓库脚本调用 Go）：
 
 ```powershell
 $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-pwsh -NoProfile -File scripts/go.ps1 build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o .tools/bin/gamelink-server-linux-amd64 ./cmd/gamelink-server
+pwsh -NoProfile -File scripts/go.ps1 build -trimpath -ldflags "-s -w -X main.version=0.1.1" -o .tools/bin/gamelink-server-linux-amd64 ./cmd/gamelink-server
 Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
 ```
 
@@ -46,7 +46,7 @@ Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
 
 ```bash
 sudo install -m 0755 bin/gamelink-server /usr/local/bin/gamelink-server
-/usr/local/bin/gamelink-server version      # 例：gamelink-server 0.1.0 (protocol v1)
+/usr/local/bin/gamelink-server version      # 例：gamelink-server 0.1.1 (protocol v1)
 /usr/local/bin/gamelink-server help         # 查看全部子命令与旗标
 ```
 
@@ -128,6 +128,8 @@ systemctl status gamelink-server --no-pager
 ```
 
 > **关于绑定 443 端口**：服务以非 root 的 `gamelink` 用户运行。单元通过 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 与 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` 只授予绑定低端口这一项能力（`NoNewPrivileges=true` 下 ambient 能力仍生效）。若你想去掉该能力，可改用 `--listen 0.0.0.0:8443` 监听高位端口并做端口重定向（会改变网络路径，需同步防火墙/客户端），或设置 `net.ipv4.ip_unprivileged_port_start`（影响整机，不推荐仅为服务改动）。若服务启动报 `permission denied`/`bind: permission denied`，先检查单元里的这两项与 `listen` 端口。
+>
+> **与 Docker 默认值的区别（v0.1.1）**：Docker 的 `cap_add` 在非 root 容器 + host 网络下无法让进程绑定 443（v0.1.0 Linux 实机 D1），所以 Docker 模板自 v0.1.1 起默认改为 `8443/udp`、不保留任何 capability；**原生/systemd 是另一条路径，默认仍为 443/udp，未随该修订改动**。不要因为 Docker 的默认值而把本单元改成 8443；反之也不要因为本单元能用 443 就在 Docker compose 里加回 `cap_add`。两种路径的升级、防火墙、客户端地址按各自文档处理：Docker 见 [`deploy-docker.md`](deploy-docker.md)，本文适用于原生/systemd。
 
 检查运行状态与健康检查（`healthcheck` 用配置里的证书指纹固定 TLS 连接本机 QUIC，`HELLO`+`PING` 成功退出 0）：
 

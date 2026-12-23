@@ -4,29 +4,36 @@
 #   mkdir -p data
 #   sudo chown -R 65532:65532 data
 #   docker compose build
-#   docker compose run --rm gamelink-server init
+#   docker compose run --rm gamelink-server init --listen 0.0.0.0:8443
+#     ↑ 必须带 --listen 0.0.0.0:8443：把 Docker 默认监听地址写入卷内 server.json；
+#       之后的 `run` 与 healthcheck 都读取这份配置（healthcheck 自动探测 127.0.0.1:8443）。
 #     ↑ stdout 会显示一次建房密钥 glhost_… 与证书指纹；请立即妥善保存建房密钥。
 #       （init 在卷内自动创建 certs/ 并写入 server.json 与 certs/server.crt.pem、certs/server.key.pem；
 #        data/state.json 不在此刻创建，而是在服务端首次需要保存房间/成员状态时才生成。
 #        容器内以 uid/gid 65532 运行：新建文件归 65532；之后再次运行 init --force / init --rotate-host-key
 #        覆盖已有文件时保留其属主/属组/权限位，无需再次 chown。若卷内已有文件属主不是 65532 且容器进程
-#        无权 chown，命令会报错退出（exit 1）且不替换原文件：先修正宿主目录属主后重试。）
+#        无权 chown，命令会报错退出（exit 1）且不替换原文件：先修正宿主目录属主后重试。
+#        再次执行 init --force 时同样要带 --listen 0.0.0.0:8443，否则配置会被写成默认的 0.0.0.0:443。）
 #   docker compose up -d
 #
 # 说明：
+#  - 端口（Docker 默认 8443/udp）：容器以非 root（65532:65532）运行且只读根文件系统，
+#    cap_drop 为 ALL、不保留任何额外 Linux capability。Docker 不会把额外 capability 授予非 root
+#    容器进程的 effective/ambient 集合，因此即使在 compose 里补回绑定低端口的能力，host 网络下
+#    仍无法绑定 443/udp（D1 实测结论）。默认改用高位 UDP 端口 8443：由上面的 init --listen 写入
+#    server.json，`run` 按配置监听，healthcheck 读取同一配置并探测 127.0.0.1:8443；无需任何 capability。
+#    宿主防火墙/云安全组请只放行对应的 UDP 端口（默认 8443），客户端与邀请码使用 宿主地址:8443。
+#  - 若确实要对外提供 443/udp（替代方案）：保持容器监听 8443、非 root、不加任何 capability，
+#    在宿主机网络层把 443/udp 重定向到本机 8443（例如 nftables 的 redirect/TPROXY 等，必须保留
+#    真实客户端源 IP；不要 DNAT 到非本机或网桥地址，否则按 IP 限速与日志失真），且须在目标 Linux
+#    实机上验证监听、重定向与源 IP 保留后再上线；或者改用原生 systemd 部署
+#    （deploy/gamelink-server.service，默认 443/udp，由 systemd 的 ambient capability 绑定）。
 #  - 使用 host 网络（Linux）：避免 Docker 的 iptables DNAT 绕过 UFW/firewalld 对 INPUT 的过滤，
 #    也避免 docker-proxy（userland-proxy）转发后服务端只看到网桥地址、丢失真实客户端 IP
 #    （按 IP 的连接/认证失败/加入限速与日志均依赖真实源 IP）。
-#    host 网络下不要再写 ports: 映射；服务直接监听宿主机 cfg.listen（默认 0.0.0.0:443/udp）。
-#  - 非 root（65532:65532）在 host 网络下绑定 443/udp 需要 NET_BIND_SERVICE 能力：
-#    这里用 cap_drop: [ALL] + cap_add: [NET_BIND_SERVICE] 仅保留这一项。
-#    替代方案 A：容器内改为高位端口（command: ["run", "--listen", "0.0.0.0:8443"]）并去掉 cap_add，
-#    同时在宿主机用 nftables/iptables 把 443/udp 重定向到 8443（注意保留真实源 IP，不要用 DNAT 到
-#    非本机地址；可用 TPROXY/REDIRECT 视环境评估），或
-#    替代方案 B：宿主 sysctl net.ipv4.ip_unprivileged_port_start=0（影响宿主机所有进程，需评估）。
-#  - 若宿主机启用了 Docker 的 userland-proxy 且无法使用 host 网络，请至少设置
-#    `sysctls: net.ipv4.ip_unprivileged_port_start=0` 并接受源 IP 变为网桥地址（不推荐：按 IP 限速失效）。
-#  - 只读根文件系统：read_only: true；唯一可写卷是 ./data -> /var/lib/gamelink；/tmp 为小容量 tmpfs。
+#    host 网络下不要再写 ports: 映射；服务直接监听宿主机 cfg.listen（Docker 默认 0.0.0.0:8443/udp）。
+#  - 只读根文件系统：read_only: true；唯一可写卷是 ./data -> /var/lib/gamelink；/tmp 为小容量 tmpfs；
+#    no-new-privileges 禁止提权；cap_drop: [ALL] 丢弃全部 capability 且不再补回任何一项。
 
 services:
   gamelink-server:
@@ -41,8 +48,6 @@ services:
     user: "65532:65532"
     cap_drop:
       - ALL
-    cap_add:
-      - NET_BIND_SERVICE
     security_opt:
       - "no-new-privileges:true"
     tmpfs:
@@ -51,10 +56,13 @@ services:
       # 宿主目录须对 uid/gid 65532 可写（chown -R 65532:65532 deploy/data）。
       # 容器内同时包含 server.json、certs/ 与 data/state.json。
       - ./data:/var/lib/gamelink
-    # 等同 Dockerfile CMD；如需覆盖监听地址可加 --listen 0.0.0.0:8443（同时移除 cap_add）。
+    # 等同 Dockerfile CMD：按配置中的 listen 启动（Docker 默认 0.0.0.0:8443，由上面的
+    # init --listen 写入）。不要在这里改成 0.0.0.0:443：非 root 且无额外 capability 的进程
+    # 在 host 网络下无法绑定 <1024 端口，会因 permission denied 启动失败。
     command: ["run"]
     healthcheck:
-      # exec 形式（distroless 无 shell）：默认读取 /var/lib/gamelink/server.json。
+      # exec 形式（distroless 无 shell）：读取 /var/lib/gamelink/server.json，以配置中的
+      # 证书指纹探测由 listen 推导出的本机地址（Docker 默认 127.0.0.1:8443）。
       test: ["CMD", "/usr/local/bin/gamelink-server", "healthcheck"]
       interval: 30s
       timeout: 5s

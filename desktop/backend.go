@@ -216,7 +216,7 @@ type UpdatePreferencesInput struct {
 
 // 桌面外壳版本信息（与 wails.json / build/windows/info.json 保持一致）。
 const (
-	appVersion           = "0.1.0"
+	appVersion           = "0.1.1"
 	liveChannel          = "Windows 桌面版"
 	wailsVersion         = "v2.17.4"
 	loopbackCidr         = "127.77.0.0/16"

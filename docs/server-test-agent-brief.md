@@ -1,5 +1,7 @@
 # Game Link（鸽链）v0.1.0 服务端 Linux 实机测试任务书
 
+> **历史文档（v0.1.0 任务书）**：本文件是 v0.1.0 的 Linux 实机测试任务书，仅作历史记录保留；其中的 Docker 默认 `443/udp` 流程、`cap_add: [NET_BIND_SERVICE]` 步骤、归档哈希、源码/版本引用与验收项均为 v0.1.0 当时的要求，**不适用于 v0.1.1**。v0.1.0 实机测试暴露的 D1–D4 已在 v0.1.1 修复；**当前复测请使用 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)**（v0.1.1 聚焦复测任务书，Docker 默认改为 `8443/udp`、归档校验以交付的 `SHA256SUMS` 为准）。v0.1.0 发布与验收历史见 [`release-v0.1.0.md`](release-v0.1.0.md) 与 [`final-acceptance.md`](final-acceptance.md)。
+
 > **交付对象**：能够登录/操作 Linux 测试机的测试 Agent 或工程师  
 > **被测版本**：Game Link（鸽链）`v0.1.0`（协议 `gamelink/1`）  
 > **任务书日期**：2026-12-23  

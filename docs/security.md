@@ -172,14 +172,14 @@
 
 - [ ] 以**专用非 root 用户**运行（Docker 镜像 `USER` 非 root；systemd `User=gamelink`），无 shell、无 sudo。
 - [ ] 只读程序与系统文件：Docker `read_only: true` + 仅挂载可写数据目录；systemd `ProtectSystem=strict` + `ReadWritePaths=<数据目录>`。
-- [ ] 丢弃全部 Linux capabilities；仅当直接绑定 443 且非 root 时保留 `CAP_NET_BIND_SERVICE`（Docker 容器内可用高位端口 + 宿主映射 443/udp，免去该 capability）。
+- [ ] 丢弃全部 Linux capabilities。**Docker 部署（v0.1.1 默认）**：`cap_drop: [ALL]` 且**不补回任何 capability**（不写 `cap_add`），默认监听高位 `8443/udp`——非 root 容器在 host 网络下用 `cap_add: [NET_BIND_SERVICE]` 实测无法绑定 443（v0.1.0 Linux 实机 D1），不要依赖该做法。**原生/systemd 部署**：默认直接绑定 `443/udp`，由 `deploy/gamelink-server.service` 的 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 与 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` 仅授予这一项能力（systemd 的授予机制与 Docker 不同；该路径未随 Docker 修订改动，首次部署仍需按 [deploy-systemd.md](deploy-systemd.md) 验证）。
 - [ ] `no-new-privileges`；不挂载 `docker.sock`；不映射 Docker daemon 端口。
 - [ ] 配置文件、服务端证书私钥、`state_file` 的权限与属主收紧：私钥与状态文件 `0600` 归服务用户；配置 `0640 root:gamelink`（可选加固，`0600` 归服务用户亦可）；证书 `0644`；数据目录 `0700`。首次以 root `init` 后按部署文档做一次性 `chown`/`chmod`；此后覆盖写会保留属主/属组与权限位，无法保留时报错中止而不替换原文件。真实配置、证书、状态、日志均不入库（`.gitignore` 已覆盖）。
 - [ ] 容器设置内存/CPU/PID 上限（可选但推荐），避免个别异常拖垮宿主机。
 
 ### 5.2 网络与防火墙
 
-- [ ] 默认拒绝入站；只放行一个 **UDP** 端口（默认 443）以及受限来源的管理用 SSH。Game Link 不监听 TCP。
+- [ ] 默认拒绝入站；只放行一个 **UDP** 端口（Docker Compose 模板默认 **8443/udp**；原生/systemd 默认 443/udp）以及受限来源的管理用 SSH。Game Link 不监听 TCP。
 - [ ] 确认没有任何 TCP 端口因 Game Link 被监听（`ss -lunpt` 查看 `gamelink-server` 只占 UDP）。
 - [ ] SSH：仅密钥登录、禁用密码与 root 登录、限制来源、及时更新；可选 fail2ban。
 - [ ] 启用系统自动安全更新；保持 NTP 时间同步（邀请有效期、时间戳依赖服务端时钟）。
@@ -200,6 +200,7 @@
 - [ ] 在测试环境验证过恢复流程：恢复后指纹不变（沿用同一 `cert_file`/`key_file`）、房间/成员/墓碑回到备份时刻。
 - [ ] 升级只替换可执行文件/镜像，**保留** `cert_file`、`key_file`、配置与 `state_file`；升级后核对指纹未变、状态仍在。
 - [ ] 升级前备份并停止服务；升级后检查端口、日志、客户端重连情况。保留上一版本以便回滚（状态格式不兼容时以备份回滚）。
+- [ ] 从 v0.1.0 的 Docker 部署升级到 v0.1.1 时，按 [deploy-docker.md](deploy-docker.md) 第 10.3 节把 `server.json` 的 `listen` 从 `0.0.0.0:443` 迁移为 `0.0.0.0:8443`（保留配置/证书/私钥/状态，**不要**用 `init --force` 改端口），放行 `8443/udp`、移除旧的 443 放行规则，并重新分发含 `宿主地址:8443` 的邀请码；对外 443 若确需提供，只能自行验证保留源 IP 的宿主层 UDP 重定向或改用原生 systemd。
 
 ### 5.5 服务端被入侵后的应急顺序
 
@@ -213,12 +214,12 @@
 
 Docker 与宿主防火墙（UFW、firewalld、直接写 nftables/iptables）的交互是自建服务最常见的「以为关了、其实开着」来源，部署时务必了解：
 
-1. **`-p`/`ports:` 发布的端口会绕过 UFW。** Docker 把发布端口写成 `DOCKER`/`DNAT` 规则，在 UFW 的 `INPUT` 规则之前被处理。即使 `ufw status` 显示 `443/udp DENY`，`ports: ["443:443/udp"]` 仍会把端口发布到所有网卡。不要在发布端口的同时依赖 UFW 拦截它。
+1. **`-p`/`ports:` 发布的端口会绕过 UFW。** Docker 把发布端口写成 `DOCKER`/`DNAT` 规则，在 UFW 的 `INPUT` 规则之前被处理。即使 `ufw status` 显示 `8443/udp DENY`，`ports: ["8443:8443/udp"]` 仍会把端口发布到所有网卡。不要在发布端口的同时依赖 UFW 拦截它；v0.1.1 的 Docker 默认模板使用 host 网络且不发布 `ports:`。
 2. **`docker-proxy`（userland proxy）可能抹掉真实客户端 IP。** 桥接网络 + 端口发布下，连接可能经 `docker-proxy` 转发，服务端看到的源 IP 变成 Docker 网桥网关地址（如 `172.17.0.1`）。后果：按 IP 的连接数/认证失败/加入限速把**所有成员算成同一个 IP**，一个滥用者就能拖累所有人；日志里的客户端 IP 也失去意义。
-3. **推荐（Linux）：`network_mode: host` + 宿主防火墙放行 UDP 端口。** 容器直接使用宿主网络栈：服务端绑定 `0.0.0.0:443/udp`，看到真实客户端 IP；此时 UFW/nftables 真正生效——必须显式 `ufw allow 443/udp`，并保持默认拒绝入站。`network_mode: host` 会让该容器共享宿主网络，失去 Docker 的网络隔离，所以一个容器只跑 Game Link，不要在同一 compose 里混跑其他服务。
+3. **推荐（Linux）：`network_mode: host` + 宿主防火墙放行 UDP 端口。** 容器直接使用宿主网络栈：v0.1.1 的 Docker 默认模板按 `server.json` 绑定 `0.0.0.0:8443/udp`（非 root、无任何 capability），看到真实客户端 IP；此时 UFW/nftables 真正生效——必须显式 `ufw allow 8443/udp`，并保持默认拒绝入站。`network_mode: host` 会让该容器共享宿主网络，失去 Docker 的网络隔离，所以一个容器只跑 Game Link，不要在同一 compose 里混跑其他服务。原生/systemd 部署仍默认 `443/udp`，防火墙相应放行 443/udp。
 4. **桥接模式的替代做法**（如果一定要用桥接网络）：明确接受「该端口不受 UFW 控制」；若要保留真实 IP，需关闭 userland proxy（Docker daemon `"userland-proxy": false`）并确认 DNAT 路径下源地址保留，同时用 `DOCKER-USER` 链或上游云防火墙限制访问。改动前先在测试机验证真实源 IP。rootless Docker 的端口发布同样经过代理，通常无法保留真实源 IP。
 5. **Docker Desktop（Windows/macOS）或云托管容器**：宿主网络模式行为与 Linux 原生 Docker 不同/不可用；端口发布由虚拟机或云负载均衡代理，源 IP 往往无法传给服务端。可选：用 Linux 小主机/VM 原生部署（systemd 二进制或 host 网络容器）、使用云防火墙/安全组只放行 UDP 端口，并接受按 IP 限速退化为共享桶。不要把 Docker Desktop 作为公网生产中继的首选。
-6. **IPv6 与云安全组**：若宿主启用 IPv6 且服务绑定双栈，记得在云安全组/防火墙同时放行（或明确拒绝）UDP 443 的 IPv6；IPv4 的 UFW 规则不代表 IPv6 已覆盖。
+6. **IPv6 与云安全组**：若宿主启用 IPv6 且服务绑定双栈，记得在云安全组/防火墙同时放行（或明确拒绝）UDP 8443（Docker 默认）/ 443（原生默认）的 IPv6；IPv4 的 UFW 规则不代表 IPv6 已覆盖。
 7. **验证而不是猜测**：在服务器上 `ss -lunp` 确认只有 `gamelink-server` 监听目标 UDP 端口；`ufw status verbose` / 云安全组核对；再从**另一台位于外网的机器**（不是服务器本机、不是同一内网）测试 UDP 端口可达性，并确认其他端口不可达。容器内检查监听地址时注意 host 模式下端口属于宿主网络命名空间。
 
 ```bash
@@ -226,10 +227,10 @@ Docker 与宿主防火墙（UFW、firewalld、直接写 nftables/iptables）的�
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw allow 22/tcp comment 'SSH (建议限制来源)'
-sudo ufw allow 443/udp comment 'Game Link relay (QUIC)'
+sudo ufw allow 8443/udp comment 'Game Link relay (QUIC)'
 sudo ufw enable
 sudo ufw status verbose
-sudo ss -lunp | grep ':443'      # 仅应看到 gamelink-server 的 UDP 监听
+sudo ss -lunp | grep ':8443'     # 仅应看到 gamelink-server 的 UDP 监听（Docker 默认 8443/udp；原生/systemd 为 443/udp）
 ```
 
 > 上例中的 SSH 端口与规则请按自己的环境调整；不要为了省事 `ufw disable` 或 `default allow`。
@@ -258,4 +259,4 @@ sudo ss -lunp | grep ':443'      # 仅应看到 gamelink-server 的 UDP 监听
 - [protocol.md](protocol.md)：安全强制检查清单（9.2/9.3）、错误码、邀请码与密钥格式、配置默认值。
 - [architecture.md](architecture.md)：组件、房间模型、数据平面、寻址约束。
 - [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：加固后的部署示例、备份、轮换与恢复。
-- [`SECURITY.md`](../SECURITY.md)：漏洞报告方式、支持版本与范围；[`LICENSE`](../LICENSE)：MIT 许可证；[`docs/release.md`](release.md)：发布清单与验证边界。
+- [`SECURITY.md`](../SECURITY.md)：漏洞报告方式、支持版本与范围；[`LICENSE`](../LICENSE)：MIT 许可证；[`docs/release.md`](release.md)：发布清单与验证边界；[`docs/server-retest-v0.1.1.md`](server-retest-v0.1.1.md)：v0.1.1 Linux 聚焦复测任务书（Docker 默认 8443/udp、无 `cap_add` 的实机复测）。

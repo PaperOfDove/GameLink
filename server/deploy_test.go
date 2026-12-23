@@ -93,7 +93,8 @@ func TestDeployArtifactsContainHardeningDirectives(t *testing.T) {
 		"FROM gcr.io/distroless/static-debian12:nonroot",
 		"USER 65532:65532",
 		"WORKDIR /var/lib/gamelink",
-		"EXPOSE 443/udp",
+		"ARG VERSION=0.1.1",
+		"EXPOSE 8443/udp",
 		`ENTRYPOINT ["/usr/local/bin/gamelink-server"]`,
 		`CMD ["run"]`,
 		"HEALTHCHECK",
@@ -118,8 +119,8 @@ func TestDeployArtifactsContainHardeningDirectives(t *testing.T) {
 		"network_mode: host",
 		"read_only: true",
 		`user: "65532:65532"`,
+		"cap_drop:",
 		"- ALL",
-		"- NET_BIND_SERVICE",
 		"no-new-privileges:true",
 		"- ./data:/var/lib/gamelink",
 		`command: ["run"]`,
@@ -130,6 +131,15 @@ func TestDeployArtifactsContainHardeningDirectives(t *testing.T) {
 		if !strings.Contains(compose, want) {
 			t.Errorf("docker-compose.yml missing %q", want)
 		}
+	}
+	// D1：host 网络 + 非 root 65532 下 Docker 不会把额外 capability 授予有效/ambient 集合，
+	// 因此 compose 不得再声明任何额外能力（cap_add / NET_BIND_SERVICE）；Docker 默认改用高位
+	// UDP 8443，由 init --listen 写入配置，run 与 healthcheck 均读取该配置，无需任何 capability。
+	if strings.Contains(compose, "cap_add") || strings.Contains(compose, "NET_BIND_SERVICE") {
+		t.Error("docker-compose.yml must not request extra capabilities; Docker default is UDP 8443 with none")
+	}
+	if !strings.Contains(compose, "init --listen 0.0.0.0:8443") {
+		t.Error("docker-compose.yml must document init --listen 0.0.0.0:8443 so the Docker default config uses UDP 8443")
 	}
 	if strings.Contains(compose, "\n    ports:") || strings.Contains(compose, "\n    privileged:") {
 		t.Error("compose must not publish ports with host networking or run privileged")

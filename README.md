@@ -5,14 +5,14 @@
 
 Game Link 是一套面向小圈子自建的游戏联机端口映射工具，由四部分组成：
 
-- **Go QUIC 中继服务端** `gamelink-server`：单个 UDP 端口（默认 443）接入，TLS 1.3 + 自签证书指纹固定；房间内 TCP 流与 UDP 数据报中继；Docker / systemd 部署。
+- **Go QUIC 中继服务端** `gamelink-server`：单个 UDP 端口接入（原生/systemd 默认 443，Docker Compose 模板默认 **8443/udp**），TLS 1.3 + 自签证书指纹固定；房间内 TCP 流与 UDP 数据报中继；Docker / systemd 部署。
 - **回环端口映射客户端核心** `client`：成员本机在 `127.77.x.y` 独立回环地址上映射房主声明的服务，同一电脑多网络同端口并行隔离。
 - **Windows 单 exe 图形客户端** `desktop/`：暗色中文界面（Wails v2），普通用户只需双击运行。
 - **共享协议包** `pkg/*`：帧/消息/密钥签名/限额、邀请码 `GLI1-...`、配置模型、证书指纹固定与 QUIC 参数。
 
 协议与接口契约见 [`docs/protocol.md`](docs/protocol.md)（协议版本 `1`，ALPN `gamelink/1`）。部署、安全、开发文档见下方[文档索引](#文档索引)。
 
-> 发布版本：**0.1.0**（协议 v1，ALPN `gamelink/1`）。许可证 [MIT](LICENSE)；漏洞报告与支持范围见 [`SECURITY.md`](SECURITY.md)；发布清单、校验值与验证边界见 [`docs/release.md`](docs/release.md)。命令、产物名与界面以对应实现和 `--help` 输出为准。本文档只使用占位符（如 `example.com`、`relay.example.com`、`<YOUR_SERVER_IP>`、`<建房密钥>`、`<邀请码>`），不包含任何真实服务器、域名、密钥或本机路径。
+> 发布版本：**0.1.1**（协议 v1，ALPN `gamelink/1`）。许可证 [MIT](LICENSE)；漏洞报告与支持范围见 [`SECURITY.md`](SECURITY.md)；发布清单、校验值与验证边界见 [`docs/release.md`](docs/release.md)（简版发布说明 [`docs/release-v0.1.1.md`](docs/release-v0.1.1.md)；最终集成验收报告 [`docs/final-acceptance-v0.1.1.md`](docs/final-acceptance-v0.1.1.md)）。命令、产物名与界面以对应实现和 `--help` 输出为准。本文档只使用占位符（如 `example.com`、`relay.example.com`、`<YOUR_SERVER_IP>`、`<建房密钥>`、`<邀请码>`），不包含任何真实服务器、域名、密钥或本机路径。
 
 ## 它解决什么问题
 
@@ -62,7 +62,7 @@ Game Link 的做法是：
 
 ```text
 ┌──────────────── 房主电脑 ───────────────────┐            ┌────────────── 中继服务端（公网）──────────────┐
-│  游戏服务（只监听 127.0.0.1:local_port）      │            │  单个 UDP 端口（默认 443）                    │
+│  游戏服务（只监听 127.0.0.1:local_port）      │            │  单个 UDP 端口（原生 443 / Docker 8443）      │
 │                     ▲                       │            │  QUIC + TLS 1.3 + DATAGRAM（ALPN gamelink/1） │
 │                     │ 127.0.0.1:local_port  │            │                                               │
 │       ┌─────────────┴─────────────┐         │  一条 QUIC  │   ┌──────────────┐      ┌──────────────┐    │
@@ -87,18 +87,18 @@ Game Link 的做法是：
 
 ### 第 1 步：部署中继服务端（房主或组织者）
 
-准备一台有公网 IP 的 Linux 小主机（VPS 或家里的独立小主机均可），开放一个 **UDP** 端口（默认 443；不需要 TCP、不需要域名或证书）。然后二选一：
+准备一台有公网 IP 的 Linux 小主机（VPS 或家里的独立小主机均可），开放一个 **UDP** 端口（原生/systemd 默认 443；Docker Compose 模板默认 **8443/udp**；不需要 TCP、不需要域名或证书）。然后二选一：
 
-- **Docker / Compose**：[`docs/deploy-docker.md`](docs/deploy-docker.md)（Linux 推荐 `network_mode: host`，避免端口发布绕过宿主防火墙与丢失真实客户端 IP）。
-- **systemd 二进制安装**：[`docs/deploy-systemd.md`](docs/deploy-systemd.md)（非 root 专用用户、只读系统目录、仅数据目录可写）。
+- **Docker / Compose**：[`docs/deploy-docker.md`](docs/deploy-docker.md)（v0.1.1 默认 **8443/udp** 高位端口、非 root 且不保留任何 capability；`init` 必须带 `--listen 0.0.0.0:8443`；Linux 推荐 `network_mode: host`，避免端口发布绕过宿主防火墙与丢失真实客户端 IP）。
+- **systemd 二进制安装**：[`docs/deploy-systemd.md`](docs/deploy-systemd.md)（默认仍为 **443/udp**，由 systemd 的 `CAP_NET_BIND_SERVICE` ambient capability 绑定；非 root 专用用户、只读系统目录、仅数据目录可写）。
 
-> 部署模板（`deploy/` 下的 Dockerfile、compose、systemd unit）随仓库提供并通过了仓库内的静态断言测试；开发环境没有 Linux Docker/systemd，**尚未在真实目标主机上构建或启动实跑**。首次部署请按对应文档逐步验证：`healthcheck`/健康状态、`ss -lunp` 只看到预期的 UDP 监听、从外网测试 UDP 端口可达。
+> 部署模板与验证边界（如实说明）：`deploy/` 下的 Dockerfile、compose、systemd unit 随仓库提供并通过了仓库内的静态断言与 QA 静态审查。v0.1.0 的真实 Linux 实机测试暴露了 D1（Docker 在非 root + host 网络下用 `cap_add: [NET_BIND_SERVICE]` 绑定 443/udp 失败）；**v0.1.1 的 Docker 默认模板已改为 8443/udp 并移除 `cap_add`**，但该修订与本版 `-race`、Linux 专属测试、systemd 实机启动一样，**截至本文更新尚未在真实 Linux 主机上重新实跑**，将由外部测试机按 [`docs/server-retest-v0.1.1.md`](docs/server-retest-v0.1.1.md) 复测；systemd/原生路径仍默认 443/udp，同样需按 [`docs/deploy-systemd.md`](docs/deploy-systemd.md) 逐项验证。首次部署请按对应文档逐步验证：`healthcheck`/健康状态、`ss -lunp` 只看到预期的 UDP 监听（Docker 默认 8443）、从外网测试该 UDP 端口可达。
 
 两种方式的第一步都是执行 `gamelink-server init`：生成建房密钥（形如 `glhost_...`，**明文只在终端输出一次**）、自签名服务端证书与服务端配置。请立即把建房密钥离线保存，并记下 `init` 打印的**证书指纹**（64 位十六进制）。服务端配置只保存派生公钥，之后无法从服务端找回建房密钥。
 
 ### 第 2 步：房主创建网络并生成邀请码
 
-1. 运行 `GameLink.exe`，打开侧边栏「设置」→「中继服务器与建房密钥」→「添加服务器」：填写**服务器地址**（如 `relay.example.com:443` 或 `<YOUR_SERVER_IP>:443`，可省略端口默认 443）与**建房密钥**（`glhost_...` 59 字符；保存后界面只显示掩码 `glhost_••••<末4位>`）。建房密钥经 Windows DPAPI 加密保存到 `secrets.dat`，不进入普通配置或日志。
+1. 运行 `GameLink.exe`，打开侧边栏「设置」→「中继服务器与建房密钥」→「添加服务器」：填写**服务器地址**（原生/systemd 默认 443，例如 `relay.example.com:443`；Docker Compose 模板默认 8443，例如 `relay.example.com:8443` 或 `<YOUR_SERVER_IP>:8443`；省略端口时默认 443，所以 Docker 部署必须写明 `:8443`）与**建房密钥**（`glhost_...` 59 字符；保存后界面只显示掩码 `glhost_••••<末4位>`）。建房密钥经 Windows DPAPI 加密保存到 `secrets.dat`，不进入普通配置或日志。
 2. 新添加的服务器显示「尚未固定指纹」。在设置页点「验证指纹」——客户端只做 TLS 握手探测、不发送任何凭据；弹出「确认服务器指纹」对话框显示完整 SHA-256（32 组冒号分隔 hex）。与 `gamelink-server init` 输出核对一致后点「确认并固定指纹」；不一致请取消并检查。未固定指纹的服务器不能用于创建网络。
 3. 在「网络 / 隧道」页右上角点「创建网络」并命名（如「樱花联机」），选择已固定指纹的服务器；客户端分配独立 `127.77.x.y` 回环地址、真实连接中继，并按所选有效期生成首枚邀请码（首次连接失败会回滚，不留孤儿网络）。
 4. 在网络卡片中点「添加服务」：名称、协议（TCP/UDP）、本地目标端口 `local_port`、对外端口 `external_port`。同一个游戏若同时需要 TCP 与 UDP，请添加两条服务（可共用同一对外端口）。在线时立即下发；离线时只保存本地、上线后自动对账。
@@ -117,7 +117,7 @@ Game Link 的做法是：
 
 ## Windows 单 exe 使用流程
 
-图形客户端是单个可执行文件 `GameLink.exe`：仓库根 `dist/GameLink.exe`（Wails 原始输出 `desktop/build/bin/GameLink.exe`，两者内容一致），15,242,752 字节（约 14.54 MB），SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`（t9 最终集成在提交 `4f7a922` 的干净工作区用 `desktop/scripts/build.ps1` 连续两次重建结果一致；早先 t5 构建的 `3ad51344…` 与未提交工作区重建值不再作为发布校验值，见 [`docs/release.md`](docs/release.md) 与 [`docs/final-acceptance.md`](docs/final-acceptance.md)），版本资源 `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.0`。单个 exe 内嵌前端与图标，不需要随附 DLL/资源目录，也没有安装器；不安装驱动、不创建虚拟网卡、不写路由表，普通用户权限即可，不需要管理员。
+图形客户端是单个可执行文件 `GameLink.exe`：仓库根 `dist/GameLink.exe`（Wails 原始输出 `desktop/build/bin/GameLink.exe`，两者内容一致）。**v0.1.1** 产物为 15,242,752 字节（约 14.54 MB），SHA-256 `a456476fbd2caee7b140c0f94535b51de4435c1d9bd81e1ab1032e79662bb748`（版本资源升级后由桌面工程师以 `desktop/scripts/build.ps1 -SkipInstall` 重建，实测两处一致；最终发布校验值以 Release 附件中的 `SHA256SUMS` 为准），版本资源 `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.1`（固定版本 `0.1.1.0`）。历史 v0.1.0 最终产物同为 15,242,752 字节、SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`，仅作历史记录，见 [`docs/release-v0.1.0.md`](docs/release-v0.1.0.md) 与 v0.1.0 最终验收报告 [`docs/final-acceptance.md`](docs/final-acceptance.md)（v0.1.1 验收见 [`docs/final-acceptance-v0.1.1.md`](docs/final-acceptance-v0.1.1.md)）。单个 exe 内嵌前端与图标，不需要随附 DLL/资源目录，也没有安装器；不安装驱动、不创建虚拟网卡、不写路由表，普通用户权限即可，不需要管理员。
 
 **运行要求**：Windows 10 2004 (19041) 及以上，或 Windows 11 x64；需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带；旧版 Windows 10 若缺失，请从 Microsoft 官方渠道安装）。exe 未做代码签名，首次运行可能触发 Windows SmartScreen「未知发布者」提示——本文不承诺无安全警告，请核对来源与发布页的 SHA-256 校验值后自行决定是否运行。
 
@@ -183,16 +183,21 @@ Game Link 的设计目标是「受信任的小圈子自建中继」，请如实�
 |---|---|
 | [`docs/protocol.md`](docs/protocol.md) | 协议与共享基础规范 v1（权威契约）：传输层、帧格式、全部消息、权限矩阵、房间状态机、TCP/UDP 中继、错误码、安全要求、邀请码与密钥格式、配置默认值、测试向量 |
 | [`docs/architecture.md`](docs/architecture.md) | 架构说明：组件与职责、拓扑与数据流、认证、房间模型、寻址约束、TCP/UDP 数据平面、资源上限、密钥与数据分布、已知限制 |
-| [`docs/deploy-docker.md`](docs/deploy-docker.md) | 用 Docker / Docker Compose 部署服务端：init、目录与挂载、host 网络、防火墙、备份、升级、轮换、排障 |
-| [`docs/deploy-systemd.md`](docs/deploy-systemd.md) | 用 systemd 在 Linux 主机上部署服务端：专用用户、安装、加固单元、防火墙、备份、升级、轮换、恢复 |
+| [`docs/deploy-docker.md`](docs/deploy-docker.md) | 用 Docker / Docker Compose 部署服务端：v0.1.1 默认 8443/udp（非 root、无任何 capability，`init --listen 0.0.0.0:8443`）、D1 历史、init、目录与挂载、host 网络、防火墙、备份、从 v0.1.0 的 443 升级迁移、轮换、排障 |
+| [`docs/deploy-systemd.md`](docs/deploy-systemd.md) | 用 systemd 在 Linux 主机上部署服务端（默认仍 443/udp，由 ambient capability 绑定）：专用用户、安装、加固单元、防火墙、备份、升级、轮换、恢复 |
 | [`docs/security.md`](docs/security.md) | 威胁模型、链路加密边界、邀请码泄露与吊销语义、建房密钥保管与轮换、服务端加固清单、Docker + UFW 风险、已知限制 |
 | [`docs/development.md`](docs/development.md) | 开发与测试：工具链脚本、构建/测试命令、仓库结构、测试分层、本地联调、编码与文档约定、提交前自查 |
 | [`docs/faq.md`](docs/faq.md) | 常见问题：与 port-forward/VPN 的区别、游戏连接、邀请码与踢人、部署运维、错误码与排障 |
-| [`docs/release.md`](docs/release.md) | 发布清单与发布说明：版本、源码与二进制位置、校验值、构建/使用命令、QA 与 t11 回归结果、t9 最终集成复验、验证边界、发布检查表 |
-| [`docs/final-acceptance.md`](docs/final-acceptance.md) | t9 最终集成验收报告：复跑命令与实测结果、最终产物大小/SHA-256、协议与安全边界核对、真实二进制冒烟、集成清理项与未实跑边界 |
+| [`docs/release.md`](docs/release.md) | 发布清单与发布说明（当前 **v0.1.1**）：D1–D4 修复与桌面 0.1.1、源码与二进制位置、校验值、构建/使用命令、已执行验证证据、未实跑边界、发布检查表；v0.1.0 历史见下 |
+| [`docs/release-v0.1.1.md`](docs/release-v0.1.1.md) | v0.1.1 简版发布说明：D1–D4 修复要点、产物校验值、升级提醒（Docker 8443、原生 443）、验证与未实跑边界 |
+| [`docs/release-v0.1.0.md`](docs/release-v0.1.0.md) | v0.1.0 发布清单与发布说明（历史存档，不适用于 v0.1.1） |
+| [`docs/final-acceptance.md`](docs/final-acceptance.md) | v0.1.0 最终集成验收报告（历史记录，**不适用于 v0.1.1**）：当时复跑命令与实测结果、v0.1.0 产物大小/SHA-256、协议与安全边界核对、真实二进制冒烟、集成清理项与未实跑边界 |
+| [`docs/final-acceptance-v0.1.1.md`](docs/final-acceptance-v0.1.1.md) | **v0.1.1 最终集成验收报告（当前）**：提交与 31 个文件变更面、版本一致性、根/桌面质量门与 D4/QA09/QA10 实测、exe 大小/SHA-256/PE 资源、D1–D4 状态、仍待 Linux 实机复测的边界与 captain 发布交接清单 |
+| [`docs/server-retest-v0.1.1.md`](docs/server-retest-v0.1.1.md) | v0.1.1 Linux 聚焦复测任务书：无 `.git` 归档整套测试、`-race`、D3 Linux 分支、D4 多轮稳定、新默认 Compose 8443/udp 的 B1–B8 全流程、systemd 抽检与外部可达性条件项、安全规则与报告格式 |
+| [`docs/server-test-agent-brief.md`](docs/server-test-agent-brief.md) | v0.1.0 Linux 实机测试任务书（历史存档；顶部指向 v0.1.1 复测任务书） |
 | [`SECURITY.md`](SECURITY.md) | 漏洞报告流程、支持版本、处理范围、安全模型要点与披露约定 |
 | [`LICENSE`](LICENSE) | MIT 许可证 |
-| [`tests/QA-REPORT.md`](tests/QA-REPORT.md) | 独立安全审查与端到端验证报告（QA；含 F1/F2 缺陷记录、复验与未实跑项） |
+| [`tests/QA-REPORT.md`](tests/QA-REPORT.md) | 独立安全审查与端到端验证报告（QA；含 v0.1.0 的 F1/F2 缺陷记录、复验与未实跑项，v0.1.1 最终回归见其 v0.1.1 章节） |
 
 ## 仓库结构
 
@@ -213,7 +218,9 @@ Game Link 的设计目标是「受信任的小圈子自建中继」，请如实�
 ├── tests/                   端到端 / 安全测试与 QA-REPORT.md
 ├── scripts/                 bootstrap-go.ps1、go.ps1、check.ps1
 ├── .github/workflows/ci.yml CI：Linux Go 检查/测试/构建、Linux 竞态检测、Windows 桌面测试与单 exe、Docker 镜像构建
-├── docs/release.md          发布清单与发布说明
+├── docs/release.md          发布清单与发布说明（当前 v0.1.1）
+├── docs/release-v0.1.1.md   v0.1.1 简版发布说明
+├── docs/server-retest-v0.1.1.md  v0.1.1 Linux 聚焦复测任务书
 ├── LICENSE                  MIT 许可证
 ├── SECURITY.md              漏洞报告与安全策略
 ├── go.mod / go.sum          根模块 github.com/game-link/game-link（Go 1.27.5，quic-go v0.67.0 固定）
@@ -246,8 +253,9 @@ Linux / macOS / CI 安装 Go 1.27.5 后直接运行同名 `go test ./...`、`go 
 - UDP 不可靠：超过约 1160 字节（默认配置）的 UDP 消息被分片，丢一片即整条丢弃；不转发局域网广播/组播发现。
 - 成员映射地址仅 IPv4 回环 `127.77.0.0/16`；图形客户端仅 Windows，无移动端；非 Windows 的客户端密钥文件回退仅供测试。
 - 限速默认值面向小圈子，NAT 后共享出口 IP 或 Docker 桥接代理可能造成误伤或共享限速桶，可按需调整并使用 host 网络模式。
+- **Docker 部署默认端口为 8443/udp，不是 443**：v0.1.1 起 compose 模板以非 root + 无任何 capability 运行，`init` 必须带 `--listen 0.0.0.0:8443`；防火墙、云安全组、客户端服务器地址与邀请码都使用 8443。原生/systemd 仍默认 443/udp。对外 443 需自行在宿主机做保留真实源 IP 的 UDP 重定向（v0.1.1 未实现、未验证）或改用 systemd；详见 [`docs/deploy-docker.md`](docs/deploy-docker.md)。
 - 图形客户端 exe 未签名，首次运行可能出现 Windows SmartScreen 提示；真实桌面窗口的自动启动/点击验证尚未完成，需人工复核；界面暂不提供关闭房间、删除网络、成员主动退出、编辑已有服务（可删映射后重加）；桌面日志仅内存（最多 500 条，重启清空）；完整清单见 [`desktop/README.md`](desktop/README.md) 第 7 节。
-- **验证边界（如实披露）**：开发环境为 Windows，本机未实跑真实 Linux Docker 构建/启动、systemd 启动、Linux 专属属主保留测试（`server/init_owner_unix_test.go`）与 `go test -race`（无 C/汇编工具链）；CI 工作流已配置这些 Linux 作业，但本地未执行过 Actions。Docker/systemd 部署模板为经静态断言测试的示例，首次部署请按 [`docs/deploy-docker.md`](docs/deploy-docker.md) / [`docs/deploy-systemd.md`](docs/deploy-systemd.md) 逐项验证。详见 [`docs/release.md`](docs/release.md) 与 [`tests/QA-REPORT.md`](tests/QA-REPORT.md)。
+- **验证边界（如实披露）**：开发环境为 Windows。v0.1.0 的真实 Linux 实机测试暴露了 D1–D4；v0.1.1 已修复并有 Windows 开发机的单元/多轮/静态验证证据（D1 默认改 8443 且无 `cap_add`；D2 无 `.git` 归档副本的 QA10 通过；D3 非 Windows 测试回退断言已改，但 Linux 分支未在 Windows 执行；D4 两个重连测试各 20 轮通过；桌面端 0.1.1 重建），但本机仍未实跑 **v0.1.1 的真实 Linux Docker 8443 构建/启动/健康/E2E**、`go test -race`、Linux 专属属主保留测试（`server/init_owner_unix_test.go`）、D3 的 Linux 分支、D4 的 Linux 多轮、真实 systemd 启动与外部主机可达性；CI 工作流已配置 Linux 作业但未在 GitHub Actions 实跑。上述 Linux 项由外部测试机按 [`docs/server-retest-v0.1.1.md`](docs/server-retest-v0.1.1.md) 复测，结果交回前不得写成实机通过；Docker/systemd 首次部署请按 [`docs/deploy-docker.md`](docs/deploy-docker.md) / [`docs/deploy-systemd.md`](docs/deploy-systemd.md) 逐项验证。最终 QA 回归见 [`tests/QA-REPORT.md`](tests/QA-REPORT.md) 的 v0.1.1 章节；最终集成验收、提交面与发布交接见 [`docs/final-acceptance-v0.1.1.md`](docs/final-acceptance-v0.1.1.md)，详情与历史见 [`docs/release.md`](docs/release.md)。
 
 更多问答见 [`docs/faq.md`](docs/faq.md)，设计与取舍见 [`docs/architecture.md`](docs/architecture.md) 与 [`docs/protocol.md`](docs/protocol.md) 第 13 节。
 

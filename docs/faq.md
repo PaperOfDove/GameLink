@@ -23,7 +23,7 @@ Game Link 不是 VPN，不创建虚拟网卡，不改路由表，不让你访问
 
 ### A3. 需要域名、公网 CA 证书或备案吗？
 
-不需要。服务端使用 `init` 生成的自签名 Ed25519 证书，客户端靠邀请码或首次确认固定的**证书指纹**来信任它，不依赖系统 CA、域名或证书有效期校验。你只需要一个外网可达的 UDP 端口（默认 443）。如果服务器有域名也可以用域名填地址（如 `relay.example.com:443`），但不是必须的。
+不需要。服务端使用 `init` 生成的自签名 Ed25519 证书，客户端靠邀请码或首次确认固定的**证书指纹**来信任它，不依赖系统 CA、域名或证书有效期校验。你只需要一个外网可达的 UDP 端口（原生/systemd 默认 443；Docker Compose 模板默认 **8443/udp**，见 D13）。如果服务器有域名也可以用域名填地址（如 `relay.example.com:443`；Docker 默认端口时写 `relay.example.com:8443`），但不是必须的。
 
 ### A4. 服务端能看到我的游戏流量吗？
 
@@ -134,7 +134,7 @@ Game Link 只转发房主声明的单播 TCP/UDP 端口，不转发局域网广�
 
 ### D1. 需要开放哪些端口？需要域名吗？
 
-只需要一个入站 **UDP** 端口（默认 443；可用 `listen` 改为其他端口，或云负载均衡/防火墙映射）。Game Link 不监听 TCP。出站方面服务器只需正常的系统更新/NTP；客户端/房主只需能向该 UDP 端口发起出站 QUIC。服务器不需要域名、不需要 80/443 TCP、不需要 TLS 证书文件。
+只需要一个入站 **UDP** 端口：原生/systemd 默认 443；**Docker Compose 模板自 v0.1.1 起默认 8443/udp**（非 root、无任何 capability）。可用 `listen` 改为其他端口（或云负载均衡/防火墙映射），但防火墙/云安全组要放行实际使用的 UDP 端口，客户端服务器地址与邀请码要写对应的 `宿主地址:端口`（Docker 默认即 `宿主地址:8443`）。Game Link 不监听 TCP。出站方面服务器只需正常的系统更新/NTP；客户端/房主只需能向该 UDP 端口发起出站 QUIC。服务器不需要域名、不需要 80/443 TCP、不需要 TLS 证书文件。
 
 ### D2. 客户端提示证书指纹不匹配怎么办？
 
@@ -182,7 +182,7 @@ Game Link 只转发房主声明的单播 TCP/UDP 端口，不转发局域网广�
 
 ### D10. 使用 Docker 部署时，按 IP 限速和真实 IP 看起来不对？
 
-桥接网络 + `docker-proxy` 端口发布可能把所有客户端显示成 Docker 网关 IP，导致按 IP 限速变成共享桶。Linux 推荐 `network_mode: host` 并让宿主防火墙只放行该 UDP 端口（同时注意 `-p` 发布端口会绕过 UFW）。详见 [security.md](security.md) 第 6 节与 [deploy-docker.md](deploy-docker.md)。
+桥接网络 + `docker-proxy` 端口发布可能把所有客户端显示成 Docker 网关 IP，导致按 IP 限速变成共享桶。Linux 推荐 `network_mode: host` 并让宿主防火墙只放行该 UDP 端口（同时注意 `-p` 发布端口会绕过 UFW）。v0.1.1 的 Docker 默认模板已经是 host 网络 + `8443/udp`，且不发布 `ports:`。详见 [security.md](security.md) 第 6 节与 [deploy-docker.md](deploy-docker.md)。
 
 ### D11. 服务端日志里会有密钥或游戏内容吗？
 
@@ -191,6 +191,12 @@ Game Link 只转发房主声明的单播 TCP/UDP 端口，不转发局域网广�
 ### D12. 服务端放在哪里比较好？带宽要多少？
 
 放在成员与房主延迟都较低的 Linux 主机/VPS 上。中继流量 = 所有房间的游戏流量之和；默认每房间上限 32 MiB/s，实际按你的游戏与带宽选择。一个 UDP 端口即可，不需要域名。避免与个人数据或不受信服务混布，详见 [security.md](security.md) 第 5 节。
+
+### D13. Docker 部署为什么默认用 8443/udp 而不是 443？还能用 443 吗？
+
+v0.1.0 的 Docker 模板曾用非 root `65532` + host 网络 + `cap_add: [NET_BIND_SERVICE]` 去绑定 443/udp，但在真实 Linux 实机测试中 Docker 并没有把该 capability 授予非 root 容器进程的有效集合，绑定失败（D1）。因此 **v0.1.1 起 Docker Compose 模板默认改为高位 `8443/udp`，并删除 `cap_add`**（只保留 `cap_drop: [ALL]`）：初始化时用 `docker compose run --rm gamelink-server init --listen 0.0.0.0:8443` 把监听地址写入配置，`run` 与 `healthcheck` 都读取它；防火墙/云安全组放行 **8443/udp**，客户端服务器地址与邀请码写 `宿主地址:8443`。不要把 `cap_add`、`privileged` 或 root 加回去换 443。
+
+**原生/systemd 仍然默认 443/udp**（systemd 的 ambient capability 机制不同，单元模板未变）。如果 Docker 部署确需对外 443，可选方案是保持容器监听 8443、不加任何 capability，在宿主机网络层用 nftables 等把 443/udp 重定向到 8443/udp，并**保留真实客户端源 IP**；该方案不是默认配置、v0.1.1 未实现未验证，必须自行在目标 Linux 实机上验证后才能上线；或改用原生 systemd 默认 443。从 v0.1.0 的 Docker 部署升级见 [deploy-docker.md](deploy-docker.md) 第 10.3 节。详见 [deploy-docker.md](deploy-docker.md) 第 5.1 节与 [security.md](security.md) 第 6 节。
 
 ## E. 客户端使用
 
@@ -241,7 +247,7 @@ v1 没有第二因素、多房主、按成员的服务级 ACL 或加入审批。
 
 1. **服务端在跑吗**：服务器上确认进程/容器状态正常、日志无报错；`ss -lunp` 只看到预期的 UDP 监听。
 2. **外网 UDP 可达吗**：云安全组/防火墙/UFW 是否放行该 UDP 端口；从**另一台外网机器**测试，而不是只在本机 `127.0.0.1` 测试；Docker 用户参见 D10 与安全文档第 6 节。
-3. **地址对吗**：邀请码/房主设置里的 `host:port` 是否指向可达地址与正确端口（默认 443）。域名能解析到正确 IP。
+3. **地址对吗**：邀请码/房主设置里的 `host:port` 是否指向可达地址与正确端口（原生/systemd 默认 443；Docker Compose 模板默认 8443，地址必须写 `宿主地址:8443`）。域名能解析到正确 IP。
 4. **指纹对吗**：服务端是否重新 `init` 过导致证书变化；成员需导入新邀请码，房主需重新确认指纹（见 D2）。
 5. **时间对吗**：服务器 NTP 正常；时钟偏差会导致邀请码有效期异常（`INVITE_EXPIRY_INVALID` 或过早过期）。
 6. **邀请码状态**：是否已被更换、过期、房间已关闭重建，或本地设备被踢/达到成员上限（见 C9 错误表）。

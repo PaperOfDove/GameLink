@@ -89,7 +89,7 @@ function browserAbout(): AboutInfo {
   const ua = nav?.userAgent ?? '';
   const arch = /arm|aarch/i.test(ua) ? 'arm64' : /x64|win64|wow64|x86_64/i.test(ua) ? 'x64' : '未知';
   return {
-    version: '0.1.0',
+    version: '0.1.1',
     channel: '开发预览 · 界面演示',
     runtime: 'browser',
     wailsVersion: '—（浏览器预览）',

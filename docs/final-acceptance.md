@@ -1,5 +1,7 @@
 # Game Link（鸽链）t9 最终集成验收报告
 
+> **历史文档（v0.1.0 最终验收）**：本文件是 v0.1.0 发布时的 t9 最终集成验收报告，仅作历史记录保留；其中的版本号、exe 大小/SHA-256、测试计数与部署默认端口（Docker 443/udp + `cap_add`）均为 v0.1.0 当时的事实，**不适用于 v0.1.1**。v0.1.1 的最终集成验收报告见 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)，修复、产物与验证边界见 [`release.md`](release.md) 与 [`release-v0.1.1.md`](release-v0.1.1.md)；v0.1.1 的 Linux 实机复测任务书见 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)。
+
 > 任务：`t9 [final-integration]`（Timeline `tree-450b6df078e8bf34`）　执行：`architect`（基础架构师 / Go 工程师）　日期：2026-12-23
 >
 > 范围：核对全部成员交付与最终工作区，独立复跑根质量门、测试、构建、Windows 单 exe 重建与真实二进制冒烟；检查协议一致性、安全边界、部署模板、文档与敏感信息；修复残留集成问题并给出交付结论与验证边界。

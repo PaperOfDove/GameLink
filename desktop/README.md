@@ -2,6 +2,7 @@
 
 > 目录：`desktop/`（独立 Go module `github.com/game-link/game-link/desktop`，通过 `replace` 引用仓库根模块的 `client`、`pkg/*`）  
 > 状态：**t5 `desktop-integration` 完成** —— Wails v2 桌面外壳已接入真实客户端核心（`client.Manager`），移除 Go Mock 后端；敏感凭据由 Windows DPAPI 加密保存；产出真实模式单 exe `dist/GameLink.exe`。
+> 当前版本：**v0.1.1** —— 桌面端产品版本由 0.1.0 升级到 0.1.1（PE 版本资源 `0.1.1` / 固定版本 `0.1.1.0`、`about.version`、前端包版本同步；`ProductName` 不变），并重建单 exe。历史 v0.1.0 的产物哈希仍在下表保留说明。
 
 | 界面设计预览（浏览器 TS Mock，非真实运行截图） | |
 | --- | --- |
@@ -116,10 +117,10 @@ pwsh -NoProfile -File ../scripts/go.ps1 vet ./...
 | 项 | 值 |
 | --- | --- |
 | 发布产物 | 仓库根 `dist/GameLink.exe`（Wails 原始输出 `desktop/build/bin/GameLink.exe`，两者内容一致） |
-| 大小 | **15,242,752 字节（14.54 MB）** |
-| SHA-256 | `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`（t9 最终集成在提交 `4f7a922` 的干净工作区连续两次 `desktop/scripts/build.ps1` 重建一致；旧构建哈希见 [`../docs/release.md`](../docs/release.md) 与 [`../docs/final-acceptance.md`](../docs/final-acceptance.md)） |
+| 大小 | **15,242,752 字节（14.54 MB）**（v0.1.1 重建产物实测；与 v0.1.0 最终产物字节数相同，但哈希不同） |
+| SHA-256 | `a456476fbd2caee7b140c0f94535b51de4435c1d9bd81e1ab1032e79662bb748`（v0.1.1：桌面端版本资源升级后在当前工作区执行 `pwsh -NoProfile -File desktop/scripts/build.ps1 -SkipInstall` 重建；`dist/GameLink.exe` 与 Wails 原始输出 `desktop/build/bin/GameLink.exe` 字节一致。**历史哈希说明**：v0.1.0 最终发布产物为 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`，同为 15,242,752 字节，由 t9 最终集成在提交 `4f7a922` 的干净工作区连续两次 `desktop/scripts/build.ps1` 重建一致；更早的构建哈希见 [`../docs/release.md`](../docs/release.md) 与 [`../docs/final-acceptance.md`](../docs/final-acceptance.md)） |
 | 形态 | 单个 exe，内嵌前端 JS/CSS/字体与图标；无安装器、无需随附 DLL 或资源目录 |
-| 版本资源 | `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.0`、`FileDescription=Game Link（鸽链）桌面客户端`、`CompanyName=Game Link`、版权与说明；自定义品牌图标（16–256 多尺寸 ICO）已从 exe 提取核对 |
+| 版本资源 | `ProductName=Game Link（鸽链）`（不变）、`ProductVersion=0.1.1`、`FileVersion=0.1.1`、固定版本 `0.1.1.0`、`FileDescription=Game Link（鸽链）桌面客户端`、`CompanyName=Game Link`、版权与说明；自定义品牌图标（16–256 多尺寸 ICO）已从 exe 提取核对。v0.1.1 重建产物已用 Windows `VersionInfo` 核对 |
 | 签名 | **未签名**；首次运行可能触发 Windows SmartScreen「未知发布者」，由用户自行确认。公开发布前建议代码签名 |
 | 运行数据 | 默认 `%APPDATA%\GameLink`（见下节）；可用 `GAMELINK_DATA_DIR` 覆盖（隔离测试/便携运行） |
 
@@ -228,7 +229,7 @@ React 页面 / 弹窗 ── DesktopBridge（src/api/types.ts）
 | 前端测试（6 文件 / **50 项**） | `cd desktop/frontend; npm test` | `validators`、`invite-codec`（含 Go 已知答案向量）、`mock/bridge`（TOFU 流程 + 全部操作）、`wails/bridge`（15 个方法映射、拒绝规范化）、`app.test.tsx`（9 项界面交互：首屏/创建/映射校验/有效期与更换确认/复制/踢人/导入/启停+离线邀请码限制/设置含指纹核对与重置/未固定指纹引导/日志）、`live-ui.test.tsx`（2 项 live 模式渲染：无演示入口、房主离线、离线房间限制、指纹三态、真实 Wails/DPAPI 信息、首次启动空状态引导） |
 | 桌面 Go 测试（**5 项**） | `cd desktop; pwsh -NoProfile -File ../scripts/go.ps1 test -count=1 -v ./...` | 全部 PASS（约 2.4s）：见下 |
 | 质量门 | `pwsh -NoProfile -File desktop/scripts/check.ps1` | exit 0：前端 typecheck → vitest → vite build；Go gofmt → vet → test |
-| 完整构建 | `pwsh -NoProfile -File desktop/scripts/build.ps1` | exit 0：npm ci → 前端构建 → Wails 编译 → 复制到 `dist/GameLink.exe`；产物大小/SHA-256/版本资源/自定义图标已核对 |
+| 完整构建（v0.1.1 重建） | `pwsh -NoProfile -File desktop/scripts/build.ps1 -SkipInstall` | exit 0：依赖已就绪，跳过 npm ci → 前端 `tsc --noEmit && vite build` → Wails 编译（production，windows/amd64）→ 复制到 `dist/GameLink.exe`；产物大小/SHA-256/PE 版本资源（0.1.1、`ProductName` 不变）已核对 |
 
 **Go 集成测试（`live_backend_test.go`）详情**：
 

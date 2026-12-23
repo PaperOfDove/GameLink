@@ -26,7 +26,7 @@ function liveFixture(): Bootstrap {
   return {
     mode: 'live',
     about: {
-      version: '0.1.0',
+      version: '0.1.1',
       channel: 'Windows 桌面版',
       runtime: 'wails',
       wailsVersion: 'v2.17.4',

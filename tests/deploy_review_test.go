@@ -3,6 +3,7 @@ package tests
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,7 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 		stage := -1
 		final := map[string]string{}        // 最终阶段中出现的单值指令
 		finalLists := map[string][]string{} // 最终阶段的 JSON 数组指令
+		var finalExposes []string           // 最终阶段的所有 EXPOSE（逐条断言，避免后一条掩盖前一条）
 		var buildRun strings.Builder
 		var copyInstructions []string
 		for _, line := range lines {
@@ -120,12 +122,16 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 				}
 			case "COPY":
 				copyInstructions = append(copyInstructions, rest)
-			case "USER", "WORKDIR", "EXPOSE", "STOPSIGNAL":
+			case "USER", "WORKDIR", "STOPSIGNAL":
 				if stage == len(froms)-1 || kw == "USER" && stage >= 0 {
 					final[kw] = rest
 					if kw == "USER" && stage >= 0 && stage != len(froms)-1 && rest == "root" {
 						t.Fatalf("build stage switches to root explicitly: %q", line)
 					}
+				}
+			case "EXPOSE":
+				if stage == len(froms)-1 {
+					finalExposes = append(finalExposes, rest)
 				}
 			case "ENTRYPOINT", "CMD":
 				if stage == len(froms)-1 {
@@ -162,8 +168,15 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 		if froms[1] != "gcr.io/distroless/static-debian12:nonroot" {
 			t.Fatalf("unexpected runtime stage image: %q", froms[1])
 		}
-		if !strings.Contains(text, "ARG VERSION=0.1.0") {
-			t.Fatal("Dockerfile missing ARG VERSION=0.1.0")
+		// v0.1.1：生效的 ARG VERSION 默认值必须恰好是 0.1.1（旧的 0.1.0 不再允许）。
+		var versionDefaults []string
+		for _, line := range lines {
+			if strings.HasPrefix(strings.ToUpper(line), "ARG VERSION=") {
+				versionDefaults = append(versionDefaults, strings.TrimSpace(line[len("ARG VERSION="):]))
+			}
+		}
+		if len(versionDefaults) != 1 || versionDefaults[0] != "0.1.1" {
+			t.Fatalf("Dockerfile ARG VERSION defaults = %v, want exactly [0.1.1]", versionDefaults)
 		}
 		runText := buildRun.String()
 		for _, want := range []string{"CGO_ENABLED=0", "GOOS=linux", "-trimpath", "-s -w", "-X main.version=${VERSION}", "./cmd/gamelink-server", "-o /out/gamelink-server"} {
@@ -196,8 +209,24 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 		if final["WORKDIR"] != "/var/lib/gamelink" {
 			t.Fatalf("final stage WORKDIR = %q", final["WORKDIR"])
 		}
-		if final["EXPOSE"] != "443/udp" {
-			t.Fatalf("final stage EXPOSE = %q, want 443/udp", final["EXPOSE"])
+		// D1（v0.1.1）：Docker 默认部署以非 root(65532:65532) 且无额外 capability 运行，
+		// 使用高位 UDP 端口 8443（由 init --listen 写入 server.json，run/healthcheck 读取同一配置）。
+		// 最终阶段 EXPOSE 必须恰好是 8443/udp，生效指令不得再引用低端口 443，且文档化的 init 流程必须为 8443。
+		if !sameStrings(finalExposes, []string{"8443/udp"}) {
+			t.Fatalf("final stage EXPOSE = %v, want exactly [8443/udp] (no 443/udp low-port default)", finalExposes)
+		}
+		// 低端口 443（正则要求两侧非数字，避免把高位端口 8443 误判为 443）。
+		lowPort443 := regexp.MustCompile(`(^|[^0-9])443([^0-9]|$)`)
+		for _, line := range lines {
+			if lowPort443.MatchString(line) {
+				t.Fatalf("Dockerfile active instruction still references default low port 443: %q", line)
+			}
+		}
+		if !strings.Contains(text, "init --listen 0.0.0.0:8443") {
+			t.Fatal("Dockerfile docs missing mandatory Docker init flow: init --listen 0.0.0.0:8443")
+		}
+		if !strings.Contains(text, "127.0.0.1:8443") {
+			t.Fatal("Dockerfile docs missing healthcheck loopback probe derived from Docker default listen 8443 (127.0.0.1:8443)")
 		}
 		if !sameStrings(finalLists["VOLUME"], []string{"/var/lib/gamelink"}) {
 			t.Fatalf("VOLUME = %v", finalLists["VOLUME"])
@@ -222,7 +251,7 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 				t.Fatalf("Dockerfile contains insecure pattern %q", bad)
 			}
 		}
-		t.Logf("Dockerfile static review OK: 2 stages, %d instructions, nonroot 65532, exec-form healthcheck", len(lines))
+		t.Logf("Dockerfile static review OK: 2 stages, %d instructions, nonroot 65532, ARG VERSION=0.1.1, EXPOSE 8443/udp, init --listen 0.0.0.0:8443, exec-form healthcheck", len(lines))
 	})
 
 	// ---------- dockerignore 与数据卷占位 ----------
@@ -251,16 +280,64 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 		if len(lines) != 2 || lines[0] != "*" || lines[1] != "!.gitignore" {
 			t.Fatalf("deploy/data/.gitignore should ignore everything except itself; got %v", lines)
 		}
-		if git, gerr := exec.LookPath("git"); gerr == nil {
-			for _, p := range []string{"deploy/data/server.json", "deploy/data/certs/server.key.pem", "deploy/data/data/state.json", "deploy/data/anything.txt"} {
-				if err := exec.Command(git, "-C", root, "check-ignore", "-q", p).Run(); err != nil {
-					t.Fatalf("deploy/data gitignore does not ignore %s: %v", p, err)
+		// 忽略语义必须用真实 git 规则验证，但源码归档/受控导出副本没有 .git，
+		// 直接对源码根执行 `git -C root check-ignore` 会以 128 (not a git repository) 误报失败（Linux 实机报告 D2）。
+		// 因此主验证始终在临时 git 仓库中进行：把源码树里同一份 deploy/data/.gitignore 原样放到临时仓库的
+		// 相同相对路径，再用 git check-ignore 验证忽略集合与例外；若源码根自身是 git 工作树的顶层，
+		// 再额外对真实工作树复核一次（归档副本没有 .git 时只跳过这次复核，不视为失败）。
+		git, gerr := exec.LookPath("git")
+		if gerr != nil {
+			t.Log("git CLI not installed: semantic git check-ignore verification skipped (deploy/data/.gitignore rule text was asserted above)")
+			return
+		}
+		gitEnv := qaIsolatedGitEnv(t)
+		excludesFile := filepath.Join(t.TempDir(), "no-host-excludes")
+		tmpRepo := t.TempDir()
+		initCmd := exec.Command(git, "init", "-q", tmpRepo)
+		initCmd.Env = gitEnv
+		if out, ierr := initCmd.CombinedOutput(); ierr != nil {
+			t.Fatalf("git init temporary repo: %v: %s", ierr, strings.TrimSpace(string(out)))
+		}
+		tmpDataDir := filepath.Join(tmpRepo, "deploy", "data")
+		if merr := os.MkdirAll(tmpDataDir, 0o755); merr != nil {
+			t.Fatalf("prepare temporary repo deploy/data: %v", merr)
+		}
+		if werr := os.WriteFile(filepath.Join(tmpDataDir, ".gitignore"), dg, 0o644); werr != nil {
+			t.Fatalf("copy deploy/data/.gitignore into temporary repo: %v", werr)
+		}
+		verifyIgnoreRules := func(label, repoTop string) {
+			t.Helper()
+			for _, p := range []string{"deploy/data/server.json", "deploy/data/certs/server.key.pem", "deploy/data/data/state.json", "deploy/data/anything.txt", "deploy/data/secrets.dat", "deploy/data/secrets.json"} {
+				if !qaGitCheckIgnore(t, git, gitEnv, excludesFile, repoTop, p) {
+					t.Fatalf("%s: deploy/data/.gitignore does not ignore %s", label, p)
 				}
 			}
-			// 例外：.gitignore 本身必须被跟踪（不被忽略）。
-			if err := exec.Command(git, "-C", root, "check-ignore", "-q", "deploy/data/.gitignore").Run(); err == nil {
-				t.Fatal("deploy/data/.gitignore is itself ignored")
+			// 例外：.gitignore 本身必须可被跟踪（不被忽略）。
+			if qaGitCheckIgnore(t, git, gitEnv, excludesFile, repoTop, "deploy/data/.gitignore") {
+				t.Fatalf("%s: deploy/data/.gitignore is itself ignored", label)
 			}
+			// 规则位于 deploy/data/ 内，不得误伤仓库其它文件。
+			if qaGitCheckIgnore(t, git, gitEnv, excludesFile, repoTop, "deploy/Dockerfile") {
+				t.Fatalf("%s: deploy/data/.gitignore unexpectedly ignores deploy/Dockerfile", label)
+			}
+		}
+		verifyIgnoreRules("temporary git repo with copied deploy/data/.gitignore", tmpRepo)
+
+		sourceGitTree := false
+		topCmd := exec.Command(git, "-C", root, "rev-parse", "--show-toplevel")
+		topCmd.Env = gitEnv
+		if out, terr := topCmd.Output(); terr == nil {
+			topAbs, aerr := filepath.Abs(strings.TrimSpace(string(out)))
+			rootAbs, rerr := filepath.Abs(root)
+			if aerr == nil && rerr == nil && strings.EqualFold(filepath.Clean(topAbs), filepath.Clean(rootAbs)) {
+				verifyIgnoreRules("source git work tree", root)
+				sourceGitTree = true
+			}
+		}
+		if sourceGitTree {
+			t.Log("deploy/data/.gitignore verified with git check-ignore in an isolated temporary repo and in the source git work tree")
+		} else {
+			t.Log("deploy/data/.gitignore verified with git check-ignore in an isolated temporary repo; source tree is not its own git work tree (source archive/export without .git), real-work-tree cross-check skipped by design")
 		}
 	})
 
@@ -273,20 +350,40 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 		}
 		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 		// 文本级必备加固项（即使 YAML 解析不可用也能给出结论）。
+		// v0.1.1/D1：非 root 容器不再保留任何 capability，默认使用高位 UDP 8443；初始化必须以
+		// `init --listen 0.0.0.0:8443` 把监听地址写入配置。因此不得出现 cap_add / NET_BIND_SERVICE。
 		for _, want := range []string{
 			"services:", "  gamelink-server:", "build:", "context: ..", "dockerfile: deploy/Dockerfile",
 			"image: gamelink-server:local", "restart: unless-stopped", "network_mode: host", "read_only: true",
-			`user: "65532:65532"`, "cap_drop:", "      - ALL", "cap_add:", "      - NET_BIND_SERVICE",
+			`user: "65532:65532"`, "cap_drop:", "      - ALL",
 			`- "no-new-privileges:true"`, "tmpfs:", "- /tmp:size=1m,mode=1777", "- ./data:/var/lib/gamelink",
 			`command: ["run"]`, `test: ["CMD", "/usr/local/bin/gamelink-server", "healthcheck"]`,
+			"docker compose run --rm gamelink-server init --listen 0.0.0.0:8443", "127.0.0.1:8443",
 		} {
 			if !strings.Contains(text, want) {
-				t.Fatalf("docker-compose.yml missing required directive %q", want)
+				t.Fatalf("docker-compose.yml missing required directive/docs %q", want)
 			}
 		}
-		for _, bad := range []string{"privileged: true", "network_mode: bridge", "docker.sock", "pid: host", "ipc: host"} {
+		for _, bad := range []string{"privileged: true", "network_mode: bridge", "docker.sock", "pid: host", "ipc: host", "cap_add", "NET_BIND_SERVICE"} {
 			if strings.Contains(text, bad) {
-				t.Fatalf("docker-compose.yml contains insecure directive %q", bad)
+				t.Fatalf("docker-compose.yml contains forbidden directive/capability %q (Docker deployment must use unprivileged UDP 8443 with cap_drop ALL only)", bad)
+			}
+		}
+		// 去掉整行注释后的生效配置不得包含额外 capability 授权、低端口 443 或 --listen 覆盖
+		// （注释里可以解释为何不能绑定 443/如何改回；实际 YAML 指令不行）。
+		lowPort443 := regexp.MustCompile(`(^|[^0-9])443([^0-9]|$)`)
+		for _, ln := range strings.Split(text, "\n") {
+			trim := strings.TrimSpace(ln)
+			if trim == "" || strings.HasPrefix(trim, "#") {
+				continue
+			}
+			for _, bad := range []string{"cap_add", "NET_BIND_SERVICE", "--listen"} {
+				if strings.Contains(ln, bad) {
+					t.Fatalf("docker-compose.yml effective (non-comment) directive contains forbidden %q: %q", bad, trim)
+				}
+			}
+			if lowPort443.MatchString(ln) {
+				t.Fatalf("docker-compose.yml effective (non-comment) directive references default low port 443: %q", trim)
 			}
 		}
 		// 有 host 网络时不应再声明 ports 映射（避免误导/重复发布）。
@@ -339,8 +436,14 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 		if !sameStrings(toStrings(svc["cap_drop"]), []string{"ALL"}) {
 			t.Fatalf("compose cap_drop = %v, want [ALL]", svc["cap_drop"])
 		}
-		if !sameStrings(toStrings(svc["cap_add"]), []string{"NET_BIND_SERVICE"}) {
-			t.Fatalf("compose cap_add = %v, want [NET_BIND_SERVICE]", svc["cap_add"])
+		if v, has := svc["cap_add"]; has {
+			t.Fatalf("compose must not grant extra capabilities via cap_add (got %v); non-root container uses unprivileged UDP port 8443 with cap_drop ALL only", v)
+		}
+		if v, has := svc["entrypoint"]; has {
+			t.Fatalf("compose must not override entrypoint (got %v); image entrypoint + command [run] reads listen from server.json", v)
+		}
+		if !sameStrings(toStrings(svc["tmpfs"]), []string{"/tmp:size=1m,mode=1777"}) {
+			t.Fatalf("compose tmpfs = %v, want [/tmp:size=1m,mode=1777]", svc["tmpfs"])
 		}
 		if !sameStrings(toStrings(svc["command"]), []string{"run"}) {
 			t.Fatalf("compose command = %v, want [run]", svc["command"])
@@ -375,7 +478,20 @@ func TestQA10_DeployManifestsStaticReview(t *testing.T) {
 		if build["context"] != ".." || build["dockerfile"] != "deploy/Dockerfile" {
 			t.Fatalf("compose build section unexpected: %v", build)
 		}
-		t.Log("compose YAML parsed with PyYAML and structure asserted (network_mode=host, nonroot 65532, read_only, cap_drop ALL + NET_BIND_SERVICE, no-new-privileges, healthcheck exec, bind ./data)")
+		// 注释已被 YAML 解析器丢弃：生效的服务定义中不得残留 443 低端口默认、cap_add 或 NET_BIND_SERVICE。
+		effectiveJSON, jerr := json.Marshal(svc)
+		if jerr != nil {
+			t.Fatalf("marshal parsed compose service: %v", jerr)
+		}
+		for _, bad := range []string{"cap_add", "NET_BIND_SERVICE"} {
+			if strings.Contains(string(effectiveJSON), bad) {
+				t.Fatalf("parsed compose service contains forbidden effective value %q: %s", bad, effectiveJSON)
+			}
+		}
+		if lowPort443.MatchString(string(effectiveJSON)) {
+			t.Fatalf("parsed compose service still references default low port 443: %s", effectiveJSON)
+		}
+		t.Log("compose YAML parsed with PyYAML and structure asserted (network_mode=host, nonroot 65532, read_only, cap_drop ALL only and no cap_add, no-new-privileges, tmpfs /tmp, single bind ./data, command [run], healthcheck exec; no effective 443 low-port default; documented init flow uses --listen 0.0.0.0:8443)")
 	})
 
 	// ---------- systemd unit ----------
@@ -548,5 +664,58 @@ func regexpLineExists(text, pattern string) bool {
 			return true
 		}
 	}
+	return false
+}
+
+// qaIsolatedGitEnv 返回隔离宿主 git 配置的环境变量：禁用系统级配置，指向空的全局配置文件，
+// 并使用全新的 XDG_CONFIG_HOME，避免宿主 ~/.config/git/ignore 等外部规则影响忽略语义结论。
+func qaIsolatedGitEnv(t *testing.T) []string {
+	t.Helper()
+	iso := t.TempDir()
+	globalCfg := filepath.Join(iso, "gitconfig")
+	if err := os.WriteFile(globalCfg, nil, 0o600); err != nil {
+		t.Fatalf("prepare isolated git config: %v", err)
+	}
+	// 只剔除会改变“仓库/配置来源”的变量；保留 GIT_EXEC_PATH 等 Git 运行所需变量。
+	drop := map[string]bool{
+		"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_COMMON_DIR": true, "GIT_INDEX_FILE": true,
+		"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+		"GIT_CONFIG": true, "GIT_CONFIG_PARAMETERS": true, "GIT_CONFIG_COUNT": true,
+		"GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_SYSTEM": true, "GIT_CONFIG_NOSYSTEM": true,
+		"XDG_CONFIG_HOME": true,
+	}
+	env := make([]string, 0, len(os.Environ())+4)
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if drop[strings.ToUpper(name)] {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+globalCfg,
+		"XDG_CONFIG_HOME="+filepath.Join(iso, "xdg"),
+		"GIT_TERMINAL_PROMPT=0",
+	)
+}
+
+// qaGitCheckIgnore 用真实 git 语义判断 relPath 是否被 repoTop 仓库的忽略规则命中：
+// 返回 true 表示被忽略（退出码 0），false 表示明确不被忽略（退出码 1）。
+// 其它退出码（例如 128：不是 git 仓库或配置损坏）直接判测试失败，绝不静默当作“未忽略”。
+func qaGitCheckIgnore(t *testing.T, git string, env []string, excludesFile, repoTop, relPath string) bool {
+	t.Helper()
+	// core.excludesFile 指向不存在的隔离路径，排除宿主全局忽略文件的干扰。
+	cmd := exec.Command(git, "-c", "core.excludesFile="+excludesFile, "-C", repoTop, "check-ignore", "-q", "--", relPath)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return true
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false
+	}
+	t.Fatalf("git check-ignore -q -- %s in %s failed unexpectedly: %v (output: %s)", relPath, repoTop, err, strings.TrimSpace(string(out)))
 	return false
 }
