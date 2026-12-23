@@ -21,7 +21,7 @@ v0.1.1 是依据 **v0.1.0 真实 Linux 实机测试报告**完成的修复版本
 | 产物 | v0.1.1 校验信息 |
 |---|---|
 | `GameLink.exe`（Windows x64 单文件，未签名） | 15,242,752 字节（约 14.54 MiB）；SHA-256 `a456476fbd2caee7b140c0f94535b51de4435c1d9bd81e1ab1032e79662bb748`（`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 一致）；`ProductVersion`/`FileVersion=0.1.1`、固定版本 `0.1.1.0`、`ProductName=Game Link（鸽链）` 不变 |
-| 源码归档 `game-link-v0.1.1-source.tar.gz` / `game-link-v0.1.1-source.zip` | 顶层目录 `game-link-0.1.1/`；**SHA-256 见随归档交付的 `SHA256SUMS`**（归档不内嵌自身哈希；最终值由发布负责人在最终提交上生成） |
+| 源码归档 `game-link-v0.1.1-source.tar.gz` / `game-link-v0.1.1-source.zip` | 顶层目录 `game-link-0.1.1/`；**SHA-256 见随归档交付的 `SHA256SUMS`**（归档不内嵌自身哈希；captain 已在最终发布提交上生成并冻结，实际值见随附校验文件） |
 | 服务端二进制（从源码构建，不随仓库分发预编译二进制） | 默认 `version` 输出 `gamelink-server 0.1.1 (protocol v1)`；Dockerfile 默认 `ARG VERSION=0.1.1`；请以 `-trimpath -ldflags "-s -w -X main.version=0.1.1"` 构建 |
 | 客户端 CLI / 核心 | 版本仍为 `gamelink-client 1.0.0 (协议版本 1)`，未改 |
 | v0.1.0 历史产物 | `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`（同为 15,242,752 字节，仅作历史记录，不再作为 v0.1.1 校验值） |
@@ -44,7 +44,7 @@ v0.1.1 是依据 **v0.1.0 真实 Linux 实机测试报告**完成的修复版本
 - **已在 Windows 开发机实际执行的证据**（详见 [`release.md`](release.md) §3.3 与 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)）：服务端/部署断言、D4 两个重连测试各 `-count=20` 全通过、D2 无 `.git` 归档副本的 QA10 全通过、D3 的 Windows DPAPI 断言通过、桌面质量门与单 exe 重建（版本资源、大小、SHA-256 核对）；独立 QA 最终回归（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12，结论 PASS）与最终集成验收已在 Windows 可执行范围完成。D3 非 Windows 分支与 `-race` 在 Windows 上无法运行（仅交叉编译/静态检查）。
 - **尚未在真实 Linux 上执行、需外部测试机复测**：v0.1.1 的 Docker 默认 `8443/udp` 全流程（B1–B8）、Linux 下 `go test -race ./...`、D3 的 Linux 分支、D4 多轮稳定、systemd 抽检、外部主机 UDP 8443 可达性。测试方请按 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md) 执行；**在此之前不得把 8443 默认路径或 Linux 专属测试写成实机已通过**。
 - **其他未实跑边界**：真实 WebView2 桌面窗口的自动化验证、GitHub Actions 实际运行、代码签名。完整列表见 [`release.md`](release.md) 第 5 节。
-- 最终独立回归记录见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12（PASS）；最终集成验收、提交面与发布交接见 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)；v0.1.1 归档哈希以 captain 冻结后随附的 Release `SHA256SUMS` 为准。
+- 最终独立回归记录见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12（PASS）；最终集成验收、提交面与发布交接见 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)；v0.1.1 归档哈希以随附的 `SHA256SUMS` 为准。
 
 ## 5. 已知限制
 

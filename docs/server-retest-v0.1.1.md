@@ -29,7 +29,7 @@ v0.1.0 的真实 Linux 实机测试暴露了 D1–D4 四项问题，v0.1.1 已�
 
 ### 2.1 固定版本
 
-- 版本：`v0.1.1`（`v0.1.1` 标签由发布负责人在最终集成提交上创建；归档无 `.git`，测试机以归档哈希与版本输出为固定对象，无需 git 历史）。
+- 版本：`v0.1.1`（captain 已在最终发布提交上创建 annotated `v0.1.1` 标签；归档无 `.git`，测试机以归档哈希与版本输出为固定对象，无需 git 历史）。
 - 代码基线：根模块 `github.com/game-link/game-link`，Go `1.27.5`（见 `go.mod`）；协议 `1`，ALPN `gamelink/1`。
 - 版本输出期望：
   - `gamelink-server version` → `gamelink-server 0.1.1 (protocol v1)`（二进制默认版本与 Dockerfile `ARG VERSION=0.1.1` 均已升至 `0.1.1`）。
@@ -45,7 +45,7 @@ v0.1.0 的真实 Linux 实机测试暴露了 D1–D4 四项问题，v0.1.1 已�
 | `game-link-v0.1.1-source.tar.gz` | `game-link-0.1.1/` | **见随归档交付的 `SHA256SUMS`** |
 | `game-link-v0.1.1-source.zip` | `game-link-0.1.1/` | **见随归档交付的 `SHA256SUMS`** |
 
-- **为什么本任务书不写死哈希**：本任务书本身会进入 v0.1.1 源码归档；若在文中内嵌归档或 exe 的哈希，会造成"文件内容决定自身哈希"的自引用矛盾。最终哈希由发布负责人（captain/architect）在归档冻结后写入交付的 `SHA256SUMS` 附件（至少包含 `GameLink.exe`、`game-link-v0.1.1-source.zip`、`game-link-v0.1.1-source.tar.gz`；`GameLink.exe` 为 Windows 附件，Linux 测试机不必持有）。
+- **为什么本任务书不写死哈希**：本任务书本身会进入 v0.1.1 源码归档；若在文中内嵌归档或 exe 的哈希，会造成"文件内容决定自身哈希"的自引用矛盾。最终哈希已由 captain 在归档冻结后写入随附交付的 `SHA256SUMS` 附件（包含 `GameLink.exe`、`game-link-v0.1.1-source.zip`、`game-link-v0.1.1-source.tar.gz`；`GameLink.exe` 为 Windows 附件，Linux 测试机不必持有）。
 - **校验方法**（把 `SHA256SUMS` 与两个归档放在同一目录，例如 `$BASE/delivery/`）：
 
   ```bash
@@ -493,4 +493,4 @@ SERVER=127.0.0.1:8443        # Docker 默认路径；systemd 原生抽检时为 
 
 - **已实际执行**：服务端 0.1.1 默认版本/覆盖版本构建、`gofmt`/`vet`/`test ./cmd/gamelink-server/... ./server/...`、Dockerfile/compose 静态与 PyYAML 断言（22/22）；D4 两个重连测试在 Windows 上各 `-count=20` 全通过（20/20、60/60 子轮、20/20），全量 `client`/`cmd/gamelink-client` 通过；D2 修复后在无 `.git` 导出副本（204 个已跟踪文件）中 QA10 全 PASS、QA09 PASS；D3 的 Windows 分支通过；`GOOS=linux GOARCH=amd64 go test -c ./tests/` 与 linux `go vet` 交叉检查通过；桌面质量门与 v0.1.1 单 exe 重建通过。
 - **明确未在真实 Linux 执行、正是本轮要补做的**：无 `.git` 归档内整套 `go test -count=1 ./...`（含 Linux 专属测试）；`go test -race -count=1 ./...`；D3 的非 Windows 运行分支；D4 在 Linux 上的多轮与竞态表现；真实 `docker build`/`docker compose build`/`init --listen 0.0.0.0:8443`/`up -d`/健康检查/`ss` 8443/`docker inspect`（`CapAdd` 为空）/E2E/优雅停止与恢复；真实 systemd 抽检；外部主机 UDP 8443 可达性。Windows 开发机无 Docker CLI、WSL 无已安装发行版、无可用 C 工具链（`-race` 不可运行），因此以上只能由 Linux 测试机补证。
-- **后续最终快照（集成阶段补注）**：独立 QA 在 2026-12-23 23:36–23:44 的最终快照（207 个候选文件）上复跑根质量门、`tests -count=2 -shuffle=on`、D4 10 轮、无 `.git` 副本 QA09/QA10 全通过（见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12）；集成阶段加入 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md) 后对 208 个候选文件最终复跑，并核对 exe 为 15,242,752 字节 / `a456476f…2bb748` / PE `0.1.1`（详见该最终验收报告）。**v0.1.1 源码归档与新版 `SHA256SUMS` 仍由 captain 在最终提交上生成**；本任务书仍不内嵌归档哈希，测试方以随归档交付的 `SHA256SUMS` 为准。
+- **后续最终快照（集成阶段补注）**：独立 QA 在 2026-12-23 23:36–23:44 的最终快照（207 个候选文件）上复跑根质量门、`tests -count=2 -shuffle=on`、D4 10 轮、无 `.git` 副本 QA09/QA10 全通过（见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12）；集成阶段加入 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md) 后对 208 个候选文件最终复跑，并核对 exe 为 15,242,752 字节 / `a456476f…2bb748` / PE `0.1.1`（详见该最终验收报告）。**v0.1.1 源码归档与新版 `SHA256SUMS` 已由 captain 在最终发布提交上生成并冻结**；本任务书仍不内嵌归档哈希，测试方以随归档交付的 `SHA256SUMS` 为准。

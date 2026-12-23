@@ -5,6 +5,8 @@
 > **适用范围**：本报告只针对 **v0.1.1**。v0.1.0 的 t9 最终集成验收报告原文保留在 [`final-acceptance.md`](final-acceptance.md)（历史文档；其中 exe 哈希 `e7cef248…df90`、Docker 默认 `443/udp` + `cap_add`、测试计数等均为 v0.1.0 当时的事实，**不适用于 v0.1.1**）。v0.1.1 发布清单与验证边界见 [`release.md`](release.md) 与 [`release-v0.1.1.md`](release-v0.1.1.md)，Linux 实机复测任务书见 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)。
 >
 > **脱敏声明**：本报告仅使用仓库相对路径、占位符与回环/示例地址，不包含真实服务器、密钥、邀请码或本机绝对路径。文中出现的 `0.1.1.0` / `0.1.0.0` 是 Windows 版本资源固定版本号（不是 IPv4 地址），`127.0.0.1:8443` 为回环探针地址。
+>
+> **发布冻结注记（captain，2026-12-24）**：captain 已在本报告所在的最终发布提交上创建 annotated `v0.1.1` 标签，并在本地 `dist/` 生成、冻结 v0.1.1 源码归档（`game-link-v0.1.1-source.tar.gz` / `.zip`）与新版 `SHA256SUMS`（实际哈希见随附 `SHA256SUMS`，不内嵌进归档）。本报告第 2.4 节与第 7 节中关于“集成结束时 `dist/` 仍为 v0.1.0 旧归档 / 尚未创建标签、归档与新版校验文件”的表述是 **t7 交付时（冻结前）的历史快照**，不适用于冻结后的交付状态；当前交付状态以 git 标签 `v0.1.1`、[`docs/release.md`](release.md) 与 `dist/SHA256SUMS` 为准。仓库未配置远端，推送与 GitHub Release 上传仍由维护者执行；真实 Linux 复测仍待外部测试机执行，本文不宣称该部分已通过。
 
 ## 1. 结论
 
