@@ -33,7 +33,7 @@ func TestDatagramWireLayout(t *testing.T) {
 		t.Fatalf("packet length = %d, header size = %d", len(pkt), DatagramHeaderSize)
 	}
 	want := []byte{
-		0x01, 0x01, 0x00, 0x00, // version, kind, flags, reserved
+		0x02, 0x01, 0x00, 0x00, // version=2, kind=UDP, flags, reserved
 		0x11, 0x22, 0x33, 0x44, // flow_id
 		0x55, 0x66, 0x77, 0x88, // msg_id
 		0x00, 0x01, 0x00, 0x03, // frag_index=1, frag_count=3
@@ -71,7 +71,7 @@ func TestDatagramValidation(t *testing.T) {
 	}{
 		{"nil", nil, ErrInvalidDatagram},
 		{"short header", good[:39], ErrInvalidDatagram},
-		{"bad version", func() []byte { p := clone(); p[0] = 2; return p }(), ErrInvalidDatagram},
+		{"bad version", func() []byte { p := clone(); p[0] = 3; return p }(), ErrInvalidDatagram},
 		{"bad kind", func() []byte { p := clone(); p[1] = 2; return p }(), ErrInvalidDatagram},
 		{"nonzero flags", func() []byte { p := clone(); p[2] = 1; return p }(), ErrInvalidDatagram},
 		{"nonzero reserved", func() []byte { p := clone(); p[3] = 1; return p }(), ErrInvalidDatagram},

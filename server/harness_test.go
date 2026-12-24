@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -60,6 +61,21 @@ type testEnv struct {
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError + 100}))
+}
+
+// mustMode 断言文件权限位（Windows 上权限位语义有限，跳过）。
+func mustMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	if isWindows() {
+		return
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	if st.Mode().Perm() != want {
+		t.Fatalf("mode of %s = %o, want %o", path, st.Mode().Perm(), want)
+	}
 }
 
 // newTestEnv 创建并启动一个真实的进程内服务端（QUIC 监听 127.0.0.1:0）。
@@ -131,7 +147,7 @@ func newTestEnvOpts(t *testing.T, mutate func(cfg *config.ServerConfig), optMuta
 	return env
 }
 
-// restart 关闭当前服务端并用同一配置（同一 state_file）启动新实例。
+// restart 关闭当前服务端并用同一配置（同一 state_file、同一证书与房主密钥）启动新实例。
 func (e *testEnv) restart(t *testing.T) *testEnv {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -202,7 +218,7 @@ func (e *testEnv) dial(t *testing.T) *testClient {
 	c := &testClient{
 		t: t, env: e, conn: conn, ctrl: ctrl, fw: protocol.NewFrameWriter(ctrl),
 		pending: make(map[uint64]chan *protocol.Response),
-		events:  make(chan protocol.Frame, 512),
+		events:  make(chan protocol.Frame, 1024),
 		done:    make(chan struct{}),
 	}
 	go c.readLoop()
@@ -319,11 +335,10 @@ func (c *testClient) writeBytes(b []byte) error {
 // nextEvent 返回下一个事件帧（先查积压），超时则 Fatal。
 func (c *testClient) nextEvent(timeout time.Duration) protocol.Frame {
 	c.t.Helper()
-	for i, f := range c.backlog {
-		if f.Type.IsEvent() {
-			c.backlog = append(c.backlog[:i], c.backlog[i+1:]...)
-			return f
-		}
+	if len(c.backlog) > 0 {
+		f := c.backlog[0]
+		c.backlog = c.backlog[1:]
+		return f
 	}
 	select {
 	case f := <-c.events:
@@ -373,26 +388,37 @@ func (c *testClient) waitEvent(want protocol.MessageType, timeout time.Duration)
 	}
 }
 
-// waitRoomEvent 等待 EVENT_ROOM_STATE 并解析。
-func (c *testClient) waitRoomEvent(timeout time.Duration) protocol.RoomState {
+// waitNetworkEvent 等待 EVENT_NETWORK_STATE 并解析网络快照。
+func (c *testClient) waitNetworkEvent(timeout time.Duration) protocol.NetworkState {
 	c.t.Helper()
-	f := c.waitEvent(protocol.TypeEventRoomState, timeout)
-	var ev protocol.RoomStateEvent
+	f := c.waitEvent(protocol.TypeEventNetworkState, timeout)
+	var ev protocol.NetworkStateEvent
 	if err := protocol.DecodePayload(f, &ev); err != nil {
-		c.t.Fatalf("decode room state event: %v", err)
+		c.t.Fatalf("decode network state event: %v", err)
 	}
-	return ev.Room
+	return ev.Network
 }
 
-// waitRoomEventAtLeast 等待 revision >= min 的 EVENT_ROOM_STATE；更低 revision 的事件被丢弃。
-func (c *testClient) waitRoomEventAtLeast(min uint64, timeout time.Duration) protocol.RoomState {
+// waitNetworkEventAtLeast 等待 revision >= min 的 EVENT_NETWORK_STATE；更低 revision 的事件被丢弃。
+func (c *testClient) waitNetworkEventAtLeast(min uint64, timeout time.Duration) protocol.NetworkState {
 	c.t.Helper()
 	for {
-		st := c.waitRoomEvent(timeout)
+		st := c.waitNetworkEvent(timeout)
 		if st.Revision >= min {
 			return st
 		}
 	}
+}
+
+// waitInviteEvent 等待 EVENT_INVITE_STATE 并解析（按接收者过滤后的全量邀请元数据）。
+func (c *testClient) waitInviteEvent(timeout time.Duration) protocol.InviteStateEvent {
+	c.t.Helper()
+	f := c.waitEvent(protocol.TypeEventInviteState, timeout)
+	var ev protocol.InviteStateEvent
+	if err := protocol.DecodePayload(f, &ev); err != nil {
+		c.t.Fatalf("decode invite state event: %v", err)
+	}
+	return ev
 }
 
 // waitClosed 等待连接被关闭并返回应用层关闭码（非应用错误返回 0 与错误）。
@@ -413,7 +439,7 @@ func (c *testClient) waitClosed(want protocol.ConnErrorCode, timeout time.Durati
 	}
 }
 
-// waitNoEvent 断言在给定时间内没有指定类型的事件到达。
+// expectNoEvent 断言在给定时间内没有指定类型的事件到达。
 func (c *testClient) expectNoEvent(want protocol.MessageType, wait time.Duration) {
 	c.t.Helper()
 	for _, f := range c.backlog {
@@ -471,13 +497,35 @@ func callErr(t *testing.T, c *testClient, typ protocol.MessageType, req any, wan
 	return resp.Error
 }
 
+// callErrAfterHello 先发送 HELLO，再断言请求返回指定错误码。
+func callErrAfterHello(t *testing.T, c *testClient, typ protocol.MessageType, req any, wantCode string) *protocol.APIError {
+	t.Helper()
+	c.hello()
+	return callErr(t, c, typ, req, wantCode)
+}
+
+// mustRespError 断言已取得的响应为指定错误码。
+func mustRespError(t *testing.T, resp *protocol.Response, wantCode string) *protocol.APIError {
+	t.Helper()
+	if resp == nil {
+		t.Fatalf("nil response, want error %s", wantCode)
+	}
+	if resp.OK {
+		t.Fatalf("request unexpectedly succeeded (want error %s)", wantCode)
+	}
+	if resp.Error == nil || resp.Error.Code != wantCode {
+		t.Fatalf("error = %+v, want code %s", resp.Error, wantCode)
+	}
+	return resp.Error
+}
+
 // ---- 流程辅助 ----
 
 // hello 完成 HELLO 并返回 SERVER_HELLO 数据。
 func (c *testClient) hello() protocol.ServerHelloData {
 	c.t.Helper()
 	return callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{
-		ClientName: "test-client", ClientVersion: "0.0.1", Platform: "test",
+		ClientName: "test-client", ClientVersion: "0.2.0", Platform: "test",
 	})
 }
 
@@ -485,49 +533,112 @@ func (c *testClient) hello() protocol.ServerHelloData {
 func (c *testClient) hostLogin(env *testEnv) protocol.HostAuthData {
 	c.t.Helper()
 	sh := c.hello()
-	return callOK[protocol.HostAuthData](c.t, c, protocol.TypeHostAuth, &protocol.HostAuthRequest{
-		Signature: protocol.SignHostAuth(env.hostPriv, sh.Nonce),
+	return loginAfterHello(c.t, c, env, sh.Nonce)
+}
+
+// loginAfterHello 在已发送 HELLO 的连接上用给定 nonce 完成 HOST_AUTH。
+func loginAfterHello(t *testing.T, c *testClient, env *testEnv, nonce protocol.Nonce) protocol.HostAuthData {
+	t.Helper()
+	return callOK[protocol.HostAuthData](t, c, protocol.TypeHostAuth, &protocol.HostAuthRequest{
+		Signature: protocol.SignHostAuth(env.hostPriv, nonce),
 	})
 }
 
-type memberIdentity struct {
-	seed protocol.DeviceSeed
-	pub  protocol.PublicKey
-	name string
-	key  protocol.InviteKey
+// newHostClient 返回一条已完成 HELLO + HOST_AUTH 的房主连接。
+func newHostClient(t *testing.T, env *testEnv) *testClient {
+	t.Helper()
+	c := env.dial(t)
+	c.hostLogin(env)
+	return c
 }
 
-func newMemberIdentity(t *testing.T, name string, key protocol.InviteKey) *memberIdentity {
+// newFingerprint 生成测试用设备指纹哈希（合成稳定分量，仅测试）。
+func newFingerprint(t *testing.T, seed string) protocol.DeviceFingerprintHash {
+	t.Helper()
+	return protocol.HashDeviceFingerprint("gamelink-test/machine-guid", seed)
+}
+
+type memberIdentity struct {
+	seed        protocol.DeviceSeed
+	pub         protocol.PublicKey
+	fingerprint protocol.DeviceFingerprintHash
+	name        string
+	nickname    string
+}
+
+// newMemberIdentity 生成测试用设备身份：设备种子、公钥与（合成）指纹哈希。
+func newMemberIdentity(t *testing.T, name, fpSeed string) *memberIdentity {
 	t.Helper()
 	seed, err := protocol.GenerateDeviceSeed()
 	if err != nil {
 		t.Fatalf("GenerateDeviceSeed: %v", err)
 	}
-	return &memberIdentity{seed: seed, pub: seed.PublicKey(), name: name, key: key}
+	return &memberIdentity{seed: seed, pub: seed.PublicKey(), fingerprint: newFingerprint(t, fpSeed), name: name}
 }
 
-// join 以给定设备身份与邀请密钥发送 MEMBER_JOIN。
-func (c *testClient) join(networkID protocol.NetworkID, id *memberIdentity) protocol.MemberAuthData {
+// joinResp 以给定设备身份与邀请密钥发送 HELLO + MEMBER_JOIN，返回原始响应。
+func (c *testClient) joinResp(networkID protocol.NetworkID, id *memberIdentity, inviteKey protocol.InviteKey) (*protocol.Response, error) {
 	c.t.Helper()
 	c.hello()
-	return callOK[protocol.MemberAuthData](c.t, c, protocol.TypeMemberJoin, &protocol.MemberJoinRequest{
+	return c.call(protocol.TypeMemberJoin, &protocol.MemberJoinRequest{
 		NetworkID:       networkID,
-		InviteKey:       id.key,
+		InviteKey:       inviteKey,
 		DevicePublicKey: id.pub,
+		FingerprintHash: id.fingerprint,
 		DeviceName:      id.name,
+		Nickname:        id.nickname,
 	})
 }
 
-// resume 使用设备私钥签名发送 MEMBER_RESUME。
-func (c *testClient) resume(networkID protocol.NetworkID, memberID protocol.MemberID, seed protocol.DeviceSeed) protocol.MemberAuthData {
+// join 以给定设备身份与邀请密钥发送 HELLO + MEMBER_JOIN 并断言成功。
+func (c *testClient) join(networkID protocol.NetworkID, id *memberIdentity, inviteKey protocol.InviteKey) protocol.MemberAuthData {
+	c.t.Helper()
+	resp, err := c.joinResp(networkID, id, inviteKey)
+	if err != nil {
+		c.t.Fatalf("MEMBER_JOIN call failed: %v", err)
+	}
+	if !resp.OK {
+		c.t.Fatalf("MEMBER_JOIN returned error: %+v", resp.Error)
+	}
+	var out protocol.MemberAuthData
+	if err := resp.DecodeData(&out); err != nil {
+		c.t.Fatalf("decode MemberAuthData: %v", err)
+	}
+	return out
+}
+
+// resumeReq 构造 MEMBER_RESUME 请求（签名基于给定 nonce）。
+func resumeReq(networkID protocol.NetworkID, memberID protocol.MemberID, seed protocol.DeviceSeed, fp protocol.DeviceFingerprintHash, nonce protocol.Nonce) *protocol.MemberResumeRequest {
+	return &protocol.MemberResumeRequest{
+		NetworkID:       networkID,
+		MemberID:        memberID,
+		FingerprintHash: fp,
+		Signature:       protocol.SignMemberResume(seed.PrivateKey(), nonce, networkID, memberID),
+	}
+}
+
+// resumeResp 发送 HELLO + MEMBER_RESUME，返回原始响应。
+func (c *testClient) resumeResp(networkID protocol.NetworkID, memberID protocol.MemberID, seed protocol.DeviceSeed, fp protocol.DeviceFingerprintHash) (*protocol.Response, error) {
 	c.t.Helper()
 	sh := c.hello()
-	sig := protocol.SignMemberResume(seed.PrivateKey(), sh.Nonce, networkID, memberID)
-	return callOK[protocol.MemberAuthData](c.t, c, protocol.TypeMemberResume, &protocol.MemberResumeRequest{
-		NetworkID: networkID,
-		MemberID:  memberID,
-		Signature: sig,
-	})
+	return c.call(protocol.TypeMemberResume, resumeReq(networkID, memberID, seed, fp, sh.Nonce))
+}
+
+// resume 使用设备私钥签名 + 绑定指纹发送 MEMBER_RESUME 并断言成功。
+func (c *testClient) resume(networkID protocol.NetworkID, memberID protocol.MemberID, seed protocol.DeviceSeed, fp protocol.DeviceFingerprintHash) protocol.MemberAuthData {
+	c.t.Helper()
+	resp, err := c.resumeResp(networkID, memberID, seed, fp)
+	if err != nil {
+		c.t.Fatalf("MEMBER_RESUME call failed: %v", err)
+	}
+	if !resp.OK {
+		c.t.Fatalf("MEMBER_RESUME returned error: %+v", resp.Error)
+	}
+	var out protocol.MemberAuthData
+	if err := resp.DecodeData(&out); err != nil {
+		c.t.Fatalf("decode MemberAuthData: %v", err)
+	}
+	return out
 }
 
 // newNetworkID 生成测试用非零网络标识。
@@ -540,58 +651,181 @@ func newNetworkID(t *testing.T) protocol.NetworkID {
 	return id
 }
 
-// newService 构造合法的服务声明。
-func newService(t *testing.T, name, proto string, localPort, externalPort int) protocol.Service {
+// newInviteKey 生成测试用邀请密钥。
+func newInviteKey(t *testing.T) protocol.InviteKey {
 	t.Helper()
-	sid, err := protocol.NewServiceID()
-	if err != nil {
-		t.Fatalf("NewServiceID: %v", err)
-	}
-	return protocol.Service{ServiceID: sid, Name: name, Protocol: proto, LocalPort: localPort, ExternalPort: externalPort}
-}
-
-// roomFixture 是“房主已建房并登记邀请码”的标准测试场景。
-type roomFixture struct {
-	env       *testEnv
-	host      *testClient
-	networkID protocol.NetworkID
-	inviteKey protocol.InviteKey
-	expiresAt int64
-	serverNow int64
-}
-
-func setupRoom(t *testing.T, env *testEnv, name string) *roomFixture {
-	t.Helper()
-	host := env.dial(t)
-	sh := host.hello()
-	loginAfterHello(t, host, env, sh.Nonce)
-	fx := &roomFixture{env: env, host: host, networkID: newNetworkID(t)}
-	openRoom(t, host, fx.networkID, name)
-	now := env.clock.Now().Unix()
-	fx.expiresAt = now + 3600
-	key, err := protocol.NewInviteKey()
+	k, err := protocol.NewInviteKey()
 	if err != nil {
 		t.Fatalf("NewInviteKey: %v", err)
 	}
-	fx.inviteKey = key
-	rd := callOK[protocol.RoomData](t, host, protocol.TypeInviteSet, &protocol.InviteSetRequest{
-		NetworkID: fx.networkID, KeyHash: key.Hash(), ExpiresAt: fx.expiresAt,
+	return k
+}
+
+// newServiceID 生成测试用隧道服务标识。
+func newServiceID(t *testing.T) protocol.ServiceID {
+	t.Helper()
+	id, err := protocol.NewServiceID()
+	if err != nil {
+		t.Fatalf("NewServiceID: %v", err)
+	}
+	return id
+}
+
+// createNetwork 在已认证房主连接上创建网络。
+func createNetwork(t *testing.T, c *testClient, networkID protocol.NetworkID, name, deviceName, nickname string) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, c, protocol.TypeNetworkCreate, &protocol.NetworkCreateRequest{
+		NetworkID: networkID, Name: name, DeviceName: deviceName, Nickname: nickname,
 	})
-	fx.serverNow = rd.Room.UpdatedAt
+	return data.Network
+}
+
+// openNetwork 在已认证房主连接上打开/恢复网络。
+func openNetwork(t *testing.T, c *testClient, networkID protocol.NetworkID, deviceName, nickname, name string) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, c, protocol.TypeNetworkOpen, &protocol.NetworkOpenRequest{
+		NetworkID: networkID, DeviceName: deviceName, Nickname: nickname, Name: name,
+	})
+	return data.Network
+}
+
+// inviteCreate 以当前会话身份创建/替换自己的邀请码。
+func inviteCreate(t *testing.T, c *testClient, networkID protocol.NetworkID, key protocol.InviteKey, ttl int64) protocol.InviteRecord {
+	t.Helper()
+	data := callOK[protocol.InviteData](t, c, protocol.TypeInviteCreate, &protocol.InviteCreateRequest{
+		NetworkID: networkID, KeyHash: key.Hash(), TTLSeconds: ttl,
+	})
+	return data.Invite
+}
+
+// setRole 修改成员角色并返回最新快照。
+func setRole(t *testing.T, actor *testClient, networkID protocol.NetworkID, memberID protocol.MemberID, role protocol.Role) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, actor, protocol.TypeMemberSetRole, &protocol.MemberSetRoleRequest{
+		NetworkID: networkID, MemberID: memberID, Role: role,
+	})
+	return data.Network
+}
+
+// inviteList 返回当前会话可见的邀请记录。
+func inviteList(t *testing.T, c *testClient, networkID protocol.NetworkID) []protocol.InviteRecord {
+	t.Helper()
+	data := callOK[protocol.InviteListData](t, c, protocol.TypeInviteList, &protocol.InviteListRequest{NetworkID: networkID})
+	return data.Invites
+}
+
+// tunnelCreate 以当前会话身份创建自有隧道并返回最新快照。
+func tunnelCreate(t *testing.T, c *testClient, networkID protocol.NetworkID, serviceID protocol.ServiceID, name, protocolName string, localPort, externalPort int) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, c, protocol.TypeTunnelCreate, &protocol.TunnelCreateRequest{
+		NetworkID: networkID, ServiceID: serviceID, Name: name, Protocol: protocolName,
+		LocalPort: localPort, ExternalPort: externalPort,
+	})
+	return data.Network
+}
+
+// tunnelSetEnabled 启停自有隧道并返回最新快照。
+func tunnelSetEnabled(t *testing.T, c *testClient, networkID protocol.NetworkID, serviceID protocol.ServiceID, enabled bool) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, c, protocol.TypeTunnelSetEnabled, &protocol.TunnelSetEnabledRequest{
+		NetworkID: networkID, ServiceID: serviceID, Enabled: enabled,
+	})
+	return data.Network
+}
+
+// tunnelLock 锁定隧道并返回最新快照。
+func tunnelLock(t *testing.T, c *testClient, networkID protocol.NetworkID, serviceID protocol.ServiceID) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, c, protocol.TypeTunnelLock, &protocol.TunnelLockRequest{NetworkID: networkID, ServiceID: serviceID})
+	return data.Network
+}
+
+// tunnelUnlock 解锁隧道并返回最新快照。
+func tunnelUnlock(t *testing.T, c *testClient, networkID protocol.NetworkID, serviceID protocol.ServiceID) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, c, protocol.TypeTunnelUnlock, &protocol.TunnelUnlockRequest{NetworkID: networkID, ServiceID: serviceID})
+	return data.Network
+}
+
+// tunnelDelete 删除隧道并返回最新快照。
+func tunnelDelete(t *testing.T, c *testClient, networkID protocol.NetworkID, serviceID protocol.ServiceID) protocol.NetworkState {
+	t.Helper()
+	data := callOK[protocol.NetworkData](t, c, protocol.TypeTunnelDelete, &protocol.TunnelDeleteRequest{NetworkID: networkID, ServiceID: serviceID})
+	return data.Network
+}
+
+// findMember 在快照中按 ID 查成员。
+func findMember(st protocol.NetworkState, id protocol.MemberID) *protocol.Member {
+	for i := range st.Members {
+		if st.Members[i].MemberID == id {
+			return &st.Members[i]
+		}
+	}
+	return nil
+}
+
+// findTunnel 在快照中按 service_id 查隧道。
+func findTunnel(st protocol.NetworkState, id protocol.ServiceID) *protocol.Tunnel {
+	for i := range st.Tunnels {
+		if st.Tunnels[i].ServiceID == id {
+			return &st.Tunnels[i]
+		}
+	}
+	return nil
+}
+
+// networkFixture 是“房主已建网并创建自己的邀请码”的标准测试场景。
+type networkFixture struct {
+	env       *testEnv
+	host      *testClient
+	networkID protocol.NetworkID
+	hostKey   protocol.InviteKey
+	hostInv   protocol.InviteRecord
+}
+
+// setupNetwork 创建并启动房主连接、创建网络、创建房主邀请码（TTL 1 天）。
+func setupNetwork(t *testing.T, env *testEnv, name string) *networkFixture {
+	t.Helper()
+	host := newHostClient(t, env)
+	fx := &networkFixture{env: env, host: host, networkID: newNetworkID(t)}
+	createNetwork(t, host, fx.networkID, name, "HostPC", "房主")
+	fx.hostKey = newInviteKey(t)
+	fx.hostInv = inviteCreate(t, host, fx.networkID, fx.hostKey, 86400)
 	return fx
 }
 
-// loginAfterHello 在已发送 HELLO 的连接上用给定 nonce 完成 HOST_AUTH。
-func loginAfterHello(t *testing.T, c *testClient, env *testEnv, nonce protocol.Nonce) protocol.HostAuthData {
+// joinMember 以给定指纹种子加入网络（成为访客），返回新连接、设备身份与加入响应。
+func (fx *networkFixture) joinMember(t *testing.T, fpSeed, deviceName, nickname string) (*testClient, *memberIdentity, protocol.MemberAuthData) {
 	t.Helper()
-	return callOK[protocol.HostAuthData](t, c, protocol.TypeHostAuth, &protocol.HostAuthRequest{
-		Signature: protocol.SignHostAuth(env.hostPriv, nonce),
-	})
+	id := newMemberIdentity(t, deviceName, fpSeed)
+	id.nickname = nickname
+	c := fx.env.dial(t)
+	data := c.join(fx.networkID, id, fx.hostKey)
+	return c, id, data
 }
 
-// openRoom 在已认证房主连接上打开/恢复房间。
-func openRoom(t *testing.T, c *testClient, networkID protocol.NetworkID, name string) protocol.RoomState {
+// addMember 加入成员并由房主设置指定角色，返回其连接、设备身份与成员 ID。
+func (fx *networkFixture) addMember(t *testing.T, fpSeed, deviceName, nickname string, role protocol.Role) (*testClient, *memberIdentity, protocol.MemberID) {
 	t.Helper()
-	rd := callOK[protocol.RoomData](t, c, protocol.TypeRoomOpen, &protocol.RoomOpenRequest{NetworkID: networkID, Name: name})
-	return rd.Room
+	c, id, data := fx.joinMember(t, fpSeed, deviceName, nickname)
+	if data.Role != protocol.RoleGuest {
+		t.Fatalf("new member role = %d, want guest(4)", data.Role)
+	}
+	if role != protocol.RoleGuest {
+		setRole(t, fx.host, fx.networkID, data.MemberID, role)
+	}
+	return c, id, data.MemberID
+}
+
+// expectClosedWithin 等待直到 fn 为真或超时（用于断言异步清理/持久化完成）。
+func eventually(t *testing.T, timeout time.Duration, fn func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if fn() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("condition not met within %v", timeout)
 }

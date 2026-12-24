@@ -19,15 +19,18 @@ import (
 //
 // 不同上下文的最大载荷：
 //   - 认证前（HELLO/HOST_AUTH/MEMBER_JOIN/MEMBER_RESUME/PING 及其响应）：MaxPreAuthPayload（4096）
-//   - 认证后控制流：服务端通告的 limits.max_control_payload（≤ MaxControlPayload = 65536）
+//   - 认证后控制流：服务端通告的 limits.max_control_payload（默认 131072，硬上限 MaxControlPayload = 1048576）
 //   - 中继流前导帧：MaxStreamPreamblePayload（1024）
 const FrameHeaderSize = 8
 
 // 最大载荷（不含 8 字节帧头）。
 const (
-	MaxControlPayload        = 64 << 10 // 65536，硬上限
-	MaxPreAuthPayload        = 4 << 10  // 4096
-	MaxStreamPreamblePayload = 1 << 10  // 1024
+	// MaxControlPayload 是认证后控制帧载荷的协议硬上限（1 MiB）。
+	// gamelink/2 的网络快照含成员昵称/设备名/多所有者隧道，硬上限提升到 1 MiB 以覆盖协议硬上限内的
+	// 最坏 JSON 转义体积；默认通告值仍为 DefaultLimits().MaxControlPayload（131072 = 128 KiB）。
+	MaxControlPayload        = 1 << 20 // 1048576，硬上限
+	MaxPreAuthPayload        = 4 << 10 // 4096（未变）
+	MaxStreamPreamblePayload = 1 << 10 // 1024（未变）
 )
 
 var (

@@ -3,6 +3,7 @@ package protocol
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 )
 
 // 密钥、签名与指纹的规范定义。域分离标签是协议的一部分，改动即破坏兼容性。
+// gamelink/2 的全部域分离标签升级为 "gamelink/v2/..."（与 v1 不兼容、不可重放）。
 const (
 	// HostKeyPrefix 是建房密钥（房主凭据）的文本前缀。
 	HostKeyPrefix = "glhost_"
@@ -20,18 +22,20 @@ const (
 	HostKeyRawSize = 32
 
 	// HostKeyDeriveLabel：Ed25519 种子 = SHA-256(label || raw32)。
-	HostKeyDeriveLabel = "gamelink/v1/host-key-derive"
+	HostKeyDeriveLabel = "gamelink/v2/host-key-derive"
 	// HostKeyIDLabel：HostKeyID = hex(SHA-256(label || pub32)[:8])。
-	HostKeyIDLabel = "gamelink/v1/host-key-id"
+	HostKeyIDLabel = "gamelink/v2/host-key-id"
 	// HostKeyIDSize 是 HostKeyID 截取的字节数（输出 16 位 hex）。
 	HostKeyIDSize = 8
 	// InviteKeyHashLabel：邀请密钥哈希 = SHA-256(label || key32)。
-	InviteKeyHashLabel = "gamelink/v1/invite-key"
+	InviteKeyHashLabel = "gamelink/v2/invite-key"
+	// DeviceFingerprintLabel：设备指纹哈希域分离前缀（含换行）。
+	DeviceFingerprintLabel = "gamelink/v2/device-fingerprint\n"
 
 	// HostAuthDomain 是 HOST_AUTH 签名输入的 ASCII 前缀（含换行）。
-	HostAuthDomain = "gamelink/v1/host-auth\n"
+	HostAuthDomain = "gamelink/v2/host-auth\n"
 	// MemberResumeDomain 是 MEMBER_RESUME 签名输入的 ASCII 前缀（含换行）。
-	MemberResumeDomain = "gamelink/v1/member-resume\n"
+	MemberResumeDomain = "gamelink/v2/member-resume\n"
 )
 
 // ErrInvalidHostKey 表示建房密钥文本格式非法。
@@ -84,7 +88,7 @@ func ParseHostKey(s string) ([HostKeyRawSize]byte, error) {
 }
 
 // DeriveHostKeyPair 由建房密钥原始材料确定性派生 Ed25519 密钥对：
-// seed = SHA-256("gamelink/v1/host-key-derive" || raw32)。
+// seed = SHA-256("gamelink/v2/host-key-derive" || raw32)。
 // 服务端 init 时由明文密钥派生并只保存公钥；客户端每次由明文密钥重新派生私钥。
 func DeriveHostKeyPair(raw [HostKeyRawSize]byte) (ed25519.PrivateKey, ed25519.PublicKey) {
 	h := sha256.New()
@@ -140,7 +144,7 @@ func (s DeviceSeed) PublicKey() PublicKey {
 }
 
 // HostAuthSigningInput 返回 HOST_AUTH 的待签名消息：
-// ASCII("gamelink/v1/host-auth\n") || nonce(32 字节)。
+// ASCII("gamelink/v2/host-auth\n") || nonce(32 字节)。
 func HostAuthSigningInput(nonce Nonce) []byte {
 	out := make([]byte, 0, len(HostAuthDomain)+len(nonce))
 	out = append(out, HostAuthDomain...)
@@ -149,7 +153,7 @@ func HostAuthSigningInput(nonce Nonce) []byte {
 }
 
 // MemberResumeSigningInput 返回 MEMBER_RESUME 的待签名消息：
-// ASCII("gamelink/v1/member-resume\n") || nonce(32) || network_id(16) || member_id(16)。
+// ASCII("gamelink/v2/member-resume\n") || nonce(32) || network_id(16) || member_id(16)。
 func MemberResumeSigningInput(nonce Nonce, networkID NetworkID, memberID MemberID) []byte {
 	out := make([]byte, 0, len(MemberResumeDomain)+len(nonce)+len(networkID)+len(memberID))
 	out = append(out, MemberResumeDomain...)
@@ -193,4 +197,26 @@ func VerifyMemberResume(pub ed25519.PublicKey, nonce Nonce, networkID NetworkID,
 		return false
 	}
 	return ed25519.Verify(pub, MemberResumeSigningInput(nonce, networkID, memberID), sig[:])
+}
+
+// HashDeviceFingerprint 按协议规定计算设备指纹哈希（不可逆、仅客户端本地执行）：
+//
+//	SHA-256( ASCII("gamelink/v2/device-fingerprint\n") ||
+//	         for each part: uint32_be(len(part)) || part )
+//
+// parts 为客户端采集并规范化后的稳定设备标识分量（例如 Windows MachineGuid、SMBIOS/主板 UUID；
+// 建议带分量名标签以免歧义）。原始分量绝不通过网络发送、不写入服务端状态。
+// 非 Windows 测试回退可以用任意合成不可变字符串调用本函数；服务端只校验哈希格式与唯一/拉黑规则。
+func HashDeviceFingerprint(parts ...string) DeviceFingerprintHash {
+	h := sha256.New()
+	h.Write([]byte(DeviceFingerprintLabel))
+	var lenBuf [4]byte
+	for _, p := range parts {
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(p)))
+		h.Write(lenBuf[:])
+		h.Write([]byte(p))
+	}
+	var out DeviceFingerprintHash
+	h.Sum(out[:0])
+	return out
 }

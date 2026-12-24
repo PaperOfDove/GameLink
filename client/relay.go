@@ -18,7 +18,7 @@ const (
 	relayBufferSize = 32 * 1024
 	// relayStreamOpenTimeout 是打开/写入中继流前导的等待上限。
 	relayStreamOpenTimeout = 10 * time.Second
-	// relayDialTimeout 是房主拨号本机 127.0.0.1:local_port 的超时（§6.2 建议 5s）。
+	// relayDialTimeout 是所有者拨号本机 127.0.0.1:local_port 的超时（§6.2 建议 5s）。
 	relayDialTimeout = 5 * time.Second
 	// relayPreambleReadTimeout 是等待中继流首帧前导的超时。
 	relayPreambleReadTimeout = 10 * time.Second
@@ -60,34 +60,40 @@ func relayCode(c protocol.RelayErrorCode) quic.StreamErrorCode {
 func resetRelayStream(stream *quic.Stream, code protocol.RelayErrorCode) {
 	stream.CancelWrite(relayCode(code))
 	stream.CancelRead(relayCode(code))
+	_ = stream.Close()
+}
+
+// bridgeResult 描述一次 TCP 中继桥接结束时观察到的远端流重置信息（用于界面提示）。
+type bridgeResult struct {
+	ResetCode quic.StreamErrorCode
+	HasReset  bool
 }
 
 // bridgeStreamTCP 在一条 QUIC 双向流与一条本地 TCP 连接之间双向转发原始字节。
 //
 // 语义（对应 docs/protocol.md §6.3）：
-//   - 任一方读到 EOF（FIN）时，只对另一方调用 Close/CloseWrite 传播半关闭，反向继续传输；
+//   - 任一方读到 EOF（FIN）时，只对另一方调用 CloseWrite/Close 传播半关闭，反向继续传输；
 //   - 任一方收到 *quic.StreamError（对端 RESET_STREAM/STOP_SENDING）时中止本地 TCP，
 //     并把同一错误码传播回流的另一方向；
 //   - 本地 TCP 读/写错误时以 RelayErrLocalConnectFailed 重置流并关闭本地连接。
 //
 // 返回时本地 TCP 连接与流都已关闭（或半关闭完成）。
-func bridgeStreamTCP(stream *quic.Stream, tcp *net.TCPConn) {
+func bridgeStreamTCP(stream *quic.Stream, tcp *net.TCPConn) bridgeResult {
 	var wg sync.WaitGroup
 	var resetMu sync.Mutex
-	var resetCode quic.StreamErrorCode
-	hasReset := false
+	var result bridgeResult
 	recordReset := func(code quic.StreamErrorCode) {
 		resetMu.Lock()
-		if !hasReset {
-			hasReset = true
-			resetCode = code
+		if !result.HasReset {
+			result.HasReset = true
+			result.ResetCode = code
 		}
 		resetMu.Unlock()
 	}
 	remoteReset := func() (quic.StreamErrorCode, bool) {
 		resetMu.Lock()
 		defer resetMu.Unlock()
-		return resetCode, hasReset
+		return result.ResetCode, result.HasReset
 	}
 
 	// 方向 A：本地 TCP → QUIC 流
@@ -109,7 +115,7 @@ func bridgeStreamTCP(stream *quic.Stream, tcp *net.TCPConn) {
 			stream.CancelRead(se.ErrorCode)
 			return
 		}
-		// 本地 TCP 读错误（连接被重置等）：中止本地连接并重置流。
+		// 本地 TCP 读错误（连接被重置等）或流写失败：中止本地连接并重置流。
 		_ = tcp.Close()
 		code := relayCode(protocol.RelayErrLocalConnectFailed)
 		if c, ok := remoteReset(); ok {
@@ -132,7 +138,7 @@ func bridgeStreamTCP(stream *quic.Stream, tcp *net.TCPConn) {
 		}
 		var se *quic.StreamError
 		if errors.As(err, &se) {
-			// 对端重置了流（如房主离线/本地目标连接失败）：中止本地 TCP。
+			// 对端重置了流（如所有者离线/隧道被锁定/本地目标连接失败）：中止本地 TCP。
 			recordReset(se.ErrorCode)
 			_ = tcp.Close()
 			return
@@ -148,4 +154,7 @@ func bridgeStreamTCP(stream *quic.Stream, tcp *net.TCPConn) {
 	wg.Wait()
 	_ = tcp.Close()
 	_ = stream.Close()
+	resetMu.Lock()
+	defer resetMu.Unlock()
+	return result
 }

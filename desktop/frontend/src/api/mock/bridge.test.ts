@@ -1,440 +1,458 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { DesktopBridge, Network } from '../types';
-import { createMockBridge, MOCK_STORAGE_KEY } from './bridge';
-import { decodeInviteCode } from './invite-codec';
-import { hexToBytes } from './random';
+import { describe, expect, it } from 'vitest';
+import type { DesktopEvent, MemberRole, Network } from '../types';
+import { DEMO_INVITE_CODE, DEMO_INVITE_NETWORK, createMockBridge } from './bridge';
 
-const ZBASE = 'ybndrfg8ejkmcpqxot1uwisza345h769';
-function validHostKey(): string {
-  // 确定性的合法格式演示密钥（非全零）：n + 字母表循环。
-  const body = `n${ZBASE.repeat(2)}`.slice(0, 52);
-  return `glhost_${body}`;
-}
+const HOST_NET = '周末开黑';
+const ADMIN_NET = '独立游戏测试间';
+const PLAYER_NET = '阿哲的泰拉瑞亚小屋';
+const GUEST_NET = '小周的星露谷牧场';
 
-function memoryStorage(): Storage & { dump(): Record<string, string> } {
-  const data = new Map<string, string>();
-  return {
-    get length() {
-      return data.size;
-    },
-    clear: () => data.clear(),
-    getItem: (key) => (data.has(key) ? data.get(key)! : null),
-    key: (index) => Array.from(data.keys())[index] ?? null,
-    removeItem: (key) => void data.delete(key),
-    setItem: (key, value) => void data.set(key, String(value)),
-    dump: () => Object.fromEntries(data.entries()),
+function setup() {
+  let clock = new Date('2026-12-24T12:00:00+08:00').getTime();
+  const bridge = createMockBridge({ storage: null, latencyMs: 0, now: () => clock });
+  const advance = (ms: number) => {
+    clock += ms;
   };
+  return { bridge, advance };
 }
 
-let clockMs = Date.UTC(2026, 11, 23, 2, 0, 0);
-let bridge: DesktopBridge;
-
-beforeEach(() => {
-  clockMs = Date.UTC(2026, 11, 23, 2, 0, 0);
-  bridge = createMockBridge({ storage: null, latencyMs: 0, now: () => clockMs });
-});
-
-async function errorOf(promise: Promise<unknown>): Promise<string> {
-  try {
-    await promise;
-  } catch (err) {
-    return (err as Error).message;
-  }
-  throw new Error('expected promise to reject');
+async function net(bridge: ReturnType<typeof createMockBridge>, name: string): Promise<Network> {
+  const boot = await bridge.getBootstrap();
+  const found = boot.networks.find((n) => n.name === name);
+  if (!found) throw new Error(`missing network ${name}`);
+  return found;
 }
 
-describe('TS Mock 适配器：种子与基本约束', () => {
-  it('生成 3 个网络、2 台服务器、12 条日志与可导入的演示邀请', async () => {
+const expectReject = async (promise: Promise<unknown>, pattern: RegExp | string) => {
+  await expect(promise).rejects.toThrow(pattern);
+};
+
+describe('TS Mock 适配器：v0.2 角色 / 邀请 / 隧道 / 托盘语义', () => {
+  it('种子覆盖四级角色视角与默认偏好', async () => {
+    const { bridge } = setup();
     const boot = await bridge.getBootstrap();
     expect(boot.mode).toBe('mock');
-    expect(boot.about.runtime).toBe('browser');
-    expect(boot.limits).toEqual({
-      loopbackCidr: '127.77.0.0/16',
-      maxServicesPerRoom: 32,
-      maxMembersPerRoom: 32,
-      maxNameBytes: 96,
-    });
-    expect(boot.preferences).toEqual({ deviceName: '我的电脑', autoConnect: true });
-    expect(boot.servers.map((s) => s.address)).toEqual(['relay.example.com:443', '203.0.113.10:443']);
-    expect(boot.networks.map((n) => `${n.role}:${n.name}`)).toEqual([
-      'host:周末开黑',
-      'host:独立游戏测试间',
-      'member:阿哲的泰拉瑞亚小屋',
+    expect(boot.about.version).toBe('0.2.0');
+    expect(boot.preferences).toEqual({ nickname: '小明', deviceName: 'DESKTOP-7K3Q9M2', autoConnect: true, closeBehavior: 'ask' });
+    expect(boot.limits).toMatchObject({ maxTunnelsPerNetwork: 32, playerTunnelQuota: 2, maxNicknameWidth: 16, maxInviteRecordsPerNetwork: 128 });
+    expect(boot.networks.map((n) => [n.name, n.role])).toEqual([
+      [HOST_NET, 1],
+      [ADMIN_NET, 2],
+      [PLAYER_NET, 3],
+      [GUEST_NET, 4],
     ]);
-    const loopbacks = boot.networks.map((n) => n.loopbackIp);
-    expect(loopbacks).toEqual(['127.77.10.1', '127.77.10.2', '127.77.10.3']);
-    expect(new Set(loopbacks).size).toBe(3);
-    expect(boot.logs).toHaveLength(12);
-    expect(boot.logs.every((l, i) => i === 0 || l.ts >= boot.logs[i - 1]!.ts)).toBe(true);
-    expect(boot.demo?.networkName).toBe('老王的森林小屋');
-    const demo = decodeInviteCode(boot.demo!.inviteCode);
-    expect(demo.serverAddress).toBe('198.51.100.88:443');
-    expect(demo.expiresAt).toBe(0);
+    expect(boot.networks.every((n) => n.myMemberId === '' || n.members.some((m) => m.memberId === n.myMemberId))).toBe(true);
+    expect(boot.demo).toEqual({ inviteCode: DEMO_INVITE_CODE, networkName: DEMO_INVITE_NETWORK });
   });
 
-  it('服务器档案只暴露掩码，不保存明文建房密钥', async () => {
-    const boot = await bridge.getBootstrap();
-    for (const server of boot.servers) {
-      expect(server.hasHostKey).toBe(true);
-      expect(server.hostKeyHint).toMatch(/^glhost_•{12}[a-z0-9]{4}$/);
-      expect(server).not.toHaveProperty('hostKey');
+  it('全局昵称：trim、宽度校验、同步所有网络身份、可清空；非法时拒绝且不改状态', async () => {
+    const { bridge } = setup();
+    await expectReject(bridge.updateProfile({ nickname: '汉'.repeat(9) }), /最多 16 列/);
+    await expectReject(bridge.updateProfile({ nickname: 'a\u0007b' }), /控制字符/);
+    let boot = await bridge.getBootstrap();
+    expect(boot.preferences.nickname).toBe('小明');
+
+    const prefs = await bridge.updateProfile({ nickname: '  阿明  ' });
+    expect(prefs.nickname).toBe('阿明');
+    boot = await bridge.getBootstrap();
+    const hostNet = boot.networks.find((n) => n.name === HOST_NET)!;
+    expect(hostNet.host.nickname).toBe('阿明'); // 房主自身（宿主资料）
+    for (const name of [ADMIN_NET, PLAYER_NET, GUEST_NET]) {
+      const n = boot.networks.find((item) => item.name === name)!;
+      expect(n.members.find((m) => m.memberId === n.myMemberId)?.nickname).toBe('阿明'); // 成员身份
+      expect(n.host.nickname).not.toBe('阿明'); // 他人宿主资料不变
     }
+
+    const cleared = await bridge.updateProfile({ nickname: '   ' });
+    expect(cleared.nickname).toBe('');
+    boot = await bridge.getBootstrap();
+    const hostAfter = boot.networks.find((n) => n.name === HOST_NET)!;
+    expect(hostAfter.host.nickname).toBeUndefined();
+    expect(hostAfter.host.deviceName).toBe('DESKTOP-7K3Q9M2');
+    const playerAfter = boot.networks.find((n) => n.name === PLAYER_NET)!;
+    expect(playerAfter.members.find((m) => m.memberId === playerAfter.myMemberId)?.nickname).toBeUndefined();
   });
 
-  it('空名称/超长名称/未知服务器/非法有效期均被拒绝（创建网络）', async () => {
+  it('关闭偏好默认每次询问；勾选“不再询问”记住本次选择；预览关闭按偏好分支', async () => {
+    const { bridge } = setup();
+    const events: DesktopEvent[] = [];
+    const off = bridge.subscribe((event) => events.push(event));
     const boot = await bridge.getBootstrap();
-    const serverId = boot.servers[0]!.id;
-    expect(await errorOf(bridge.createNetwork({ name: '   ', serverId, inviteTtl: '7d' }))).toBe('请输入网络名称。');
-    expect(await errorOf(bridge.createNetwork({ name: '鸽'.repeat(33), serverId, inviteTtl: '7d' }))).toContain('网络名称过长');
-    expect(await errorOf(bridge.createNetwork({ name: 'x', serverId: 'missing', inviteTtl: '7d' }))).toContain('中继服务器不存在');
-    expect(await errorOf(bridge.createNetwork({ name: 'x', serverId, inviteTtl: '2d' as never }))).toBe('邀请码有效期无效。');
-  });
-});
+    expect(boot.preferences.closeBehavior).toBe('ask');
+    bridge.previewClose?.();
+    expect(events.map((e) => e.type)).toEqual(['close-requested']);
 
-describe('TS Mock 适配器：创建网络、服务与邀请码', () => {
-  it('创建网络：分配下一个回环地址、立即运行并生成可解码邀请码', async () => {
-    const boot = await bridge.getBootstrap();
-    const created = await bridge.createNetwork({ name: '  深夜开黑局  ', serverId: boot.servers[0]!.id, inviteTtl: 'never' });
-    expect(created.name).toBe('深夜开黑局');
-    expect(created.role).toBe('host');
-    expect(created.loopbackIp).toBe('127.77.10.4');
-    expect(created.enabled).toBe(true);
-    expect(created.status).toBe('running');
-    expect(created.services).toEqual([]);
-    expect(created.members).toEqual([]);
-    expect(created.invite).toMatchObject({ ttl: 'never', expiresAt: 0, version: 1 });
-    const decoded = decodeInviteCode(created.invite!.code);
-    expect(decoded.networkId).toEqual(hexToBytes(created.id));
-    expect(decoded.expiresAt).toBe(0);
-    expect(decoded.serverAddress).toBe('relay.example.com:443');
-    const after = await bridge.getBootstrap();
-    expect(after.networks).toHaveLength(4);
-    expect(after.logs.length).toBeGreaterThan(12);
-    expect(after.logs.some((l) => l.message.includes('网络「深夜开黑局」已创建，房间在线'))).toBe(true);
-  });
+    // 不记住：偏好保持 ask
+    let prefs = await bridge.resolveClose({ action: 'tray', remember: false });
+    expect(prefs.closeBehavior).toBe('ask');
+    // 记住本次选择 quit
+    prefs = await bridge.resolveClose({ action: 'quit', remember: true });
+    expect(prefs.closeBehavior).toBe('quit');
+    bridge.previewClose?.();
+    expect(events[events.length - 1]).toMatchObject({ type: 'toast', level: 'info' });
+    expect((events[events.length - 1] as { message: string }).message).toContain('关闭客户端');
 
-  it('添加服务：校验字段、(协议, 对外端口) 唯一与数量上限；支持删除', async () => {
-    const boot = await bridge.getBootstrap();
-    const hostId = boot.networks[0]!.id;
-    const memberId = boot.networks[2]!.id;
+    prefs = await bridge.setCloseBehavior({ closeBehavior: 'tray' });
+    expect(prefs.closeBehavior).toBe('tray');
+    const before = events.length;
+    bridge.previewClose?.();
+    expect(events).toHaveLength(before + 1);
+    expect(events[events.length - 1]).toMatchObject({ type: 'toast' });
+    expect((events[events.length - 1] as { message: string }).message).toContain('最小化到托盘');
 
-    const svc = await bridge.addService({ networkId: hostId, name: '  模组服  ', protocol: 'tcp', localPort: 8081, externalPort: 28081 });
-    expect(svc).toMatchObject({ name: '模组服', protocol: 'tcp', localPort: 8081, externalPort: 28081 });
-    expect(svc.id).toMatch(/^[0-9a-f]{16}$/);
+    await bridge.setCloseBehavior({ closeBehavior: 'ask' });
+    const countBefore = events.length;
+    bridge.previewClose?.();
+    expect(events.length).toBe(countBefore + 1);
+    expect(events[countBefore]?.type).toBe('close-requested');
 
-    expect(await errorOf(bridge.addService({ networkId: hostId, name: '冲突', protocol: 'tcp', localPort: 9, externalPort: 28081 }))).toBe(
-      '对外端口 28081 已被「模组服」占用（TCP），请更换对外端口。',
-    );
-    // 不同协议可复用同一对外端口；同一本地端口可映射到不同对外端口。
-    await expect(bridge.addService({ networkId: hostId, name: 'UDP 同端口', protocol: 'udp', localPort: 8081, externalPort: 28081 })).resolves.toMatchObject({ protocol: 'udp' });
-    await expect(bridge.addService({ networkId: hostId, name: 'TCP 另一端口', protocol: 'tcp', localPort: 8081, externalPort: 28082 })).resolves.toMatchObject({ externalPort: 28082 });
-
-    expect(await errorOf(bridge.addService({ networkId: hostId, name: ' ', protocol: 'tcp', localPort: 1, externalPort: 1 }))).toBe('请输入服务名称。');
-    expect(await errorOf(bridge.addService({ networkId: hostId, name: 'x', protocol: 'sctp' as never, localPort: 1, externalPort: 1 }))).toBe('协议仅支持 TCP 或 UDP。');
-    expect(await errorOf(bridge.addService({ networkId: hostId, name: 'x', protocol: 'tcp', localPort: 0, externalPort: 1 }))).toContain('本地目标端口必须是 1–65535');
-    expect(await errorOf(bridge.addService({ networkId: hostId, name: 'x', protocol: 'tcp', localPort: 1, externalPort: 70000 }))).toContain('对外端口必须是 1–65535');
-    expect(await errorOf(bridge.addService({ networkId: memberId, name: 'x', protocol: 'tcp', localPort: 1, externalPort: 9999 }))).toBe('只有房主网络可以执行此操作。');
-    expect(await errorOf(bridge.addService({ networkId: 'missing', name: 'x', protocol: 'tcp', localPort: 1, externalPort: 9999 }))).toContain('网络不存在');
-
-    await bridge.removeService({ networkId: hostId, serviceId: svc.id });
-    expect(await errorOf(bridge.removeService({ networkId: hostId, serviceId: svc.id }))).toBe('端口映射不存在或已被删除。');
-    const after = await bridge.getBootstrap();
-    const host = after.networks.find((n) => n.id === hostId)!;
-    expect(host.services.map((s) => s.name)).not.toContain('模组服');
-    expect(host.services).toHaveLength(5); // 3 种子 - 1 + 3 新增
-
-    // 数量上限 32（当前 5 条，补到 32 后拒绝）。
-    for (let i = 0; i < 27; i += 1) {
-      await bridge.addService({ networkId: hostId, name: '批量', protocol: 'tcp', localPort: 1000 + i, externalPort: 40000 + i });
-    }
-    expect(await errorOf(bridge.addService({ networkId: hostId, name: '超限', protocol: 'tcp', localPort: 1999, externalPort: 49999 }))).toContain('服务数量上限（32 个）');
+    await expectReject(bridge.setCloseBehavior({ closeBehavior: 'invalid' as never }), /选项无效/);
+    off();
+    const afterOff = events.length;
+    bridge.previewClose?.();
+    expect(events.length).toBe(afterOff);
   });
 
-  it('更换邀请码/有效期：生成新密钥与新有效期，版本递增，旧邀请码不再匹配', async () => {
-    const boot = await bridge.getBootstrap();
-    const host = boot.networks[0]!;
-    const oldCode = host.invite!.code;
-    const oldKey = decodeInviteCode(oldCode).inviteKey;
+  it('邀请码可见范围：房主全部；管理员看不到房主与其他管理员；玩家只看自己；访客仅自己的历史', async () => {
+    const { bridge } = setup();
+    const host = await net(bridge, HOST_NET);
+    const admin = await net(bridge, ADMIN_NET);
+    const player = await net(bridge, PLAYER_NET);
+    const guest = await net(bridge, GUEST_NET);
 
-    const rotated = await bridge.generateInvite({ networkId: host.id, ttl: '1d' });
-    expect(rotated.invite!.code).not.toBe(oldCode);
-    expect(rotated.invite!.version).toBe(host.invite!.version + 1);
-    expect(rotated.invite!.ttl).toBe('1d');
-    expect(rotated.invite!.expiresAt).toBe(Math.floor(clockMs / 1000) + 86400);
-    const decoded = decodeInviteCode(rotated.invite!.code);
-    expect(decoded.inviteKey).not.toEqual(oldKey);
-    expect(decoded.networkId).toEqual(hexToBytes(host.id));
-    expect(decoded.expiresAt).toBe(rotated.invite!.expiresAt);
+    expect(host.role).toBe(1);
+    expect(host.invites.map((r) => r.status).sort()).toEqual(['active', 'active', 'active', 'expired', 'invalid', 'replaced']);
+    expect(host.invites.some((r) => r.inviterType === 'host' && r.status === 'active')).toBe(true);
+    expect(host.ownInvite).toMatchObject({ ttlSeconds: 604800 });
+    expect(host.ownInvite?.code.startsWith('GLI2-')).toBe(true);
 
-    const never = await bridge.generateInvite({ networkId: host.id, ttl: 'never' });
-    expect(never.invite).toMatchObject({ ttl: 'never', expiresAt: 0, version: host.invite!.version + 2 });
+    expect(admin.invites).toHaveLength(7);
+    expect(admin.invites.every((r) => r.inviterType === 'member')).toBe(true);
+    expect(admin.invites.some((r) => r.inviterId === admin.myMemberId && r.status === 'active')).toBe(true);
+    // 房主记录（inv10）与其他管理员老陈的记录（inv17）不在管理员列表
+    expect(admin.invites.some((r) => r.inviterId === '56'.repeat(16))).toBe(false);
+    expect(admin.invites.some((r) => r.inviterId === '57'.repeat(16) && r.status === 'active')).toBe(true);
+    expect(admin.invites.map((r) => r.status)).toContain('replaced');
+    expect(admin.invites.map((r) => r.status)).toContain('revoked');
+    expect(admin.invites.map((r) => r.status)).toContain('invalid');
 
-    // 停止的网络也可更换邀请码；成员网络不可生成。
-    const stopped = boot.networks[1]!;
-    await expect(bridge.generateInvite({ networkId: stopped.id, ttl: '3d' })).resolves.toMatchObject({ invite: { ttl: '3d' } });
-    expect(await errorOf(bridge.generateInvite({ networkId: boot.networks[2]!.id, ttl: '7d' }))).toBe('只有房主网络可以执行此操作。');
-    expect(await errorOf(bridge.generateInvite({ networkId: host.id, ttl: '2d' as never }))).toBe('邀请码有效期无效。');
+    expect(player.invites).toHaveLength(2);
+    expect(player.invites.every((r) => r.inviterId === player.myMemberId)).toBe(true);
+    expect(player.ownInvite?.ttlSeconds).toBe(600);
+    expect(guest.invites).toHaveLength(1);
+    expect(guest.invites[0]).toMatchObject({ status: 'invalid', invalidReason: 'role_changed' });
+    expect(guest.ownInvite).toBeNull();
+    expect(guest.tunnels.some((t) => t.ownerId === guest.myMemberId && t.guestRetained)).toBe(true);
   });
 
-  it('导入内置演示邀请：自动配置连接地址；重复导入、格式、校验和与过期均被拒绝', async () => {
-    const boot = await bridge.getBootstrap();
-    const code = boot.demo!.inviteCode;
-    const imported = await bridge.importInvite({ code: `  ${code}\n` });
-    expect(imported).toMatchObject({
-      role: 'member',
-      name: '老王的森林小屋',
-      serverAddress: '198.51.100.88:443',
-      serverName: '老王的中继 · 示例',
-      loopbackIp: '127.77.10.4',
-      deviceName: '我的电脑',
-      enabled: true,
-      status: 'running',
-      invite: null,
+  it('房主邀请：可选 1/3/7 日或长期；非法时长拒绝；更换即替换旧码；撤销清除本机明文', async () => {
+    const { bridge } = setup();
+    const hostBefore = await net(bridge, HOST_NET);
+    const oldInviteId = hostBefore.ownInvite!.inviteId;
+    await expectReject(bridge.createInvite({ networkId: hostBefore.id, ttlSeconds: 600 }), /有效期无效/);
+
+    const updated = await bridge.createInvite({ networkId: hostBefore.id, ttlSeconds: 86400 });
+    const oldRecord = updated.invites.find((r) => r.inviteId === oldInviteId)!;
+    expect(oldRecord).toMatchObject({ status: 'replaced', invalidReason: 'replaced' });
+    expect(updated.ownInvite).not.toBeNull();
+    expect(updated.ownInvite!.inviteId).not.toBe(oldInviteId);
+    expect(updated.ownInvite!.ttlSeconds).toBe(86400);
+    expect(updated.ownInvite!.expiresAt).toBe(updated.ownInvite!.createdAt + 86400);
+    expect(updated.invites.filter((r) => r.status === 'active' && r.inviterType === 'host')).toHaveLength(1);
+
+    const longLived = await bridge.createInvite({ networkId: hostBefore.id, ttlSeconds: 0 });
+    expect(longLived.ownInvite).toMatchObject({ ttlSeconds: 0, expiresAt: 0 });
+
+    const revoked = await bridge.revokeInvite({ networkId: hostBefore.id, inviteId: longLived.ownInvite!.inviteId });
+    expect(revoked.ownInvite).toBeNull();
+    expect(revoked.invites.find((r) => r.inviteId === longLived.ownInvite!.inviteId)).toMatchObject({ status: 'revoked' });
+    await expectReject(bridge.revokeInvite({ networkId: hostBefore.id, inviteId: longLived.ownInvite!.inviteId }), /不能再次撤销/);
+  });
+
+  it('玩家邀请固定 600 秒且只能刷新/更换；撤销自己的码；过期后 ownInvite 不再有效', async () => {
+    const { bridge, advance } = setup();
+    const player = await net(bridge, PLAYER_NET);
+    await expectReject(bridge.createInvite({ networkId: player.id, ttlSeconds: 0 }), /固定为 10 分钟/);
+    await expectReject(bridge.createInvite({ networkId: player.id, ttlSeconds: 86400 }), /固定为 10 分钟/);
+
+    const oldId = player.ownInvite!.inviteId;
+    const replaced = await bridge.createInvite({ networkId: player.id, ttlSeconds: 600 });
+    expect(replaced.invites.find((r) => r.inviteId === oldId)?.status).toBe('replaced');
+    expect(replaced.ownInvite!.ttlSeconds).toBe(600);
+    expect(replaced.ownInvite!.inviteId).not.toBe(oldId);
+
+    const revoked = await bridge.revokeInvite({ networkId: player.id, inviteId: replaced.ownInvite!.inviteId });
+    expect(revoked.ownInvite).toBeNull();
+    // 玩家看不到他人的邀请（即使尝试撤销他人 invite_id 也不可见）
+    const host = await net(bridge, HOST_NET);
+    await expectReject(bridge.revokeInvite({ networkId: player.id, inviteId: host.invites[0]!.inviteId }), /不存在/);
+
+    // 访客无邀请能力
+    const guest = await net(bridge, GUEST_NET);
+    await expectReject(bridge.createInvite({ networkId: guest.id, ttlSeconds: 600 }), /访客/);
+    await expectReject(bridge.revokeInvite({ networkId: guest.id, inviteId: guest.invites[0]!.inviteId }), /不能再次撤销/);
+
+    // 新建后 10 分钟过期：ownInvite 被清除，记录派生为 expired
+    const fresh = await bridge.createInvite({ networkId: player.id, ttlSeconds: 600 });
+    const freshId = fresh.ownInvite!.inviteId;
+    advance(601 * 1000);
+    const expiredView = await net(bridge, PLAYER_NET);
+    expect(expiredView.ownInvite).toBeNull();
+    expect(expiredView.invites.find((r) => r.inviteId === freshId)).toMatchObject({ status: 'expired', invalidReason: 'expired' });
+  });
+
+  it('房主调整成员角色：邀请失效 + 玩家配额重算 + 访客保留；管理员只能玩家↔访客且不能授予管理员', async () => {
+    const { bridge } = setup();
+    const host = await net(bridge, HOST_NET);
+    const xiaoyu = host.members.find((m) => m.deviceName === 'DESKTOP-XIAOYU')!;
+    // 玩家 → 管理员：配额禁用清除、邀请失效
+    let updated = await bridge.setMemberRole({ networkId: host.id, memberId: xiaoyu.memberId, role: 2 });
+    const asAdmin = updated.members.find((m) => m.memberId === xiaoyu.memberId)!;
+    expect(asAdmin.role).toBe(2);
+    expect(updated.tunnels.filter((t) => t.ownerId === xiaoyu.memberId).every((t) => !t.quotaDisabled && !t.guestRetained)).toBe(true);
+    expect(updated.invites.find((r) => r.inviterId === xiaoyu.memberId)?.status).toBe('invalid');
+    expect(updated.invites.find((r) => r.inviterId === xiaoyu.memberId)?.invalidReason).toBe('role_changed');
+    // 管理员 → 玩家：按最新优先重排，第 3 条（最早创建的 Minecraft 小号服）配额禁用
+    updated = await bridge.setMemberRole({ networkId: host.id, memberId: xiaoyu.memberId, role: 3 });
+    const mine = updated.tunnels.filter((t) => t.ownerId === xiaoyu.memberId);
+    expect(mine.find((t) => t.name === 'Minecraft 小号服')).toMatchObject({ quotaDisabled: true, enabled: true, online: false });
+    expect(mine.find((t) => t.name === '星露谷 · 合作农场')).toMatchObject({ quotaDisabled: false, online: true });
+    expect(mine.find((t) => t.name === '胡闹厨房 2')).toMatchObject({ quotaDisabled: false, enabled: false, online: false });
+    // 玩家 → 访客：全部访客保留、强制停用、仅可删除
+    updated = await bridge.setMemberRole({ networkId: host.id, memberId: xiaoyu.memberId, role: 4 });
+    const retained = updated.tunnels.filter((t) => t.ownerId === xiaoyu.memberId);
+    expect(retained).toHaveLength(3);
+    expect(retained.every((t) => t.guestRetained && !t.enabled && !t.quotaDisabled && !t.online)).toBe(true);
+    // 访客 → 玩家：不自动恢复启用（enabled 保持 false），配额按 1 条计算
+    updated = await bridge.setMemberRole({ networkId: host.id, memberId: xiaoyu.memberId, role: 3 });
+    const restored = updated.tunnels.filter((t) => t.ownerId === xiaoyu.memberId);
+    expect(restored.every((t) => !t.guestRetained && !t.enabled && !t.online)).toBe(true);
+    expect(restored.find((t) => t.name === 'Minecraft 小号服')?.quotaDisabled).toBe(true);
+    expect(restored.find((t) => t.name === '星露谷 · 合作农场')?.quotaDisabled).toBe(false);
+    // 将合法新角色限制为 2/3/4
+    await expectReject(bridge.setMemberRole({ networkId: host.id, memberId: xiaoyu.memberId, role: 1 as MemberRole }), /目标角色无效/);
+
+    // 管理员视角：可改玩家↔访客，但不能管理管理员/房主、不能授予管理员
+    const adminNet = await net(bridge, ADMIN_NET);
+    const otherAdmin = adminNet.members.find((m) => m.deviceName === 'CHEN-PC')!;
+    const mei = adminNet.members.find((m) => m.deviceName === 'MEI-LAPTOP')!;
+    const jie = adminNet.members.find((m) => m.deviceName === 'Windows-PC-9C1D')!;
+    await expectReject(bridge.setMemberRole({ networkId: adminNet.id, memberId: otherAdmin.memberId, role: 3 }), /管理员只能/);
+    await expectReject(bridge.setMemberRole({ networkId: adminNet.id, memberId: mei.memberId, role: 2 }), /管理员只能/);
+    const demoted = await bridge.setMemberRole({ networkId: adminNet.id, memberId: mei.memberId, role: 4 });
+    expect(demoted.members.find((m) => m.memberId === mei.memberId)?.role).toBe(4);
+    expect(demoted.tunnels.filter((t) => t.ownerId === mei.memberId).every((t) => t.guestRetained && !t.enabled)).toBe(true);
+    expect(demoted.invites.find((r) => r.inviterId === mei.memberId && r.status === 'active')).toBeUndefined();
+    const promoted = await bridge.setMemberRole({ networkId: adminNet.id, memberId: jie.memberId, role: 4 });
+    expect(promoted.members.find((m) => m.memberId === jie.memberId)?.role).toBe(4);
+    await expectReject(bridge.kickMember({ networkId: adminNet.id, memberId: otherAdmin.memberId }), /没有权限移出/);
+
+    // 玩家/访客不能管理
+    const playerNet = await net(bridge, PLAYER_NET);
+    const someone = playerNet.members.find((m) => m.memberId !== playerNet.myMemberId)!;
+    await expectReject(bridge.setMemberRole({ networkId: playerNet.id, memberId: someone.memberId, role: 3 }), /没有权限/);
+    await expectReject(bridge.kickMember({ networkId: playerNet.id, memberId: someone.memberId }), /没有权限/);
+    const guestNet = await net(bridge, GUEST_NET);
+    const guests = guestNet.members.find((m) => m.memberId !== guestNet.myMemberId)!;
+    await expectReject(bridge.kickMember({ networkId: guestNet.id, memberId: guests.memberId }), /没有权限/);
+  });
+
+  it('踢出成员：删除其全部隧道、作废其邀请（inviter_removed）、从列表移除；被踢者的历史仅房主可见', async () => {
+    const { bridge } = setup();
+    const host = await net(bridge, HOST_NET);
+    const azhe = host.members.find((m) => m.deviceName === 'AZHE-PC')!;
+    const updated = await bridge.kickMember({ networkId: host.id, memberId: azhe.memberId });
+    expect(updated.members.some((m) => m.memberId === azhe.memberId)).toBe(false);
+    expect(updated.tunnels.some((t) => t.ownerId === azhe.memberId)).toBe(false);
+    // 其当前 active 的邀请（inv06）→ invalid/inviter_removed；早已 replaced 的 inv02 保持终态不变
+    expect(updated.invites.find((r) => r.inviteId === '1000000000000006')).toMatchObject({
+      status: 'invalid',
+      invalidReason: 'inviter_removed',
     });
-    expect(imported.services.map((s) => `${s.protocol}:${s.name}:${s.externalPort}`)).toEqual([
-      'tcp:英灵神殿 · 开荒局:2456',
-      'udp:异星工厂 · 自动化车间:34197',
-    ]);
-    expect(await errorOf(bridge.importInvite({ code }))).toBe('你已经加入过网络「老王的森林小屋」，无需重复导入。');
-    expect(await errorOf(bridge.importInvite({ code: '  ' }))).toBe('请粘贴邀请码。');
-    expect(await errorOf(bridge.importInvite({ code: 'not-an-invite' }))).toBe('邀请码格式不正确，请确认已完整复制。');
-    const tampered = code.slice(0, 30) + (code[30] === 'y' ? 'b' : 'y') + code.slice(31);
-    expect(await errorOf(bridge.importInvite({ code: tampered }))).toBe('邀请码校验失败，可能复制不完整或被修改。');
-    expect(await errorOf(bridge.importInvite({ code: boot.networks[0]!.invite!.code }))).toBe('这是你作为房主创建的网络「周末开黑」，无需导入自己的邀请码。');
+    expect(updated.invites.find((r) => r.inviteId === '1000000000000002')?.status).toBe('replaced');
+    expect(updated.invites.filter((r) => r.inviterId === azhe.memberId && r.status === 'active')).toHaveLength(0);
 
-    // 下一枚演示邀请提示自动切换为尚未加入的模板；全部加入后提示消失。
-    const mid = await bridge.getBootstrap();
-    expect(mid.demo?.networkName).toBe('小周的星露谷牧场');
-    const second = await bridge.importInvite({ code: mid.demo!.inviteCode });
-    expect(second).toMatchObject({ name: '小周的星露谷牧场', loopbackIp: '127.77.10.5' });
-    expect(second.services).toHaveLength(2);
-    expect((await bridge.getBootstrap()).demo).toBeNull();
+    // 管理员仍可踢出玩家：阿杰的隧道被删除、其历史邀请失效
+    const adminNet = await net(bridge, ADMIN_NET);
+    const jie = adminNet.members.find((m) => m.deviceName === 'Windows-PC-9C1D')!;
+    const afterKick = await bridge.kickMember({ networkId: adminNet.id, memberId: jie.memberId });
+    expect(afterKick.tunnels.some((t) => t.ownerId === jie.memberId)).toBe(false);
+    // 被踢出成员的历史记录仅房主可见：管理员视角下这些记录（含被作废的 active 记录）全部消失
+    expect(afterKick.invites.filter((r) => r.inviterId === jie.memberId)).toHaveLength(0);
   });
 
-  it('长期演示邀请推进时钟后仍可导入；1 日邀请码的到期时间正确', async () => {
-    const boot = await bridge.getBootstrap();
-    const code = boot.demo!.inviteCode;
-    clockMs += 1000 * 3600;
-    // 演示邀请为长期有效，推进时钟后仍可导入；本测试改为验证房主 3 日邀请码到期后界面派生状态。
-    const imported = await bridge.importInvite({ code });
-    expect(imported.role).toBe('member');
+  it('隧道：参数冲突/配额/锁定/访客保留按服务端规则强制执行', async () => {
+    const { bridge } = setup();
+    const host = await net(bridge, HOST_NET);
+    // 端口冲突
+    await expectReject(
+      bridge.createTunnel({ networkId: host.id, name: '冲突', protocol: 'tcp', localPort: 40000, externalPort: 25565 }),
+      /外部端口 25565 冲突/,
+    );
+    // 房主可创建超过 2 条（无玩家配额）
+    const created = await bridge.createTunnel({ networkId: host.id, name: '新房主服', protocol: 'tcp', localPort: 40000, externalPort: 40000 });
+    const added = created.tunnels.find((t) => t.name === '新房主服')!;
+    expect(added).toMatchObject({ ownerType: 'host', ownerId: '', enabled: true, online: true, lock: null });
+    // 不能编辑/启停他人隧道
+    const azheTunnel = created.tunnels.find((t) => t.name === '泰拉瑞亚 · 开黑')!;
+    await expectReject(
+      bridge.updateTunnel({ networkId: host.id, serviceId: azheTunnel.serviceId, name: '被篡改', protocol: 'tcp', localPort: 1, externalPort: 1 }),
+      /只能修改自己创建的隧道参数/,
+    );
+    await expectReject(bridge.setTunnelEnabled({ networkId: host.id, serviceId: azheTunnel.serviceId, enabled: false }), /只能启用或停用自己创建的隧道/);
+    // 不能锁定访客保留隧道（应删除）
+    const retained = host.tunnels.find((t) => t.guestRetained)!;
+    await expectReject(bridge.lockTunnel({ networkId: host.id, serviceId: retained.serviceId }), /没有权限锁定/);
+    // 房主把已有 admin 锁升级为 host 锁：老王 英灵神殿
+    const hostLocked = await bridge.lockTunnel({ networkId: host.id, serviceId: '0400000000000001' });
+    expect(hostLocked.tunnels.find((t) => t.serviceId === '0400000000000001')?.lock).toMatchObject({ level: 'host', actorRole: 1 });
+    // 房主给玩家 小雨 的隧道施加 host 级锁 → 立即离线；玩家的启用被拒但停用/删除允许
+    const locked = await bridge.lockTunnel({ networkId: host.id, serviceId: '0300000000000001' });
+    const lockedTunnel = locked.tunnels.find((t) => t.serviceId === '0300000000000001')!;
+    expect(lockedTunnel.lock).toMatchObject({ level: 'host', actorId: '', actorRole: 1 });
+    expect(lockedTunnel).toMatchObject({ online: false, enabled: true });
+    const unlocked = await bridge.unlockTunnel({ networkId: host.id, serviceId: '0300000000000001' });
+    expect(unlocked.tunnels.find((t) => t.serviceId === '0300000000000001')).toMatchObject({ lock: null, online: true });
 
-    // 用 1 日邀请码验证：到期时间 = 当前时间 + 86400 秒。
-    const created = await bridge.createNetwork({ name: '限时房间', serverId: boot.servers[0]!.id, inviteTtl: '1d' });
-    const decoded = decodeInviteCode(created.invite!.code);
-    expect(decoded.expiresAt).toBe(Math.floor(clockMs / 1000) + 86400);
-  });
-});
-
-describe('TS Mock 适配器：启停、踢人、服务器与偏好', () => {
-  it('启停网络：停止时成员全部离线并清除延迟；重新开启后恢复', async () => {
-    const boot = await bridge.getBootstrap();
-    const host = boot.networks[0]!;
-    const logsBefore = boot.logs.length;
-    const stopped = await bridge.setNetworkEnabled({ networkId: host.id, enabled: false });
-    expect(stopped).toMatchObject({ enabled: false, status: 'stopped', latencyMs: null, statusMessage: '' });
-    expect(stopped.members.every((m) => !m.online)).toBe(true);
-    expect(stopped.invite!.code).toBe(host.invite!.code);
-    const afterStop = await bridge.getBootstrap();
-    expect(afterStop.logs.length).toBe(logsBefore + 1);
-    // 重复停止是幂等的（不再写日志）。
-    await bridge.setNetworkEnabled({ networkId: host.id, enabled: false });
-    expect((await bridge.getBootstrap()).logs.length).toBe(logsBefore + 1);
-
-    const started = await bridge.setNetworkEnabled({ networkId: host.id, enabled: true });
-    expect(started.enabled).toBe(true);
-    expect(started.status).toBe('running');
-    expect(started.latencyMs).toBeGreaterThanOrEqual(18);
-    expect(started.members.every((m) => !m.online)).toBe(true);
-
-    const member = boot.networks[2]!;
-    const paused = await bridge.setNetworkEnabled({ networkId: member.id, enabled: false });
-    expect(paused).toMatchObject({ enabled: false, status: 'stopped', latencyMs: null });
-    const resumed = await bridge.setNetworkEnabled({ networkId: member.id, enabled: true });
-    expect(resumed).toMatchObject({ enabled: true, status: 'running', loopbackIp: '127.77.10.3' });
-    expect(await errorOf(bridge.setNetworkEnabled({ networkId: 'missing', enabled: true }))).toContain('网络不存在');
-  });
-
-  it('踢人只移除成员，不改变邀请码；并写入警告日志', async () => {
-    const boot = await bridge.getBootstrap();
-    const host = boot.networks[0]!;
-    const target = host.members.find((m) => m.deviceName === '周末访客')!;
-    await bridge.kickMember({ networkId: host.id, memberId: target.id });
-    const after = (await bridge.getBootstrap()).networks[0]!;
-    expect(after.members).toHaveLength(2);
-    expect(after.members.some((m) => m.id === target.id)).toBe(false);
-    expect(after.invite).toEqual(host.invite);
-    const logs = (await bridge.getBootstrap()).logs;
-    expect(logs[logs.length - 1]).toMatchObject({
-      level: 'warn',
-      networkName: '周末开黑',
-      message: '已将成员「周末访客」移出网络（仅吊销该设备，邀请码仍然有效）',
+    // 管理员视角
+    const adminNet = await net(bridge, ADMIN_NET);
+    const hostTunnel = adminNet.tunnels.find((t) => t.ownerType === 'host')!;
+    const otherAdminTunnel = adminNet.tunnels.find((t) => t.name === '老陈的模组服')!;
+    const meiTunnel = adminNet.tunnels.find((t) => t.name === '双人成行')!;
+    const guestTunnel = adminNet.tunnels.find((t) => t.name === '访客旧隧道')!;
+    await expectReject(bridge.deleteTunnel({ networkId: adminNet.id, serviceId: hostTunnel.serviceId }), /没有权限删除/);
+    await expectReject(bridge.deleteTunnel({ networkId: adminNet.id, serviceId: otherAdminTunnel.serviceId }), /没有权限删除/);
+    await expectReject(bridge.lockTunnel({ networkId: adminNet.id, serviceId: otherAdminTunnel.serviceId }), /没有权限锁定/);
+    const adminLocked = await bridge.lockTunnel({ networkId: adminNet.id, serviceId: meiTunnel.serviceId });
+    expect(adminLocked.tunnels.find((t) => t.serviceId === meiTunnel.serviceId)?.lock).toMatchObject({
+      level: 'admin',
+      actorId: adminNet.myMemberId,
+      actorRole: 2,
     });
-    expect(await errorOf(bridge.kickMember({ networkId: host.id, memberId: target.id }))).toBe('成员不存在或已被移出。');
-    expect(await errorOf(bridge.kickMember({ networkId: boot.networks[2]!.id, memberId: 'x' }))).toBe('只有房主网络可以执行此操作。');
+    // 管理员可解除 admin 级锁（不要求是施加者）：解锁自己刚施加的管理员锁后隧道恢复在线
+    const unlockedAdmin = await bridge.unlockTunnel({ networkId: adminNet.id, serviceId: meiTunnel.serviceId });
+    expect(unlockedAdmin.tunnels.find((t) => t.serviceId === meiTunnel.serviceId)).toMatchObject({ lock: null, online: true });
+    // 删除访客保留隧道（房主/管理员可删玩家/访客的任意状态隧道）
+    const deletedGuest = await bridge.deleteTunnel({ networkId: adminNet.id, serviceId: guestTunnel.serviceId });
+    expect(deletedGuest.tunnels.some((t) => t.serviceId === guestTunnel.serviceId)).toBe(false);
+
+    // 玩家视角：配额已满不能创建；被锁/配额禁用不能启用；自己的可停用/启用/删除
+    const playerNet = await net(bridge, PLAYER_NET);
+    await expectReject(
+      bridge.createTunnel({ networkId: playerNet.id, name: '第三条', protocol: 'tcp', localPort: 1, externalPort: 40001 }),
+      /最多创建 2 条/,
+    );
+    await expectReject(bridge.setTunnelEnabled({ networkId: playerNet.id, serviceId: '3300000000000001', enabled: true }), /只能启用或停用自己创建的隧道/);
+    await expectReject(bridge.lockTunnel({ networkId: playerNet.id, serviceId: '3300000000000001' }), /只有房主或管理员/);
+    await expectReject(bridge.deleteTunnel({ networkId: playerNet.id, serviceId: '3100000000000001' }), /没有权限删除/);
+    const enabled = await bridge.setTunnelEnabled({ networkId: playerNet.id, serviceId: '3400000000000002', enabled: true });
+    expect(enabled.tunnels.find((t) => t.serviceId === '3400000000000002')).toMatchObject({ enabled: true, online: true });
+    // 删除自己的一条后配额释放，可创建新隧道
+    const afterDelete = await bridge.deleteTunnel({ networkId: playerNet.id, serviceId: '3400000000000002' });
+    expect(afterDelete.tunnels.filter((t) => t.ownerId === playerNet.myMemberId)).toHaveLength(1);
+    const newPlayerTunnel = await bridge.createTunnel({ networkId: playerNet.id, name: '新玩家服', protocol: 'udp', localPort: 40002, externalPort: 40002 });
+    expect(newPlayerTunnel.tunnels.find((t) => t.name === '新玩家服')).toMatchObject({ ownerId: playerNet.myMemberId, enabled: true, online: true });
+
+    // 访客视角：不能创建/启停/改参数，保留隧道仅可删除
+    const guestNet = await net(bridge, GUEST_NET);
+    await expectReject(
+      bridge.createTunnel({ networkId: guestNet.id, name: '越权', protocol: 'tcp', localPort: 1, externalPort: 40003 }),
+      /访客不能创建隧道/,
+    );
+    await expectReject(bridge.setTunnelEnabled({ networkId: guestNet.id, serviceId: '4300000000000001', enabled: true }), /访客保留/);
+    await expectReject(
+      bridge.updateTunnel({ networkId: guestNet.id, serviceId: '4300000000000001', name: '改名', protocol: 'tcp', localPort: 25565, externalPort: 25565 }),
+      /访客保留/,
+    );
+    const guestDeleted = await bridge.deleteTunnel({ networkId: guestNet.id, serviceId: '4300000000000001' });
+    expect(guestDeleted.tunnels.some((t) => t.serviceId === '4300000000000001')).toBe(false);
+    // 他人隧道：访客无操作
+    await expectReject(bridge.deleteTunnel({ networkId: guestNet.id, serviceId: '4100000000000001' }), /没有权限删除/);
   });
 
-  it('添加/编辑/删除服务器：格式校验、地址规范化、使用中保护与掩码', async () => {
+  it('托盘批量开关：任一自有非保留隧道启用→全部停用；否则只启用有资格的（跨网络、跳过访客保留）', async () => {
+    const { bridge } = setup();
+    const first = await bridge.toggleAllTunnels();
+    // 初始启用的自有非保留：房主 3 条中 2 条 + 管理员网络 1 条 + 玩家网络 1 条 = 4
+    expect(first).toMatchObject({ action: 'disabled', changed: 4, skipped: 2, failed: 0 });
+    expect(first.message).toContain('已关闭所有隧道');
+
+    let boot = await bridge.getBootstrap();
+    const ownOf = (n: Network) => n.tunnels.filter((t) => (n.role === 1 ? t.ownerType === 'host' : t.ownerId === n.myMemberId));
+    const host = boot.networks.find((n) => n.name === HOST_NET)!;
+    const admin = boot.networks.find((n) => n.name === ADMIN_NET)!;
+    const player = boot.networks.find((n) => n.name === PLAYER_NET)!;
+    const guest = boot.networks.find((n) => n.name === GUEST_NET)!;
+    expect(ownOf(host).every((t) => !t.enabled && !t.online)).toBe(true);
+    expect(ownOf(admin).every((t) => !t.enabled && !t.online)).toBe(true);
+    expect(ownOf(player).every((t) => !t.enabled && !t.online)).toBe(true);
+    // 访客保留隧道不参与切换：保持 guestRetained 且禁用
+    expect(ownOf(guest)[0]).toMatchObject({ guestRetained: true, enabled: false, online: false });
+    // 他人隧道不受影响
+    expect(host.tunnels.find((t) => t.name === '泰拉瑞亚 · 开黑')?.enabled).toBe(true);
+
+    const second = await bridge.toggleAllTunnels();
+    // 有资格：房主 3 条 + 管理员 1 条 + 玩家 2 条 = 6；访客保留不计
+    expect(second).toMatchObject({ action: 'enabled', changed: 6, skipped: 0, failed: 0 });
+    expect(second.message).toContain('已开启所有隧道');
+    boot = await bridge.getBootstrap();
+    const hostAfter = boot.networks.find((n) => n.name === HOST_NET)!;
+    expect(hostAfter.tunnels.filter((t) => t.ownerType === 'host').every((t) => t.enabled && t.online)).toBe(true);
+
+    const third = await bridge.toggleAllTunnels();
+    expect(third).toMatchObject({ action: 'disabled', changed: 6, skipped: 0, failed: 0 });
+  });
+
+  it('网络生命周期：创建（校验服务器指纹与时长）、断开保留、删除仅房主、导入 GLI2 为访客、拒绝 GLI1', async () => {
+    const { bridge } = setup();
     const boot = await bridge.getBootstrap();
-    const key = validHostKey();
-    expect(await errorOf(bridge.saveServer({ address: '', name: '', hostKey: key }))).toBe('请输入服务器地址。');
-    expect(await errorOf(bridge.saveServer({ address: 'https://relay.example.com', name: '', hostKey: key }))).toContain('无需填写 https:// 等前缀');
-    expect(await errorOf(bridge.saveServer({ address: 'relay.example.com:99999', name: '', hostKey: key }))).toContain('端口号超出范围');
-    expect(await errorOf(bridge.saveServer({ address: 'new.example.com', name: '' }))).toBe('请输入建房密钥。');
-    expect(await errorOf(bridge.saveServer({ address: 'new.example.com', name: '', hostKey: 'abc' }))).toContain('应以 glhost_ 开头');
-    expect(await errorOf(bridge.saveServer({ address: 'new.example.com', name: '', hostKey: 'glhost_abc' }))).toContain('建房密钥长度不正确');
-    expect(await errorOf(bridge.saveServer({ address: 'new.example.com', name: '', hostKey: `glhost_${'y'.repeat(52)}` }))).toBe('建房密钥无效：不能使用全零密钥。');
-    expect(await errorOf(bridge.saveServer({ address: 'new.example.com', name: '', hostKey: 'glhost_' + 'n'.repeat(51) + '0' }))).toContain('包含无效字符');
+    const server = boot.servers[0]!;
+    await expectReject(bridge.createNetwork({ name: '新网络', serverId: server.id, inviteTtlSeconds: 600 }), /有效期无效/);
+    await expectReject(bridge.createNetwork({ name: '  ', serverId: server.id, inviteTtlSeconds: 0 }), /请输入网络名称/);
+    const created = await bridge.createNetwork({ name: '新建联机室', serverId: server.id, inviteTtlSeconds: 259200 });
+    expect(created).toMatchObject({ name: '新建联机室', role: 1, status: 'online', revision: 1 });
+    expect(created.host).toMatchObject({ nickname: '小明', deviceName: 'DESKTOP-7K3Q9M2', online: true });
+    expect(created.ownInvite).toMatchObject({ ttlSeconds: 259200 });
+    expect(created.invites).toHaveLength(1);
 
-    const added = await bridge.saveServer({ address: '  Backup.Example.com  ', name: ' 备用节点 ', hostKey: ` ${key.toUpperCase()} ` });
-    expect(added).toMatchObject({
-      address: 'backup.example.com:443',
-      name: '备用节点',
-      hasHostKey: true,
-      fingerprint: '',
-      fingerprintPinned: false,
-    });
-    expect(added.hostKeyHint).toBe(`glhost_${'•'.repeat(12)}${key.slice(-4)}`);
-    expect(added).not.toHaveProperty('hostKey');
-    expect(await errorOf(bridge.saveServer({ address: 'BACKUP.example.com:443', name: '', hostKey: key }))).toBe(
-      '服务器地址 backup.example.com:443 已存在，请直接编辑已有条目。',
+    // 断开房主连接：网络持久保留、房主离线、成员仍在线、成员隧道保持在线
+    const host = await net(bridge, HOST_NET);
+    const offline = await bridge.setNetworkEnabled({ networkId: host.id, enabled: false });
+    expect(offline).toMatchObject({ status: 'offline', enabled: false });
+    expect(offline.host.online).toBe(false);
+    expect(offline.members.find((m) => m.deviceName === 'AZHE-PC')?.online).toBe(true);
+    expect(offline.tunnels.find((t) => t.name === '泰拉瑞亚 · 开黑')?.online).toBe(true);
+    expect(offline.tunnels.find((t) => t.name === 'Minecraft 生存服')?.online).toBe(false);
+    const online = await bridge.setNetworkEnabled({ networkId: host.id, enabled: true });
+    expect(online.status).toBe('online');
+    expect(online.host.online).toBe(true);
+    expect(online.tunnels.find((t) => t.name === 'Minecraft 生存服')?.online).toBe(true);
+
+    // 成员视角：断开后自己的隧道离线，他人隧道保持原状态
+    const player = await net(bridge, PLAYER_NET);
+    const playerOffline = await bridge.setNetworkEnabled({ networkId: player.id, enabled: false });
+    expect(playerOffline.status).toBe('offline');
+    expect(playerOffline.tunnels.find((t) => t.serviceId === '3400000000000001')?.online).toBe(false);
+    expect(playerOffline.tunnels.find((t) => t.serviceId === '3100000000000001')?.online).toBe(true);
+    await expectReject(
+      bridge.createTunnel({ networkId: player.id, name: '离线创建', protocol: 'tcp', localPort: 1, externalPort: 40009 }),
+      /当前离线/,
     );
 
-    // 未使用的服务器可改地址；留空密钥保持原掩码。
-    const moved = await bridge.saveServer({ id: added.id, address: 'backup.example.com:8443', name: '备用节点 2' });
-    expect(moved).toMatchObject({ address: 'backup.example.com:8443', name: '备用节点 2', hostKeyHint: added.hostKeyHint });
+    // 只有房主可以删除网络
+    await expectReject(bridge.deleteNetwork({ networkId: player.id }), /只有房主/);
+    await bridge.deleteNetwork({ networkId: created.id });
+    expect((await bridge.getBootstrap()).networks.some((n) => n.id === created.id)).toBe(false);
 
-    // 被网络使用的服务器：地址不可改；备注与密钥可改并同步到网络。
-    const primary = boot.servers[0]!;
-    expect(await errorOf(bridge.saveServer({ id: primary.id, address: 'other.example.com:443', name: primary.name }))).toBe(
-      '该服务器正被 1 个网络使用，地址不可修改；可修改备注名称或更换建房密钥。',
-    );
-    const renamed = await bridge.saveServer({ id: primary.id, address: primary.address, name: '示例中继 · 主节点', hostKey: validHostKey().replace('n', 'b') });
-    expect(renamed.name).toBe('示例中继 · 主节点');
-    expect(renamed.hostKeyHint).not.toBe(primary.hostKeyHint);
-    const afterEdit = await bridge.getBootstrap();
-    const host = afterEdit.networks.find((n) => n.id === boot.networks[0]!.id)!;
-    expect(host.serverName).toBe('示例中继 · 主节点');
-    expect(host.serverAddress).toBe(primary.address);
-    expect(await errorOf(bridge.saveServer({ id: 'missing', address: 'x.example.com', name: '', hostKey: key }))).toContain('服务器不存在');
-
-    // 未固定指纹前不能创建网络。
-    expect(await errorOf(bridge.createNetwork({ name: '新节点网络', serverId: added.id, inviteTtl: '7d' }))).toBe(
-      '该服务器的证书指纹尚未确认，请先在「设置」中验证并固定服务器指纹。',
-    );
-    // TOFU：探测只记录待确认指纹，不改变固定状态。
-    const probe = await bridge.probeServerFingerprint({ serverId: added.id });
-    expect(probe).toMatchObject({ serverId: added.id, address: 'backup.example.com:8443' });
-    expect(probe.fingerprint).toMatch(/^[0-9a-f]{64}$/);
-    let afterProbe = await bridge.getBootstrap();
-    expect(afterProbe.servers.find((s) => s.id === added.id)).toMatchObject({
-      fingerprintPinned: false,
-      pending: true,
-      fingerprint: probe.fingerprint,
-    });
-    expect(await errorOf(bridge.confirmServerFingerprint({ serverId: added.id, fingerprint: 'not-hex' }))).toBe(
-      '指纹格式不正确：应为 64 位十六进制 SHA-256 指纹。',
-    );
-    const badFp = probe.fingerprint.slice(0, -1) + (probe.fingerprint.endsWith('0') ? '1' : '0');
-    expect(await errorOf(bridge.confirmServerFingerprint({ serverId: added.id, fingerprint: badFp }))).toBe(
-      '确认的指纹与最近一次探测结果不一致，请重新探测并与服务端输出核对。',
-    );
-    const confirmedProfile = await bridge.confirmServerFingerprint({ serverId: added.id, fingerprint: probe.fingerprint });
-    expect(confirmedProfile).toMatchObject({ fingerprintPinned: true, pending: false, fingerprint: probe.fingerprint });
-    // 已固定后同值重复确认幂等，不同值被拒绝。
-    await expect(bridge.confirmServerFingerprint({ serverId: added.id, fingerprint: probe.fingerprint })).resolves.toMatchObject({ fingerprintPinned: true });
-    expect(await errorOf(bridge.confirmServerFingerprint({ serverId: added.id, fingerprint: badFp }))).toContain('与已固定值不一致');
-
-    // 固定指纹后可以创建网络，邀请码携带固定指纹。
-    const created = await bridge.createNetwork({ name: '新节点网络', serverId: added.id, inviteTtl: '7d' });
-    expect(created.serverAddress).toBe('backup.example.com:8443');
-    expect(created.loopbackIp).toBe('127.77.10.4');
-    const bootAfterCreate = await bridge.getBootstrap();
-    const pinned = bootAfterCreate.servers.find((s) => s.id === added.id)!;
-    expect(pinned.fingerprintPinned).toBe(true);
-    expect(pinned.fingerprint).toMatch(/^[0-9a-f]{64}$/);
-    expect(decodeInviteCode(created.invite!.code).certFingerprint).toEqual(hexToBytes(pinned.fingerprint));
-    expect(bootAfterCreate.logs.some((l) => l.message.includes('已固定中继服务器'))).toBe(true);
-
-    // 未固定服务器改址：已探测的待确认指纹作废，需要对新地址重新探测。
-    const pendingServer = await bridge.saveServer({ address: 'pending.example.com', name: '待确认节点', hostKey: validHostKey().replace('n', 'c') });
-    const firstProbe = await bridge.probeServerFingerprint({ serverId: pendingServer.id });
-    expect(firstProbe.fingerprint).toMatch(/^[0-9a-f]{64}$/);
-    const movedPending = await bridge.saveServer({ id: pendingServer.id, address: 'pending-moved.example.com', name: '待确认节点', hostKey: '' });
-    expect(movedPending).toMatchObject({ address: 'pending-moved.example.com:443', fingerprint: '', fingerprintPinned: false });
-    expect(movedPending.pending ?? false).toBe(false);
-    expect(await errorOf(bridge.confirmServerFingerprint({ serverId: pendingServer.id, fingerprint: firstProbe.fingerprint }))).toBe(
-      '尚未探测该服务器的指纹，请先执行指纹探测。',
-    );
-    await bridge.deleteServer({ id: pendingServer.id });
-    expect(await errorOf(bridge.probeServerFingerprint({ serverId: pendingServer.id }))).toContain('服务器不存在');
-
-    // 删除保护。
-    expect(await errorOf(bridge.deleteServer({ id: primary.id }))).toBe('有 1 个网络正在使用该服务器，请先移除这些网络或更换其服务器后再试。');
-    // 刚被用于创建网络的服务器同样受保护。
-    expect(await errorOf(bridge.deleteServer({ id: added.id }))).toBe('有 1 个网络正在使用该服务器，请先移除这些网络或更换其服务器后再试。');
-    // 未被任何网络使用的服务器可以删除。
-    const spare = await bridge.saveServer({ address: 'spare.example.com:443', name: '临时备用', hostKey: validHostKey().replace('n', 'd') });
-    await bridge.deleteServer({ id: spare.id });
-    expect(await errorOf(bridge.deleteServer({ id: spare.id }))).toBe('服务器不存在或已被删除。');
-    const finalServers = (await bridge.getBootstrap()).servers;
-    expect(finalServers).toHaveLength(3); // 2 台种子 + 新节点（backup.example.com:8443）
-    expect(finalServers.some((s) => s.id === spare.id)).toBe(false);
-  });
-
-  it('偏好、日志清空与重置演示数据', async () => {
-    const boot = await bridge.getBootstrap();
-    expect(await errorOf(bridge.updatePreferences({ deviceName: '   ' }))).toBe('请输入设备名称。');
-    expect(await errorOf(bridge.updatePreferences({ deviceName: '鸽'.repeat(33) }))).toContain('设备名称过长');
-    const prefs = await bridge.updatePreferences({ deviceName: '  小樱的飞行堡垒  ', autoConnect: false });
-    expect(prefs).toEqual({ deviceName: '小樱的飞行堡垒', autoConnect: false });
-    const imported = await bridge.importInvite({ code: boot.demo!.inviteCode });
-    expect(imported.deviceName).toBe('小樱的飞行堡垒');
-
-    await bridge.clearLogs();
-    const cleared = await bridge.getBootstrap();
-    expect(cleared.logs).toEqual([]);
-    expect(cleared.logs).not.toBeNull();
-
-    const reset = await bridge.resetDemoData();
-    expect(reset.networks.map((n) => n.name)).toEqual(['周末开黑', '独立游戏测试间', '阿哲的泰拉瑞亚小屋']);
-    expect(reset.servers).toHaveLength(2);
-    expect(reset.logs).toHaveLength(12);
-    expect(reset.preferences).toEqual({ deviceName: '我的电脑', autoConnect: true });
-    expect(reset.demo?.networkName).toBe('老王的森林小屋');
-    // 重置后旧演示邀请码失效，新演示邀请码可再次导入。
-    expect(await errorOf(bridge.importInvite({ code: boot.demo!.inviteCode }))).toContain('邀请码无效或已被更换');
-    await expect(bridge.importInvite({ code: reset.demo!.inviteCode })).resolves.toMatchObject({ deviceName: '我的电脑' });
-  });
-});
-
-describe('TS Mock 适配器：持久化', () => {
-  it('演示数据写入 storage，可在新实例中恢复；存储中不出现明文建房密钥字段', async () => {
-    const storage = memoryStorage();
-    const first = createMockBridge({ storage, latencyMs: 0, now: () => clockMs });
-    const boot = await first.getBootstrap();
-    const created = await first.createNetwork({ name: '持久化测试', serverId: boot.servers[0]!.id, inviteTtl: '3d' });
-    const raw = storage.getItem(MOCK_STORAGE_KEY);
-    expect(raw).toBeTruthy();
-    expect(raw).not.toContain('"hostKey"');
-    expect(raw).not.toContain('"host_key"');
-
-    const restored = await createMockBridge({ storage, latencyMs: 0, now: () => clockMs }).getBootstrap();
-    expect(restored.networks.map((n) => n.name)).toContain('持久化测试');
-    expect(restored.networks.find((n) => n.id === created.id)?.invite?.code).toBe(created.invite!.code);
-    expect(restored.demo?.networkName).toBe('老王的森林小屋');
-    // 返回给界面的对象是副本：修改快照不影响后端状态。
-    (restored.networks[0] as Network).name = '被篡改';
-    expect((await first.getBootstrap()).networks[0]!.name).toBe('周末开黑');
-  });
-
-  it('损坏或版本不符的存储会回退到全新种子数据', async () => {
-    const storage = memoryStorage();
-    storage.setItem(MOCK_STORAGE_KEY, '{broken json');
-    const boot = await createMockBridge({ storage, latencyMs: 0 }).getBootstrap();
-    expect(boot.networks).toHaveLength(3);
-    storage.setItem(MOCK_STORAGE_KEY, JSON.stringify({ version: 99 }));
-    const boot2 = await createMockBridge({ storage, latencyMs: 0 }).getBootstrap();
-    expect(boot2.networks).toHaveLength(3);
+    // 导入邀请码：GLI1 旧码明确拒绝；GLI2 演示码加入为访客
+    await expectReject(bridge.importInvite({ code: 'GLI1-abcdefghijklmnop' }), /GLI1.*不兼容/);
+    await expectReject(bridge.importInvite({ code: 'not-an-invite' }), /格式不正确/);
+    const joined = await bridge.importInvite({ code: DEMO_INVITE_CODE });
+    expect(joined).toMatchObject({ name: DEMO_INVITE_NETWORK, role: 4, status: 'online' });
+    expect(joined.members.find((m) => m.memberId === joined.myMemberId)?.role).toBe(4);
+    expect(joined.ownInvite).toBeNull();
+    const afterJoin = await bridge.getBootstrap();
+    expect(afterJoin.demo).toBeNull();
+    await expectReject(bridge.importInvite({ code: DEMO_INVITE_CODE }), /已经加入过/);
   });
 });

@@ -9,7 +9,7 @@
 #       之后的 `run` 与 healthcheck 都读取这份配置（healthcheck 自动探测 127.0.0.1:8443）。
 #     ↑ stdout 会显示一次建房密钥 glhost_… 与证书指纹；请立即妥善保存建房密钥。
 #       （init 在卷内自动创建 certs/ 并写入 server.json 与 certs/server.crt.pem、certs/server.key.pem；
-#        data/state.json 不在此刻创建，而是在服务端首次需要保存房间/成员状态时才生成。
+#        data/state.json 不在此刻创建，而是在服务端首次需要保存网络/成员状态时才生成。
 #        容器内以 uid/gid 65532 运行：新建文件归 65532；之后再次运行 init --force / init --rotate-host-key
 #        覆盖已有文件时保留其属主/属组/权限位，无需再次 chown。若卷内已有文件属主不是 65532 且容器进程
 #        无权 chown，命令会报错退出（exit 1）且不替换原文件：先修正宿主目录属主后重试。

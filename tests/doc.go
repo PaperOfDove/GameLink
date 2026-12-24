@@ -1,21 +1,29 @@
-// Package tests 是 Game Link（鸽链）的独立安全审查与端到端验证测试包（qa-verification 维护）。
+// Package tests 是 Game Link（鸽链）v0.2.0（gamelink/2）的独立 QA 验证与安全审查测试包。
 //
-// 本包只依赖各模块的公开 API（server.New / client.NewManager / pkg/protocol / pkg/invite /
-// pkg/transport），不引用任何实现内部符号，也不修改实现代码。测试与验收项的对应关系：
+// 本包只通过各模块的公开 API 验证实现：server.New / server.Server（进程内真实 QUIC 服务端）、
+// client.NewManager（公开 API 的客户端核心）、pkg/protocol / pkg/invite / pkg/config /
+// pkg/transport。测试不引用任何实现内部符号，也不修改实现代码；发现缺陷报告给实现负责人。
 //
-//	sec_auth_invite_test.go         (1) 建房密钥伪造/弱密钥/重放/错密钥不能建房；(2) 邀请码错误/过期/更换/踢人/墓碑/换码重入
-//	sec_isolation_test.go           (3) 成员不能管理房间/声明服务/跨房间（TCP 流与 UDP 数据报）；成员管理 API 一律 NOT_HOST
-//	member_listen_test.go           (4) 成员只在 127.77.0.0/16 的独占地址监听；篡改 loopback_ip 被拒绝
-//	host_target_test.go             (4) 恶意中继伪造 STREAM_HELLO 时，房主只连本机登记的 127.0.0.1:local_port（无任意目标转发）
-//	e2e_relay_test.go               (5) 真实 TCP/UDP 转发（大载荷/分片/零长/半关闭）；(2) 客户端邀请码与踢人全生命周期
-//	e2e_isolation_test.go           (6) 同一电脑两个网络使用相同对外端口的并行隔离（TCP+UDP 并发）
-//	e2e_resilience_test.go          (7) 多成员并发；房主离线/重连/应用重启；带 state_file 的服务端重启自动恢复
-//	sec_limits_test.go              (8) 控制/认证/加入/连接/握手限流，连接/帧/房间/服务/成员/流/UDP flow 上限，畸形输入不崩溃
-//	repo_security_test.go           (9) 仓库（已跟踪+未忽略新文件）不含真实密钥/邀请码/私钥/日志/本机路径/用户名；运行产物不泄密
-//	deploy_review_test.go           (10) Dockerfile / compose / systemd / 示例配置的静态语法与安全基线审查（本机无 Docker 未实跑）
-//	reconnect_regression_qa_test.go 回归 F1/F2/F2b：房主更正密钥后重连；--no-state 重启对账窗口 INVITE_INVALID 有界重试与恢复
+// 测试与验收项的对应关系（详见 tests/QA-REPORT.md v0.2.0）：
 //
-// 辅助文件：harness_test.go（真实中继服务端 + 原始协议客户端 + 模拟游戏回显/金丝雀）、
-// client_harness_test.go（client.Manager 测试驱动）、host_target_test.go 内的 rogueRelay（恶意中继替身）。
-// QA 结论与缺陷记录见 tests/QA-REPORT.md。运行：pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=1 -v
+//	qa_harness_test.go            公共夹具：真实服务端环境/假时钟/日志缓冲、原始协议控制客户端（独立于 client 包）、
+//	                              公开 API 客户端驱动、TCP/UDP 回显后端、等待辅助。
+//	qa_permissions_test.go        (1) 服务端权限矩阵（原始协议绕过客户端预检）：四级角色逐项允许/拒绝、管理员边界、
+//	                              房主唯一不可变、成员不能建网/跨网、失败无副作用；客户端侧预检也拒绝。
+//	qa_invites_test.go            (2) 邀请码：每人一张 active、替换/撤销/失效/过期、TTL 策略（玩家固定 600）、全部加入访客、
+//	                              列表作用域与撤销权限、响应/事件不泄漏密钥、历史上限 128。
+//	qa_fingerprint_test.go        (3) 设备指纹：哈希格式与已知向量、同网络唯一、多网络独立、踢出永久拉黑并跨重启保留、
+//	                              恢复会话需指纹+签名；客户端指纹变化作废本地凭据、旧记录留待踢出、旧指纹拉黑。
+//	qa_persistence_test.go        (4) 持久化与房主离线：服务端重启恢复网络/成员/角色/邀请哈希/隧道/锁/配额/封禁；
+//	                              房主断开只其隧道离线、成员隧道 TCP/UDP 仍可用、重连恢复；仅显式删除才销毁。
+//	qa_relay_test.go              (5) 多所有者 TCP/UDP 中继：host/admin/player 隧道被 guest/其他成员访问；大包/多包/分片；
+//	                              所有者离线失败、跨网络隔离、只拨号 127.0.0.1、锁定/配额/访客保留不可路由、恶意伪造拒绝。
+//	qa_locks_quota_test.go        (6) 管理员/房主锁定、解锁规则、配额降级/恢复、访客保留、管理员可删访客保留；托盘不绕过。
+//	qa_profile_tray_test.go       (7)(8) 昵称宽度/trim/重复/清空/全局同步/实时同步/设备名回退/邀请者资料展示；
+//	                              托盘批量开关语义、Close/Stop 语义与释放、隐藏=不调用 Manager；关闭偏好由 desktop 测试与静态审查覆盖。
+//	qa_general_test.go            (9) 旧版（GLI1/v1 配置/状态/ALPN/HELLO 版本）不兼容明确拒绝、畸形/未知请求、无 .git 源码副本测试。
+//	qa_repo_review_test.go        (9)(10) QA09 仓库卫生/敏感扫描（更新到 v0.2 新文档/新向量，未放宽真实密钥检查）、
+//	                              QA10 部署清单静态审查（Dockerfile/compose/systemd/示例配置 v2）。
+//
+// 运行：pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=2 -shuffle=on -v
 package tests

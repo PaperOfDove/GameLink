@@ -205,7 +205,7 @@ func TestQUICConfigs(t *testing.T) {
 	if !cc.EnableDatagrams {
 		t.Errorf("client datagrams not enabled")
 	}
-	if cc.MaxIncomingStreams < int64(protocol.HardMaxRelayStreamsPerHost) {
+	if cc.MaxIncomingStreams < int64(protocol.HardMaxRelayStreamsPerOwner) {
 		t.Errorf("client MaxIncomingStreams too small for host relay streams: %d", cc.MaxIncomingStreams)
 	}
 	if cc.MaxIncomingUniStreams >= 0 {
@@ -247,7 +247,7 @@ func runLoopbackServer(ctx context.Context, ln *quic.Listener) error {
 	if err := protocol.DecodePayload(f, &hello); err != nil {
 		return err
 	}
-	if hello.ID != 1 || hello.Role != protocol.RoleHost {
+	if hello.ID != 1 || hello.Role != protocol.HelloRoleHost {
 		return errors.New("unexpected HELLO payload")
 	}
 	nonce, err := protocol.NewNonce()
@@ -343,7 +343,7 @@ func TestQUICLoopbackControlStreamsAndDatagrams(t *testing.T) {
 		ClientName:    "loopback-client",
 		ClientVersion: "test",
 		Platform:      "windows",
-		Role:          protocol.RoleHost,
+		Role:          protocol.HelloRoleHost,
 	})
 	if err != nil {
 		t.Fatal(err)

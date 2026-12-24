@@ -65,7 +65,7 @@ export function AboutPage() {
   const { boot, toast } = useApp();
   const { copiedKey, copy } = useCopy();
   const about = boot.about;
-  const running = boot.networks.filter((n) => n.status === 'running').length;
+  const running = boot.networks.filter((n) => n.status === 'online').length;
   const runtimeLabel = about.runtime === 'wails' ? `Wails ${about.wailsVersion}` : '浏览器预览（Mock 适配器）';
 
   const diagnostics = [

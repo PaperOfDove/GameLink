@@ -1,131 +1,92 @@
 package main
 
-// LiveBackend 是桌面图形界面的真实后端：直接调用仓库根模块的 client.Manager。
+// live_backend.go（v0.2.0 / t5 真实集成）：
 //
-//   - 会话、回环监听、邀请码、成员管理、TOFU 指纹固定与配置/密钥存储全部由 client 包实现；
-//   - 敏感凭据（建房密钥、邀请密钥、设备种子）经 Windows DPAPI 加密后写入数据目录的 secrets.dat，
-//     本文件从不读写这些明文密钥，只把用户输入交给 client.Manager，并从 HostInfo 读取掩码提示；
-//   - 本文件额外负责：把 client 状态映射为界面 DTO、维护最近 500 条运行日志、持久化桌面偏好
-//     （设备名 / 启动自动连接 / 邀请码档位与版次，均为非敏感信息）以及把错误转换为可直接展示的中文。
+// LiveBackend 把桌面 Backend 接口映射到真实客户端核心 client.Manager（gamelink/2）：
+//   - 快照/角色/权限/成员/邀请/隧道/在线状态 ← Manager.Statuses() + Status(id)（轮询）；
+//   - 事件刷新 ← Manager.Subscribe() 后台事件循环（状态/角色/终态/踢出/网络删除/提示 → 日志 + 桌面事件）；
+//   - 管理动作 ← SetNickname / SetMemberRole / KickMember / GenerateInvite / RevokeInvite / Create|Update|Delete|Lock|Unlock|SetEnabledTunnel /
+//     DeleteHostNetwork / SetNetworkEnabled / CreateHostNetwork / ImportInvite 等；
+//   - 托盘批量开关 ← Manager.TunnelSwitchState() + ToggleAllTunnels(ctx)（绝不绕过锁/配额/访客保留；部分失败如实报告）；
+//   - 服务器管理 ← HostInfo*/AddHostServer/RenameHostServer/RemoveHostServer/ChangeHostServerAddress/ProbeHostFingerprint/ConfirmHostFingerprint；
+//   - 真退出 ← Manager.Close()（幂等；释放连接/回环监听/goroutine；绝不发送 NETWORK_DELETE）。
 //
-// 默认数据目录为客户端核心的默认值（Windows：%APPDATA%\GameLink）；可用环境变量
-// GAMELINK_DATA_DIR 覆盖（仅用于隔离测试、便携运行或自动化验证）。
+// 生产路径不读写任何真实服务器/密钥于测试之外；集成测试通过 LiveOptions 注入合成设备指纹/设备名/独立回环段。
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/game-link/game-link/client"
+	"github.com/game-link/game-link/desktop/shell"
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// LiveOptions 配置 LiveBackend；零值字段使用生产默认值。
+const (
+	maxLogEntries      = 500
+	opTimeout          = 20 * time.Second
+	connectOpTimeout   = 40 * time.Second
+	toggleAllTimeout   = 90 * time.Second
+	probeTimeout       = 30 * time.Second
+	stateEventType     = eventTypeState
+	defaultStatusLabel = "网络"
+)
+
+// LiveOptions 配置 LiveBackend。
+//
+// DataDir 为空时由客户端核心使用默认数据目录（%APPDATA%\GameLink；可用 GAMELINK_DATA_DIR 覆盖）。
+// 其余字段仅用于自动化测试/集成验证注入（生产 NewApp 保持零值：使用真实设备指纹、设备名与默认回环段）。
 type LiveOptions struct {
 	DataDir string
-	// 以下字段用于测试注入更短的超时；生产构建保持零值（使用 client 默认与下方常量）。
-	connectTimeout   time.Duration
-	requestTimeout   time.Duration
-	reconnectMin     time.Duration
-	reconnectMax     time.Duration
-	inviteWait       time.Duration
-	createTimeout    time.Duration
-	importTimeout    time.Duration
-	probeTimeout     time.Duration
-	disableEventLoop bool
+
+	FingerprintFunc       func() (protocol.DeviceFingerprintHash, error)
+	DeviceNameFunc        func() string
+	LoopbackBase          int
+	ConnectTimeout        time.Duration
+	RequestTimeout        time.Duration
+	ReconnectMinDelay     time.Duration
+	ReconnectMaxDelay     time.Duration
+	UDPIdleGrace          time.Duration
+	ListenerRetryInterval time.Duration
+	EventBuffer           int
+	Now                   func() time.Time
 }
 
-type desktopPrefs struct {
-	Version       int               `json:"version"`
-	DeviceName    string            `json:"deviceName"`
-	AutoConnect   bool              `json:"autoConnect"`
-	InviteTTL     map[string]string `json:"inviteTtl,omitempty"`
-	InviteVersion map[string]int    `json:"inviteVersion,omitempty"`
-}
-
-type memberSeen struct {
-	Name   string
-	Online bool
-}
-
-// LiveBackend 实现 Backend；可安全并发调用（Manager 自身线程安全，本结构体只用 mu 保护日志与元数据）。
+// LiveBackend 是 Backend 的真实实现（client.Manager v2）。
 type LiveBackend struct {
 	mgr     *client.Manager
 	dataDir string
+	opts    LiveOptions
 
-	mu             sync.Mutex
-	prefs          desktopPrefs
-	logs           []LogEntry
-	lastState      map[string]string
-	lastHostOnline map[string]bool
-	lastMembers    map[string]map[string]memberSeen
-	lastServiceSig map[string]string
-	lastListenSig  map[string]string
+	mu           sync.Mutex
+	logs         []LogEntry
+	logSeq       int
+	lastState    map[string]string
+	lastRole     map[string]int
+	lastTerminal map[string]string
+	closed       bool
+	sink         func(DesktopEvent)
 
-	events <-chan client.Event
-	wg     sync.WaitGroup
-
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
 	closeOnce sync.Once
 	closeErr  error
-
-	inviteWait    time.Duration
-	createTimeout time.Duration
-	importTimeout time.Duration
-	probeTimeout  time.Duration
-	noEventLoop   bool
 }
 
-const (
-	defaultInviteWait    = 8 * time.Second
-	defaultCreateTimeout = 25 * time.Second
-	defaultImportTimeout = 30 * time.Second
-	defaultProbeTimeout  = 15 * time.Second
-)
+var _ Backend = (*LiveBackend)(nil)
+var _ eventSinkSetter = (*LiveBackend)(nil)
+var _ trayMenuStateProvider = (*LiveBackend)(nil)
+var _ autoStarter = (*LiveBackend)(nil)
 
-func defaultDesktopPrefs() desktopPrefs {
-	return desktopPrefs{
-		Version:       1,
-		DeviceName:    "我的电脑",
-		AutoConnect:   true,
-		InviteTTL:     map[string]string{},
-		InviteVersion: map[string]int{},
-	}
-}
-
-// loadDesktopPrefs 读取数据目录下的 desktop.json；文件缺失或损坏时回退默认值（不含任何敏感信息）。
-func loadDesktopPrefs(dataDir string) desktopPrefs {
-	prefs := defaultDesktopPrefs()
-	data, err := os.ReadFile(filepath.Join(dataDir, desktopPrefsFileName))
-	if err != nil {
-		return prefs
-	}
-	var loaded desktopPrefs
-	if err := json.Unmarshal(data, &loaded); err != nil || loaded.Version != 1 {
-		return prefs
-	}
-	if strings.TrimSpace(loaded.DeviceName) == "" {
-		loaded.DeviceName = prefs.DeviceName
-	}
-	if loaded.InviteTTL == nil {
-		loaded.InviteTTL = map[string]string{}
-	}
-	if loaded.InviteVersion == nil {
-		loaded.InviteVersion = map[string]int{}
-	}
-	return loaded
-}
-
-// NewLiveBackend 打开客户端核心并启动事件日志循环。
+// NewLiveBackend 打开真实客户端核心（client.NewManager，AutoStart=false：启动连接由 App.startup 按
+// AutoConnect 偏好调用 StartAutoConnect → Manager.StartEnabled 控制），并启动事件循环。
+//
+// 旧版 v1 配置/密文会使 client.NewManager 返回明确错误，由 App 显示在启动页（提示清空数据目录重新配置）。
 func NewLiveBackend(opts LiveOptions) (*LiveBackend, error) {
 	dataDir := strings.TrimSpace(opts.DataDir)
 	if dataDir == "" {
@@ -135,1192 +96,1191 @@ func NewLiveBackend(opts LiveOptions) (*LiveBackend, error) {
 		}
 		dataDir = d
 	}
-	absDir, err := filepath.Abs(dataDir)
+	mgr, err := client.NewManager(client.Options{
+		DataDir:               dataDir,
+		AutoStart:             false,
+		ConnectTimeout:        opts.ConnectTimeout,
+		RequestTimeout:        opts.RequestTimeout,
+		ReconnectMinDelay:     opts.ReconnectMinDelay,
+		ReconnectMaxDelay:     opts.ReconnectMaxDelay,
+		UDPIdleGrace:          opts.UDPIdleGrace,
+		ListenerRetryInterval: opts.ListenerRetryInterval,
+		EventBuffer:           opts.EventBuffer,
+		Now:                   opts.Now,
+		FingerprintFunc:       opts.FingerprintFunc,
+		DeviceNameFunc:        opts.DeviceNameFunc,
+		LoopbackBase:          opts.LoopbackBase,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("数据目录无效：%v", err)
+		return nil, err
 	}
-	dataDir = absDir
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, fmt.Errorf("无法创建数据目录：%v", err)
-	}
-	if info, statErr := os.Stat(dataDir); statErr != nil || !info.IsDir() {
-		return nil, fmt.Errorf("数据目录无效：%s 不是目录", dataDir)
-	}
-
-	prefs := loadDesktopPrefs(dataDir)
-	clientOpts := client.Options{DataDir: dataDir, AutoStart: false}
-	if opts.connectTimeout > 0 {
-		clientOpts.ConnectTimeout = opts.connectTimeout
-	}
-	if opts.requestTimeout > 0 {
-		clientOpts.RequestTimeout = opts.requestTimeout
-	}
-	if opts.reconnectMin > 0 {
-		clientOpts.ReconnectMinDelay = opts.reconnectMin
-	}
-	if opts.reconnectMax > 0 {
-		clientOpts.ReconnectMaxDelay = opts.reconnectMax
-	}
-	mgr, err := client.NewManager(clientOpts)
-	if err != nil {
-		return nil, fmt.Errorf("初始化客户端核心失败：%v", err)
-	}
-
 	b := &LiveBackend{
-		mgr:            mgr,
-		dataDir:        dataDir,
-		prefs:          prefs,
-		logs:           []LogEntry{},
-		lastState:      map[string]string{},
-		lastHostOnline: map[string]bool{},
-		lastMembers:    map[string]map[string]memberSeen{},
-		lastServiceSig: map[string]string{},
-		lastListenSig:  map[string]string{},
-		inviteWait:     defaultInviteWait,
-		createTimeout:  defaultCreateTimeout,
-		importTimeout:  defaultImportTimeout,
-		probeTimeout:   defaultProbeTimeout,
-		noEventLoop:    opts.disableEventLoop,
+		mgr:          mgr,
+		dataDir:      mgr.DataDir(),
+		opts:         opts,
+		lastState:    map[string]string{},
+		lastRole:     map[string]int{},
+		lastTerminal: map[string]string{},
+		stopCh:       make(chan struct{}),
 	}
-	if opts.inviteWait > 0 {
-		b.inviteWait = opts.inviteWait
-	}
-	if opts.createTimeout > 0 {
-		b.createTimeout = opts.createTimeout
-	}
-	if opts.importTimeout > 0 {
-		b.importTimeout = opts.importTimeout
-	}
-	if opts.probeTimeout > 0 {
-		b.probeTimeout = opts.probeTimeout
-	}
-
-	b.events = mgr.Subscribe()
-	if !b.noEventLoop {
-		b.wg.Add(1)
-		go b.eventLoop()
-	}
-
-	statuses := mgr.Statuses()
-	hostInfos := mgr.HostInfos()
-	b.mu.Lock()
-	b.addLogLocked("info", "", "", fmt.Sprintf("客户端已启动 · 密钥存储：%s · 数据目录：%s", b.secretStorageLabelLocked(), b.displayDataDirLocked()))
-	b.addLogLocked("info", "", "", fmt.Sprintf("已载入 %d 个网络档案与 %d 台中继服务器配置", len(statuses), len(hostInfos)))
-	b.mu.Unlock()
-
-	if prefs.AutoConnect {
-		mgr.StartEnabled()
-	}
+	b.logSeq = 1
+	b.logs = []LogEntry{{
+		ID:          "log_1",
+		TS:          b.nowMs(),
+		Level:       "info",
+		NetworkName: "系统",
+		Message:     fmt.Sprintf("Game Link v%s 已启动（协议 %s）；自动只读设备名：%s", appVersion, protocolVersionLabel, mgr.DeviceName()),
+	}}
+	events := mgr.Subscribe()
+	b.wg.Add(1)
+	go b.eventLoop(events)
 	return b, nil
 }
 
-// Close 关闭客户端核心（停止全部会话与本地监听）并等待事件循环退出。
+func (b *LiveBackend) nowMs() int64 {
+	if b.opts.Now != nil {
+		return b.opts.Now().UnixMilli()
+	}
+	return time.Now().UnixMilli()
+}
+
+// DataDir 返回客户端数据目录（desktop.json 与客户端配置/密钥所在目录）。
+func (b *LiveBackend) DataDir() string {
+	if b == nil {
+		return ""
+	}
+	return b.dataDir
+}
+
+// SetEventSink 注册桌面事件接收回调（由 App 注入；事件循环在后台 goroutine 中调用）。
+func (b *LiveBackend) SetEventSink(fn func(DesktopEvent)) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.sink = fn
+	b.mu.Unlock()
+}
+
+// StartAutoConnect 按 AutoConnect 偏好启动全部 Enabled 且非终态的网络（不阻塞；连接在后台建立/重连）。
+func (b *LiveBackend) StartAutoConnect() {
+	if b == nil || b.mgr == nil {
+		return
+	}
+	b.mgr.StartEnabled()
+}
+
+// Close 真实退出：停止事件循环并调用 Manager.Close（幂等；释放连接、回环监听、本地 TCP/UDP 与 goroutine；
+// 绝不发送 NETWORK_DELETE，远端持久化网络保持不变）。
 func (b *LiveBackend) Close() error {
 	if b == nil {
 		return nil
 	}
 	b.closeOnce.Do(func() {
+		close(b.stopCh)
 		if b.mgr != nil {
 			b.closeErr = b.mgr.Close()
 		}
 		b.wg.Wait()
+		b.mu.Lock()
+		b.closed = true
+		b.mu.Unlock()
 	})
 	return b.closeErr
 }
 
-/* ------------------------------ 随机 / 错误 / 校验辅助 ------------------------------ */
+/* ------------------------------ 错误 / 展示映射辅助 ------------------------------ */
 
-func randHex(n int) string {
-	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("%x", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(buf)
-}
-
-// localizeError 把 client / protocol 错误转换为可直接展示的中文文案（不带 "CODE: " 前缀）。
-func localizeError(err error) error {
+// localizeClientError 把客户端 *client.Error 归一为可直接展示的中文错误（保留 Message；
+// 不向界面泄漏内部代码前缀或底层英文网络错误）。
+func localizeClientError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("操作超时：中继服务器未在规定时间内响应，请检查网络后重试。")
+	}
+	if errors.Is(err, context.Canceled) {
+		return errors.New("操作已取消。")
+	}
 	var ce *client.Error
 	if errors.As(err, &ce) {
-		if strings.TrimSpace(ce.Message) != "" {
-			return errors.New(ce.Message)
+		msg := strings.TrimSpace(ce.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(client.ErrorText(ce.Code))
 		}
-		return errors.New(ce.Code)
-	}
-	var ae *protocol.APIError
-	if errors.As(err, &ae) {
-		if strings.TrimSpace(ae.Message) != "" {
-			return errors.New(ae.Message)
+		if msg == "" {
+			msg = fmt.Sprintf("操作失败（%s）", ce.Code)
 		}
-		return fmt.Errorf("服务端返回错误（%s）", ae.Code)
+		return errors.New(msg)
 	}
-	return errors.New(err.Error())
+	return err
 }
 
-func validateDisplayName(value, label string) error {
-	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("请输入%s。", label)
+func roleLabelCN(role int) string {
+	switch role {
+	case roleHost:
+		return "房主"
+	case roleAdmin:
+		return "管理员"
+	case rolePlayer:
+		return "玩家"
+	default:
+		return "访客"
 	}
-	for _, r := range value {
-		if unicode.IsControl(r) {
-			return fmt.Errorf("%s不能包含控制字符。", label)
-		}
-	}
-	if len(value) > protocol.MaxNameBytes {
-		return fmt.Errorf("%s过长（最多 %d 字节，约 32 个汉字）。", label, protocol.MaxNameBytes)
-	}
-	return nil
 }
 
-func validatePort(port int, label string) error {
-	if port < 1 || port > 65535 {
-		return fmt.Errorf("%s必须是 1–65535 之间的整数。", label)
+func uiNetworkStatus(state client.NetworkState) string {
+	switch state {
+	case client.StateStopped:
+		return "offline"
+	case client.StateConnecting:
+		return "connecting"
+	case client.StateOnline:
+		return "online"
+	case client.StateReconnecting:
+		return "reconnecting"
+	default:
+		return "error"
 	}
-	return nil
 }
 
-func looksLikeURLWithScheme(raw string) bool {
-	idx := strings.Index(raw, "://")
-	if idx <= 0 {
-		return false
-	}
-	for i, r := range raw[:idx] {
-		isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-		isDigit := r >= '0' && r <= '9'
-		if i == 0 && !isLetter {
-			return false
-		}
-		if !isLetter && !isDigit && r != '+' && r != '-' && r != '.' {
-			return false
-		}
-	}
-	return true
-}
-
-// normalizeAddressForUI 规范化服务器地址为小写 host:port，并给出与前端一致的中文错误。
-func normalizeAddressForUI(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", errors.New("请输入服务器地址。")
-	}
-	if looksLikeURLWithScheme(trimmed) {
-		return "", errors.New("服务器地址格式应为 host:port，例如 relay.example.com:443（无需填写 https:// 等前缀）。")
-	}
-	normalized, err := protocol.NormalizeServerAddress(trimmed, 0)
-	if err != nil {
-		if len(trimmed) > 255 {
-			return "", errors.New("服务器地址过长（最多 255 个字符）。")
-		}
-		return "", errors.New("服务器地址格式不正确，应为 host:port（例如 relay.example.com:443；IPv6 请使用方括号，例如 [2001:db8::1]:443）。")
-	}
-	return strings.ToLower(normalized), nil
-}
-
-// normalizeHostKey 校验建房密钥文本并返回规范小写形式；错误文案与前端一致（含全零密钥拒绝）。
-func normalizeHostKey(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", errors.New("请输入建房密钥。")
-	}
-	lower := strings.ToLower(trimmed)
-	if !strings.HasPrefix(lower, protocol.HostKeyPrefix) {
-		return "", errors.New("建房密钥格式不正确：应以 glhost_ 开头，后接 52 位 z-base-32 字符。")
-	}
-	body := lower[len(protocol.HostKeyPrefix):]
-	if len(body) != 52 {
-		return "", fmt.Errorf("建房密钥长度不正确：glhost_ 后应恰好为 52 位字符（当前 %d 位）。", len(body))
-	}
-	const alphabet = "ybndrfg8ejkmcpqxot1uwisza345h769"
-	for _, r := range body {
-		if !strings.ContainsRune(alphabet, r) {
-			return "", errors.New("建房密钥包含无效字符：仅允许 z-base-32 字母表（y b n d r f g 8 e j k m c p q x o t 1 u w i s z a 3 4 5 h 7 6 9）。")
-		}
-	}
-	if body == strings.Repeat("y", 52) {
-		return "", errors.New("建房密钥无效：不能使用全零密钥。")
-	}
-	rawKey, err := protocol.ParseHostKey(lower)
-	if err != nil {
-		return "", errors.New("建房密钥无效：不能使用全零密钥。")
-	}
-	return strings.ToLower(protocol.FormatHostKey(rawKey)), nil
-}
-
-func formatFingerprint(fpHex string) string {
-	clean := strings.ToLower(fpHex)
-	pairs := make([]string, 0, 8)
-	for i := 0; i+2 <= len(clean) && len(pairs) < 8; i += 2 {
-		pairs = append(pairs, clean[i:i+2])
-	}
-	if len(pairs) == 0 {
+func terminalStatusText(st *client.NetworkStatus) string {
+	if st == nil {
 		return ""
 	}
-	out := strings.Join(pairs, ":")
-	if len(clean) > 16 {
-		out += ":…"
+	for _, text := range []string{st.StatusMessage, st.ErrorMessage, client.ErrorText(st.ErrorCode)} {
+		if strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text)
+		}
 	}
-	return out
+	if st.ErrorCode != "" {
+		return "需要处理（" + st.ErrorCode + "）"
+	}
+	return "需要处理后才能继续使用"
 }
 
-func parseTTL(ttl string) (time.Duration, string, error) {
-	switch ttl {
-	case "1d":
-		return client.TTL1Day, "1d", nil
-	case "3d":
-		return client.TTL3Days, "3d", nil
-	case "7d":
-		return client.TTL7Days, "7d", nil
-	case "never":
-		return client.TTLNever, "never", nil
-	default:
-		return 0, "", errors.New("邀请码有效期无效。")
-	}
-}
-
-func ttlLabel(ttl string) string {
-	switch ttl {
-	case "1d":
-		return "1 日"
-	case "3d":
-		return "3 日"
-	case "7d":
-		return "7 日"
-	default:
-		return "长期"
+// mapInviteRecord 把协议公开邀请元数据映射为界面 DTO（永不含密钥/哈希）。
+func mapInviteRecord(rec protocol.InviteRecord) InviteRecord {
+	return InviteRecord{
+		InviteID:      rec.InviteID.String(),
+		InviterType:   rec.InviterType,
+		InviterID:     rec.InviterID.String(),
+		InviterRole:   int(rec.InviterRole),
+		TTLSeconds:    rec.TTLSeconds,
+		ExpiresAt:     rec.ExpiresAt,
+		CreatedAt:     rec.CreatedAt,
+		Status:        rec.Status,
+		InvalidReason: rec.InvalidReason,
+		InvalidatedAt: rec.InvalidatedAt,
 	}
 }
 
-// inferTTL 根据邀请码摘要反推有效期档位（client-dev 确认：ExpiresAt - UpdatedAt ≈ 所选 TTL，δ 很小）。
-func inferTTL(expiresAt, updatedAt int64) string {
-	if expiresAt == 0 {
-		return "never"
-	}
-	delta := expiresAt - updatedAt
-	if delta <= 0 {
-		return "7d"
-	}
-	const (
-		day = int64(86400)
-	)
-	candidates := []struct {
-		key string
-		val int64
-	}{
-		{"1d", day},
-		{"3d", 3 * day},
-		{"7d", 7 * day},
-	}
-	bestKey := "7d"
-	bestDiff := int64(1<<62 - 1)
-	for _, c := range candidates {
-		diff := delta - c.val
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff < bestDiff {
-			bestDiff = diff
-			bestKey = c.key
-		}
-	}
-	return bestKey
-}
-
-/* ------------------------------ 数据目录展示与桌面偏好 ------------------------------ */
-
-func (b *LiveBackend) displayDataDirLocked() string {
-	dir := filepath.Clean(b.dataDir)
-	if base, err := os.UserConfigDir(); err == nil {
-		base = filepath.Clean(base)
-		if strings.EqualFold(dir, filepath.Join(base, "GameLink")) {
-			return `%APPDATA%\GameLink`
-		}
-		if rel, relErr := filepath.Rel(base, dir); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return `%APPDATA%\` + rel
-		}
-	}
-	return dir
-}
-
-func (b *LiveBackend) secretStorageLabelLocked() string {
-	switch b.mgr.SecretStoreName() {
-	case "dpapi":
-		return "Windows DPAPI（secrets.dat）"
-	case "file-test-fallback":
-		return "测试回退存储（file-test-fallback，仅非 Windows 测试）"
-	default:
-		return b.mgr.SecretStoreName()
-	}
-}
-
-func (b *LiveBackend) savePrefsLocked() error {
-	data, err := json.MarshalIndent(b.prefs, "", "  ")
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(b.dataDir, desktopPrefsFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-/* ------------------------------ 日志 ------------------------------ */
-
-func (b *LiveBackend) addLogLocked(level, networkID, networkName, message string) {
-	if networkName == "" {
-		networkName = "系统"
-	}
-	b.logs = append(b.logs, LogEntry{
-		ID:          "log_" + randHex(6),
-		TS:          time.Now().UnixMilli(),
-		Level:       level,
-		NetworkID:   networkID,
-		NetworkName: networkName,
-		Message:     message,
-	})
-	if len(b.logs) > 500 {
-		trimmed := make([]LogEntry, 500)
-		copy(trimmed, b.logs[len(b.logs)-500:])
-		b.logs = trimmed
-	}
-}
-
-func (b *LiveBackend) logForEventLocked(level string, ev client.Event, st *client.NetworkStatus, message string) {
-	networkID := ev.NetworkID
-	networkName := ""
-	if st != nil {
-		networkName = st.Name
-	}
-	b.addLogLocked(level, networkID, networkName, message)
-}
-
-func (b *LiveBackend) eventLoop() {
-	defer b.wg.Done()
-	for ev := range b.events {
-		b.handleEvent(ev)
-	}
-}
-
-func (b *LiveBackend) handleEvent(ev client.Event) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	st := ev.Status
-	if st == nil && ev.NetworkID != "" {
-		if s, ok := b.mgr.Status(ev.NetworkID); ok {
-			st = &s
-		}
-	}
-	switch ev.Type {
-	case client.EventStatus:
-		if st != nil {
-			b.logStatusTransitionLocked(*st)
-		}
-	case client.EventRoom:
-		if st != nil {
-			b.logRoomChangeLocked(*st)
-		}
-	case client.EventKicked:
-		name := networkDisplayName(st, ev.NetworkID)
-		b.logForEventLocked("error", ev, st, fmt.Sprintf("你已被房主移出网络「%s」，已停止自动重连；请联系房主获取新的邀请码后重新导入", name))
-	case client.EventRoomClosed:
-		name := networkDisplayName(st, ev.NetworkID)
-		b.logForEventLocked("warn", ev, st, fmt.Sprintf("房主已关闭房间「%s」，已停止自动重连；如需再次加入请联系房主获取新的邀请码", name))
-	case client.EventGoingAway:
-		name := networkDisplayName(st, ev.NetworkID)
-		b.logForEventLocked("warn", ev, st, fmt.Sprintf("中继服务器即将停机或重启，网络「%s」将在稍后自动重连", name))
-	case client.EventInvite:
-		// 邀请码生成/更换由 GenerateInvite 方法显式记录，避免重复。
-	default:
-		// 未知事件忽略（向前兼容）。
-	}
-}
-
-func networkDisplayName(st *client.NetworkStatus, networkID string) string {
-	if st != nil && st.Name != "" {
-		return st.Name
-	}
-	if networkID != "" {
-		return "网络 " + networkID[:min(8, len(networkID))]
-	}
-	return "网络"
-}
-
-func (b *LiveBackend) logStatusTransitionLocked(st client.NetworkStatus) {
-	nid := st.NetworkID
-	name := st.Name
-	state := string(st.State)
-	prev, seen := b.lastState[nid]
-
-	if prev != state {
-		switch st.State {
-		case client.StateConnecting:
-			if prev != string(client.StateReconnecting) {
-				b.addLogLocked("info", nid, name, fmt.Sprintf("网络「%s」正在连接中继服务器 %s…", name, st.ServerAddress))
-			}
-		case client.StateOnline:
-			var msg string
-			switch {
-			case prev == string(client.StateReconnecting):
-				if st.Role == string(protocol.RoleHost) {
-					msg = fmt.Sprintf("网络「%s」已重新连接中继，房间在线", name)
-				} else {
-					msg = fmt.Sprintf("网络「%s」已重新连接，回环转发已恢复", name)
-				}
-			case st.Role == string(protocol.RoleHost):
-				msg = fmt.Sprintf("网络「%s」已连接中继并在线，房间已开启", name)
-			default:
-				msg = fmt.Sprintf("网络「%s」已上线，回环转发已就绪", name)
-			}
-			b.addLogLocked("success", nid, name, msg)
-		case client.StateReconnecting:
-			b.addLogLocked("warn", nid, name, fmt.Sprintf("网络「%s」与中继的连接中断，正在自动重连…", name))
-		case client.StateError:
-			msg := st.ErrorMessage
-			if msg == "" {
-				msg = st.ErrorCode
-			}
-			if msg == "" {
-				msg = "未知错误"
-			}
-			b.addLogLocked("error", nid, name, fmt.Sprintf("网络「%s」异常：%s", name, msg))
-		case client.StateStopped:
-			if seen && prev != string(client.StateStopped) {
-				b.addLogLocked("info", nid, name, fmt.Sprintf("网络「%s」已停止", name))
-			}
+// networkDTO 把客户端核心的 NetworkStatus 映射为界面 Network DTO。
+func networkDTO(st client.NetworkStatus) Network {
+	role := int(st.MyRole)
+	if role < roleHost || role > roleGuest {
+		// 身份无效/终态时 MyRole 可能为 0：房主身份按房主展示，成员按访客兜底（同时展示终态提示）。
+		if st.Role == "host" {
+			role = roleHost
+		} else {
+			role = roleGuest
 		}
 	}
 
-	// 成员网络：房主离线/重新上线提示（仅在线状态且前后均为在线时记录）。
-	if st.State == client.StateOnline && st.Role == string(protocol.RoleMember) {
-		prevHost, hostSeen := b.lastHostOnline[nid]
-		if seen && prev == string(client.StateOnline) && hostSeen && prevHost != st.HostOnline {
-			if st.HostOnline {
-				b.addLogLocked("success", nid, name, fmt.Sprintf("房主已重新上线，网络「%s」可正常转发", name))
-			} else {
-				b.addLogLocked("warn", nid, name, fmt.Sprintf("房主当前离线，网络「%s」保持连接并等待房主重新上线", name))
-			}
+	host := HostState{DeviceName: st.DeviceName, Online: false}
+	members := make([]Member, 0)
+	tunnels := make([]Tunnel, 0)
+	createdAt, updatedAt, revision := int64(0), st.UpdatedAt, st.Revision
+	if st.HasSnapshot {
+		snap := st.Snapshot
+		host = HostState{
+			DeviceName: snap.Host.DeviceName,
+			Nickname:   snap.Host.Nickname,
+			Online:     snap.Host.Online,
+			LastSeenAt: snap.Host.LastSeenAt,
 		}
-	}
-
-	// 成员侧本机回环监听失败提示。
-	if len(st.ListenErrors) > 0 {
-		parts := make([]string, 0, len(st.ListenErrors))
-		for _, le := range st.ListenErrors {
-			parts = append(parts, fmt.Sprintf("%s %s（%s）", strings.ToUpper(le.Protocol), le.Address, le.Error))
+		if host.DeviceName == "" {
+			host.DeviceName = st.DeviceName
 		}
-		sig := strings.Join(parts, "；")
-		if b.lastListenSig[nid] != sig {
-			b.lastListenSig[nid] = sig
-			b.addLogLocked("warn", nid, name, fmt.Sprintf("网络「%s」部分本机回环端口监听失败（后台会自动重试）：%s", name, sig))
+		members = make([]Member, 0, len(snap.Members))
+		for _, m := range snap.Members {
+			members = append(members, Member{
+				MemberID:   m.MemberID.String(),
+				Role:       int(m.Role),
+				DeviceName: m.DeviceName,
+				Nickname:   m.Nickname,
+				Online:     m.Online,
+				JoinedAt:   m.JoinedAt,
+				LastSeenAt: m.LastSeenAt,
+			})
 		}
-	} else {
-		b.lastListenSig[nid] = ""
-	}
-
-	b.lastState[nid] = state
-	b.lastHostOnline[nid] = st.HostOnline
-}
-
-func (b *LiveBackend) logRoomChangeLocked(st client.NetworkStatus) {
-	nid := st.NetworkID
-	name := st.Name
-	if st.Role == string(protocol.RoleHost) {
-		cur := make(map[string]memberSeen, len(st.Members))
-		for _, m := range st.Members {
-			cur[m.MemberID.String()] = memberSeen{Name: m.DeviceName, Online: m.Online}
-		}
-		prev, hadPrev := b.lastMembers[nid]
-		if !hadPrev {
-			prev = map[string]memberSeen{}
-		}
-		for id, m := range cur {
-			old, existed := prev[id]
-			switch {
-			case !existed:
-				b.addLogLocked("success", nid, name, fmt.Sprintf("成员「%s」已加入网络", m.Name))
-			case old.Online != m.Online:
-				if m.Online {
-					b.addLogLocked("success", nid, name, fmt.Sprintf("成员「%s」已上线", m.Name))
-				} else {
-					b.addLogLocked("warn", nid, name, fmt.Sprintf("成员「%s」已下线", m.Name))
+		tunnels = make([]Tunnel, 0, len(snap.Tunnels))
+		for _, t := range snap.Tunnels {
+			var lock *TunnelLock
+			if t.Lock != nil {
+				lock = &TunnelLock{
+					Level:     t.Lock.Level,
+					ActorID:   t.Lock.ActorID.String(),
+					ActorRole: int(t.Lock.ActorRole),
+					LockedAt:  t.Lock.LockedAt,
 				}
 			}
+			tunnels = append(tunnels, Tunnel{
+				ServiceID:     t.ServiceID.String(),
+				Name:          t.Name,
+				Protocol:      t.Protocol,
+				LocalPort:     t.LocalPort,
+				ExternalPort:  t.ExternalPort,
+				OwnerType:     t.OwnerType,
+				OwnerID:       t.OwnerID.String(),
+				Enabled:       t.Enabled,
+				Lock:          lock,
+				QuotaDisabled: t.QuotaDisabled,
+				GuestRetained: t.GuestRetained,
+				Online:        t.Online,
+				CreatedAt:     t.CreatedAt,
+				UpdatedAt:     t.UpdatedAt,
+			})
 		}
-		for id, old := range prev {
-			if _, exists := cur[id]; !exists {
-				b.addLogLocked("warn", nid, name, fmt.Sprintf("成员「%s」已离开网络", old.Name))
-			}
+		createdAt, updatedAt = snap.CreatedAt, snap.UpdatedAt
+		if snap.Revision != 0 {
+			revision = snap.Revision
 		}
-		b.lastMembers[nid] = cur
-		return
 	}
 
-	// 成员网络：可用服务列表变化提示（首次快照不记录）。
-	sigParts := make([]string, 0, len(st.Services))
-	for _, s := range st.Services {
-		sigParts = append(sigParts, fmt.Sprintf("%s/%s/%d/%d", s.ServiceID, s.Protocol, s.LocalPort, s.ExternalPort))
+	invites := make([]InviteRecord, 0, len(st.Invites))
+	for _, rec := range st.Invites {
+		invites = append(invites, mapInviteRecord(rec))
 	}
-	sig := strings.Join(sigParts, "|")
-	if prevSig, ok := b.lastServiceSig[nid]; ok && prevSig != sig {
-		b.addLogLocked("info", nid, name, fmt.Sprintf("网络「%s」的可用服务已更新（共 %d 个）", name, len(st.Services)))
+
+	var own *OwnInvite
+	if st.OwnInvite != nil && !st.OwnInvite.Expired && st.OwnInvite.Code != "" {
+		own = &OwnInvite{
+			InviteID:   st.OwnInvite.InviteID,
+			Code:       st.OwnInvite.Code,
+			TTLSeconds: st.OwnInvite.TTLSeconds,
+			ExpiresAt:  st.OwnInvite.ExpiresAt,
+			CreatedAt:  st.OwnInvite.CreatedAt,
+		}
 	}
-	b.lastServiceSig[nid] = sig
+
+	listenErrors := make([]string, 0, len(st.ListenErrors))
+	for _, le := range st.ListenErrors {
+		proto := strings.ToUpper(le.Protocol)
+		if proto == "" {
+			proto = "映射"
+		}
+		msg := fmt.Sprintf("%s 127.0.0.1:%d 回环映射监听失败：%s（后台自动重试）", proto, le.ExternalPort, le.Error)
+		if le.Address != "" {
+			msg = fmt.Sprintf("%s %s 回环映射监听失败：%s（后台自动重试）", proto, le.Address, le.Error)
+		}
+		listenErrors = append(listenErrors, msg)
+	}
+
+	statusMessage := strings.TrimSpace(st.StatusMessage)
+	if statusMessage == "" {
+		statusMessage = strings.TrimSpace(st.ErrorMessage)
+	}
+
+	return Network{
+		ID:            st.NetworkID,
+		Name:          st.Name,
+		Role:          role,
+		MyMemberID:    st.MyMemberID,
+		ServerID:      st.ServerID,
+		ServerAddress: st.ServerAddress,
+		ServerName:    st.ServerName,
+		LoopbackIP:    st.LoopbackIP,
+		Enabled:       st.Enabled,
+		Status:        uiNetworkStatus(st.State),
+		StatusMessage: statusMessage,
+		Revision:      revision,
+		Host:          host,
+		Members:       members,
+		Tunnels:       tunnels,
+		Invites:       invites,
+		OwnInvite:     own,
+		CreatedAt:     createdAt,
+		UpdatedAt:     updatedAt,
+		LatencyMs:     nil,
+		ErrorCode:     st.ErrorCode,
+		ListenErrors:  listenErrors,
+	}
 }
 
-/* ------------------------------ DTO 构建 ------------------------------ */
-
-func serverDTOFromHostInfo(hi client.HostInfo) ServerProfile {
-	dto := ServerProfile{
+func serverDTO(hi client.HostInfo) ServerProfile {
+	fp := ""
+	if hi.FingerprintPinned {
+		fp = hi.ServerFingerprint
+	} else if hi.Pending {
+		fp = hi.PendingFingerprint
+	}
+	return ServerProfile{
 		ID:                hi.ServerAddress,
 		Address:           hi.ServerAddress,
 		Name:              hi.ServerName,
 		HostKeyHint:       hi.HostKeyHint,
 		HasHostKey:        hi.HasHostKey,
 		HostKeyID:         hi.HostKeyID,
+		Fingerprint:       fp,
 		FingerprintPinned: hi.FingerprintPinned,
+		Pending:           hi.Pending,
 		CreatedAt:         hi.CreatedAt,
 	}
-	if hi.FingerprintPinned && hi.ServerFingerprint != "" {
-		dto.Fingerprint = hi.ServerFingerprint
-	} else if hi.Pending && hi.PendingFingerprint != "" {
-		dto.Fingerprint = hi.PendingFingerprint
-		dto.Pending = true
-	}
-	return dto
 }
 
-func (b *LiveBackend) buildNetworkDTO(st client.NetworkStatus, hostNames map[string]string, ttlHint string, inviteVersion int) Network {
-	n := Network{
-		ID:            st.NetworkID,
-		Name:          st.Name,
-		Role:          st.Role,
-		ServerAddress: st.ServerAddress,
-		ServerName:    hostNames[st.ServerAddress],
-		LoopbackIP:    st.LoopbackIP,
-		Enabled:       st.Enabled && st.State != client.StateStopped,
-		StatusMessage: st.ErrorMessage,
-		Services:      make([]Service, 0, len(st.Services)),
-		Members:       []Member{},
-		Invite:        nil,
-		DeviceName:    st.DeviceName,
-		LatencyMs:     nil,
-		HostOnline:    st.HostOnline,
-		ErrorCode:     st.ErrorCode,
-	}
-	if st.Role == string(protocol.RoleHost) {
-		n.ServerID = st.ServerAddress
-	}
-	switch st.State {
-	case client.StateOnline:
-		n.Status = "running"
-	case client.StateConnecting:
-		n.Status = "connecting"
-	case client.StateReconnecting:
-		n.Status = "reconnecting"
-	case client.StateError:
-		n.Status = "error"
-	default:
-		n.Status = "stopped"
-	}
+/* ------------------------------ 日志 ------------------------------ */
 
-	for _, s := range st.Services {
-		n.Services = append(n.Services, Service{
-			ID:           s.ServiceID,
-			Name:         s.Name,
-			Protocol:     s.Protocol,
-			LocalPort:    s.LocalPort,
-			ExternalPort: s.ExternalPort,
-		})
-	}
-	if st.Role == string(protocol.RoleHost) {
-		for _, m := range st.Members {
-			n.Members = append(n.Members, Member{
-				ID:         m.MemberID.String(),
-				DeviceName: m.DeviceName,
-				Online:     m.Online,
-				JoinedAt:   m.JoinedAt,
-				LastSeenAt: m.LastSeenAt,
-			})
-		}
-		if st.Invite != nil && st.Invite.Available {
-			if res, err := b.mgr.CurrentInvite(st.NetworkID); err == nil {
-				ttl := ttlHint
-				if ttl == "" {
-					ttl = inferTTL(res.ExpiresAt, res.UpdatedAt)
-				}
-				version := inviteVersion
-				if version <= 0 {
-					version = 1
-				}
-				n.Invite = &InviteInfo{
-					Code:      res.Code,
-					TTL:       ttl,
-					ExpiresAt: res.ExpiresAt,
-					UpdatedAt: res.UpdatedAt,
-					Version:   version,
-				}
-			}
-		}
-	} else {
-		for _, le := range st.ListenErrors {
-			n.ListenErrors = append(n.ListenErrors, fmt.Sprintf("%s %s：%s", strings.ToUpper(le.Protocol), le.Address, le.Error))
+func (b *LiveBackend) appendLogLocked(level string, ref *client.NetworkStatus, message string) {
+	b.logSeq++
+	networkID, networkName := "", "系统"
+	if ref != nil {
+		networkID = ref.NetworkID
+		networkName = ref.Name
+		if networkName == "" {
+			networkName = defaultStatusLabel
 		}
 	}
-	return n
+	b.logs = append(b.logs, LogEntry{
+		ID:          fmt.Sprintf("log_%d", b.logSeq),
+		TS:          b.nowMs(),
+		Level:       level,
+		NetworkID:   networkID,
+		NetworkName: networkName,
+		Message:     message,
+	})
+	if len(b.logs) > maxLogEntries {
+		b.logs = append([]LogEntry(nil), b.logs[len(b.logs)-maxLogEntries:]...)
+	}
 }
+
+// addLog 追加一条运行日志（内存中最多保留 500 条；不写文件、不上传）。
+func (b *LiveBackend) addLog(level, networkID, message string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var ref *client.NetworkStatus
+	if networkID != "" && b.mgr != nil {
+		if st, ok := b.mgr.Status(networkID); ok {
+			ref = &st
+		}
+	}
+	b.appendLogLocked(level, ref, message)
+}
+
+// opError 归一错误并在可能时记录到网络日志（不改变返回值）。
+func (b *LiveBackend) opError(networkID, action string, err error) error {
+	if err == nil {
+		return nil
+	}
+	localized := localizeClientError(err)
+	if networkID != "" {
+		b.addLog("warn", networkID, action+"失败："+localized.Error())
+	}
+	return localized
+}
+
+func (b *LiveBackend) contextWithTimeout(d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), d)
+}
+
+/* ------------------------------ 快照与偏好 ------------------------------ */
 
 func (b *LiveBackend) aboutLocked() AboutInfo {
+	storage := "Windows DPAPI 加密保存密钥（secrets.dat）"
+	if b.mgr.SecretStoreName() != "dpapi" {
+		storage = "非 Windows 测试回退存储（仅自动化测试；不用于正式桌面）"
+	}
 	return AboutInfo{
 		Version:      appVersion,
 		Channel:      liveChannel,
 		Runtime:      "wails",
 		WailsVersion: wailsVersion,
 		GoVersion:    runtime.Version(),
-		Platform:     "Windows",
+		Platform:     runtime.GOOS,
 		Arch:         runtime.GOARCH,
 		Frontend:     "React 19 · Vite · TypeScript",
-		Storage:      b.secretStorageLabelLocked() + " · 数据目录 " + b.displayDataDirLocked(),
+		Storage:      storage,
 	}
 }
 
-func (b *LiveBackend) snapshot() Bootstrap {
-	hostInfos := b.mgr.HostInfos()
-	hostNames := make(map[string]string, len(hostInfos))
-	servers := make([]ServerProfile, 0, len(hostInfos))
-	for _, hi := range hostInfos {
-		hostNames[hi.ServerAddress] = hi.ServerName
-		servers = append(servers, serverDTOFromHostInfo(hi))
+func (b *LiveBackend) limitsLocked() Limits {
+	lim := protocol.DefaultLimits()
+	return Limits{
+		LoopbackCidr:               loopbackCidr,
+		MaxNetworks:                lim.MaxNetworks,
+		MaxTunnelsPerNetwork:       lim.MaxTunnelsPerNetwork,
+		MaxMembersPerNetwork:       lim.MaxMembersPerNetwork,
+		MaxNameBytes:               protocol.MaxNameBytes,
+		MaxNicknameWidth:           protocol.MaxNicknameWidth,
+		PlayerTunnelQuota:          protocol.PlayerTunnelQuota,
+		MaxInviteRecordsPerNetwork: protocol.MaxInviteRecordsPerNetwork,
 	}
+}
+
+func (b *LiveBackend) serversLocked() []ServerProfile {
+	infos := b.mgr.HostInfos()
+	out := make([]ServerProfile, 0, len(infos))
+	for _, hi := range infos {
+		out = append(out, serverDTO(hi))
+	}
+	return out
+}
+
+func (b *LiveBackend) snapshotLocked() Bootstrap {
 	statuses := b.mgr.Statuses()
-
-	b.mu.Lock()
-	ttlCopy := make(map[string]string, len(b.prefs.InviteTTL))
-	for k, v := range b.prefs.InviteTTL {
-		ttlCopy[k] = v
-	}
-	verCopy := make(map[string]int, len(b.prefs.InviteVersion))
-	for k, v := range b.prefs.InviteVersion {
-		verCopy[k] = v
-	}
-	prefs := b.prefs
-	prefs.InviteTTL = nil
-	prefs.InviteVersion = nil
-	about := b.aboutLocked()
-	b.mu.Unlock()
-
 	networks := make([]Network, 0, len(statuses))
 	for _, st := range statuses {
-		networks = append(networks, b.buildNetworkDTO(st, hostNames, ttlCopy[st.NetworkID], verCopy[st.NetworkID]))
+		networks = append(networks, networkDTO(st))
 	}
-
-	b.mu.Lock()
-	logs := append([]LogEntry{}, b.logs...)
-	b.mu.Unlock()
-
-	limits := protocol.DefaultLimits()
+	logs := append([]LogEntry(nil), b.logs...)
+	prefs := Preferences{
+		Nickname:    b.mgr.Nickname(),
+		DeviceName:  b.mgr.DeviceName(),
+		AutoConnect: true, // 由 App 用 desktop.json 偏好覆盖
+	}
 	return Bootstrap{
-		Mode:  "live",
-		About: about,
-		Limits: Limits{
-			LoopbackCidr:       loopbackCidr,
-			MaxServicesPerRoom: limits.MaxServicesPerRoom,
-			MaxMembersPerRoom:  limits.MaxMembersPerRoom,
-			MaxNameBytes:       protocol.MaxNameBytes,
-		},
-		Preferences: Preferences{DeviceName: prefs.DeviceName, AutoConnect: prefs.AutoConnect},
-		Servers:     servers,
+		Mode:        "live",
+		About:       b.aboutLocked(),
+		Limits:      b.limitsLocked(),
+		Preferences: prefs,
+		Servers:     b.serversLocked(),
 		Networks:    networks,
 		Logs:        logs,
-		Demo:        nil,
+		Demo:        nil, // 真实模式永不含演示数据
 	}
 }
 
-// networkSnapshot 返回指定网络的最新 DTO（带当前邀请码/档位/版次）。
-func (b *LiveBackend) networkSnapshot(networkID string) (Network, error) {
+// GetBootstrap 返回界面启动/刷新所需的完整快照（CloseBehavior/AutoConnect 由 App 用本机偏好覆盖）。
+func (b *LiveBackend) GetBootstrap() (Bootstrap, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.snapshotLocked(), nil
+}
+
+// TrayMenuState 把客户端核心的 TunnelSwitchState 映射为托盘菜单状态：
+// 文案由核心给出（“关闭所有隧道 / 开启所有隧道”），CanToggle=false 时置灰。
+// 仅统计已连接且在线网络中的自有隧道（跨全部网络），不包含他人或访客保留隧道。
+func (b *LiveBackend) TrayMenuState() (shell.TrayMenuState, bool) {
+	if b == nil || b.mgr == nil {
+		return shell.TrayMenuState{}, false
+	}
+	info := b.mgr.TunnelSwitchState()
+	st := shell.EmptyTrayMenu()
+	st.ToggleEnabled = info.CanToggle && info.Action != "none"
+	st.WillDisable = info.WillDisable
+	st.EnabledCount = info.EnabledCount
+	st.EligibleCount = info.EligibleCount
+	if st.ToggleEnabled {
+		switch {
+		case info.Label != "":
+			st.ToggleLabel = info.Label
+		case info.WillDisable:
+			st.ToggleLabel = shell.TrayLabelDisableAll
+		default:
+			st.ToggleLabel = shell.TrayLabelEnableAll
+		}
+		if info.WillDisable {
+			st.ID = shell.TrayIDDisableAll
+		} else {
+			st.ID = shell.TrayIDEnableAll
+		}
+	} else {
+		st.ToggleLabel = shell.TrayLabelEnableAll
+		st.ID = shell.TrayIDNone
+	}
+	return st, true
+}
+
+/* ------------------------------ 客户端事件循环 ------------------------------ */
+
+func (b *LiveBackend) eventLoop(events <-chan client.Event) {
+	defer b.wg.Done()
+	for {
+		select {
+		case <-b.stopCh:
+			return
+		case ev, ok := <-events:
+			if !ok {
+				return
+			}
+			b.handleClientEvent(ev)
+		}
+	}
+}
+
+// handleClientEvent 把客户端事件转换为运行日志 + 桌面事件：
+//   - 状态变化（连接/重连/终态/角色变化/房主上下线）写日志；
+//   - 被踢、网络被删除、指纹变化/终态错误等通过 toast 事件提示用户；
+//   - 每次事件都附带最新 Bootstrap 推送给前端（前端同时有 1.5s 轮询兜底）。
+func (b *LiveBackend) handleClientEvent(ev client.Event) {
+	var st *client.NetworkStatus
+	if ev.Status != nil {
+		cp := *ev.Status
+		st = &cp
+	} else if ev.NetworkID != "" && b.mgr != nil {
+		if s, ok := b.mgr.Status(ev.NetworkID); ok {
+			st = &s
+		}
+	}
+
+	var toasts []DesktopEvent
+	b.mu.Lock()
+	if st != nil {
+		name := st.Name
+		if name == "" {
+			name = "网络"
+		}
+		// 1) 连接态 / 错误签名变化：写日志（避免重复刷屏）。
+		sig := string(st.State) + "|" + st.ErrorCode
+		if prev, ok := b.lastState[st.NetworkID]; !ok || prev != sig {
+			b.lastState[st.NetworkID] = sig
+			if ev.Type == client.EventStatus {
+				switch st.State {
+				case client.StateOnline:
+					b.appendLogLocked("success", st, fmt.Sprintf("网络「%s」已连接（当前角色：%s）", name, roleLabelCN(int(st.MyRole))))
+				case client.StateReconnecting:
+					b.appendLogLocked("warn", st, fmt.Sprintf("网络「%s」连接中断，正在自动重连… %s", name, terminalStatusText(st)))
+				case client.StateError:
+					b.appendLogLocked("error", st, fmt.Sprintf("网络「%s」进入终态：%s", name, terminalStatusText(st)))
+				case client.StateStopped:
+					b.appendLogLocked("info", st, fmt.Sprintf("网络「%s」已断开：本机连接/回环监听已释放，远端持久化网络与成员保留", name))
+				}
+			}
+		}
+
+		// 2) 角色变化：写日志并提示（角色变更/降级/提升实时生效）。
+		role := int(st.MyRole)
+		if role >= roleHost && role <= roleGuest {
+			if prev, ok := b.lastRole[st.NetworkID]; ok && prev != role {
+				msg := fmt.Sprintf("你在网络「%s」中的角色已变更为「%s」", name, roleLabelCN(role))
+				b.appendLogLocked("info", st, msg)
+				toasts = append(toasts, DesktopEvent{Type: eventTypeToast, Level: eventLevelInfo, Message: msg})
+			}
+			b.lastRole[st.NetworkID] = role
+		}
+
+		// 3) 终态（被踢 / 网络被删除之外的终态，如指纹变化、身份失效、被接管、证书不匹配等）：
+		//    记录并提示；KICKED 与 NETWORK_DELETED 在下方单独给出更明确的说明。
+		term := ""
+		if st.Terminal || st.State == client.StateError {
+			term = st.ErrorCode
+			if term == "" {
+				term = "ERROR"
+			}
+		}
+		prevTerm, hadTerm := b.lastTerminal[st.NetworkID]
+		newTerm := term != "" && (!hadTerm || prevTerm != term)
+		if newTerm && term != "KICKED" && term != "NETWORK_DELETED" {
+			msg := fmt.Sprintf("网络「%s」需要处理：%s", name, terminalStatusText(st))
+			b.appendLogLocked("error", st, msg)
+			toasts = append(toasts, DesktopEvent{Type: eventTypeToast, Level: eventLevelError, Message: msg})
+		}
+		if term != "" {
+			b.lastTerminal[st.NetworkID] = term
+		} else {
+			delete(b.lastTerminal, st.NetworkID)
+		}
+
+		switch ev.Type {
+		case client.EventKicked:
+			msg := fmt.Sprintf("你已被移出网络「%s」：该设备指纹已被永久拉黑，本地身份、隧道登记与自己的邀请明文已作废", name)
+			b.appendLogLocked("warn", st, msg)
+			toasts = append(toasts, DesktopEvent{Type: eventTypeToast, Level: eventLevelError, Message: msg})
+		case client.EventNetworkDeleted:
+			if ev.Status != nil {
+				msg := fmt.Sprintf("房主已永久删除网络「%s」：你的成员身份已失效，本地凭据已作废", name)
+				b.appendLogLocked("error", st, msg)
+				toasts = append(toasts, DesktopEvent{Type: eventTypeToast, Level: eventLevelError, Message: msg})
+			}
+		case client.EventNetworkRemoved:
+			b.appendLogLocked("info", st, fmt.Sprintf("已从本机移除网络「%s」（未删除中继服务器上的远端网络）", name))
+		case client.EventHostPresence:
+			if st.HasSnapshot {
+				if st.Snapshot.Host.Online {
+					b.appendLogLocked("info", st, fmt.Sprintf("房主已上线（网络「%s」）", name))
+				} else {
+					b.appendLogLocked("warn", st, fmt.Sprintf("房主已离线（网络「%s」）：成员与成员自有隧道仍保持可用", name))
+				}
+			}
+		case client.EventNotice:
+			if strings.TrimSpace(ev.Message) != "" {
+				b.appendLogLocked("info", st, ev.Message)
+				toasts = append(toasts, DesktopEvent{Type: eventTypeToast, Level: eventLevelInfo, Message: ev.Message})
+			}
+		}
+	} else {
+		switch ev.Type {
+		case client.EventNetworkDeleted:
+			b.appendLogLocked("warn", nil, "已永久删除房主网络：全部成员、隧道、邀请记录与设备指纹封禁记录已清除")
+		case client.EventNotice:
+			if strings.TrimSpace(ev.Message) != "" {
+				b.appendLogLocked("info", nil, ev.Message)
+				toasts = append(toasts, DesktopEvent{Type: eventTypeToast, Level: eventLevelInfo, Message: ev.Message})
+			}
+		}
+	}
+
+	boot := b.snapshotLocked()
+	// 清理已不存在网络的去重状态（仅保留当前快照中的网络）。
+	alive := make(map[string]struct{}, len(boot.Networks))
+	for _, n := range boot.Networks {
+		alive[n.ID] = struct{}{}
+	}
+	for id := range b.lastState {
+		if _, ok := alive[id]; !ok {
+			delete(b.lastState, id)
+		}
+	}
+	for id := range b.lastRole {
+		if _, ok := alive[id]; !ok {
+			delete(b.lastRole, id)
+		}
+	}
+	for id := range b.lastTerminal {
+		if _, ok := alive[id]; !ok {
+			delete(b.lastTerminal, id)
+		}
+	}
+	sink := b.sink
+	b.mu.Unlock()
+
+	if sink == nil {
+		return
+	}
+	for _, t := range toasts {
+		sink(t)
+	}
+	sink(DesktopEvent{Type: stateEventType, Boot: &boot})
+}
+
+/* ------------------------------ 资料与偏好 ------------------------------ */
+
+// UpdateProfile 更新全局昵称：client.Manager.SetNickname 规范化/校验并同步到全部在线网络身份
+// （离线网络重连时自动补齐）；返回更新后的 Preferences（错误为中文，非法昵称不修改旧值）。
+func (b *LiveBackend) UpdateProfile(input UpdateProfileInput) (Preferences, error) {
+	normalized, err := b.mgr.SetNickname(input.Nickname)
+	if err != nil {
+		return Preferences{}, localizeClientError(err)
+	}
+	if normalized == "" {
+		b.addLog("info", "", "已清空全局昵称：界面主显示将回退为只读设备名，并同步到在线网络")
+	} else {
+		b.addLog("info", "", fmt.Sprintf("已更新全局昵称「%s」：已同步到在线网络（离线网络重连后自动补齐）", normalized))
+	}
+	b.mu.Lock()
+	boot := b.snapshotLocked()
+	b.mu.Unlock()
+	return boot.Preferences, nil
+}
+
+// UpdatePreferences：AutoConnect 属于桌面壳层偏好，由 App 持久化并返回；此处返回客户端当前偏好。
+func (b *LiveBackend) UpdatePreferences(_ UpdatePreferencesInput) (Preferences, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return Preferences{Nickname: b.mgr.Nickname(), DeviceName: b.mgr.DeviceName(), AutoConnect: true}, nil
+}
+
+/* ------------------------------ 网络生命周期 ------------------------------ */
+
+func (b *LiveBackend) currentNetwork(networkID string) (Network, error) {
 	st, ok := b.mgr.Status(networkID)
 	if !ok {
 		return Network{}, errors.New("网络不存在或已被删除，请刷新后重试。")
 	}
-	hostNames := map[string]string{}
-	for _, hi := range b.mgr.HostInfos() {
-		hostNames[hi.ServerAddress] = hi.ServerName
+	return networkDTO(st), nil
+}
+
+// CreateNetwork 用已固定证书指纹的中继服务器创建持久化房主网络，并按所选时长生成首枚邀请码（1/3/7 日或长期）。
+func (b *LiveBackend) CreateNetwork(input CreateNetworkInput) (Network, error) {
+	ttl := input.InviteTTLSeconds
+	if ttl != client.TTLNeverSeconds && ttl != client.TTL1DaySeconds && ttl != client.TTL3DaysSeconds && ttl != client.TTL7DaysSeconds {
+		return Network{}, errors.New("邀请码有效期无效：房主仅可选 1 日、3 日、7 日或长期。")
 	}
+	ctx, cancel := b.contextWithTimeout(connectOpTimeout)
+	defer cancel()
+	st, err := b.mgr.CreateHostNetwork(ctx, input.ServerID, input.Name)
+	if err != nil {
+		return Network{}, b.opError("", "创建网络", err)
+	}
+	b.addLog("info", st.NetworkID, fmt.Sprintf("正在连接中继服务器 %s 并创建持久化网络「%s」…", st.ServerAddress, st.Name))
+	if _, ierr := b.mgr.GenerateInvite(ctx, st.NetworkID, ttl); ierr != nil {
+		b.addLog("warn", st.NetworkID, "网络已创建，但首枚邀请码生成失败："+localizeClientError(ierr).Error())
+		return Network{}, b.opError(st.NetworkID, "生成首枚邀请码", ierr)
+	}
+	b.addLog("success", st.NetworkID, fmt.Sprintf("网络「%s」已创建并持久保存在中继（房主离线时网络仍保留）", st.Name))
+	b.addLog("info", st.NetworkID, fmt.Sprintf("已生成你的首枚邀请码（有效期：%d 秒）：加入一律为访客，明文只显示给你本人", ttl))
+	return b.currentNetwork(st.NetworkID)
+}
+
+// DeleteNetwork 显式永久删除房主网络（NETWORK_DELETE；清除成员、隧道、邀请记录与指纹封禁）。成员网络返回错误。
+func (b *LiveBackend) DeleteNetwork(input DeleteNetworkInput) error {
+	ctx, cancel := b.contextWithTimeout(connectOpTimeout)
+	defer cancel()
+	stBefore, _ := b.mgr.Status(input.NetworkID)
+	if err := b.mgr.DeleteHostNetwork(ctx, input.NetworkID); err != nil {
+		return b.opError(input.NetworkID, "删除网络", err)
+	}
+	ref := stBefore
 	b.mu.Lock()
-	ttl := b.prefs.InviteTTL[networkID]
-	ver := b.prefs.InviteVersion[networkID]
+	b.appendLogLocked("warn", &ref, fmt.Sprintf("已永久删除网络「%s」：全部成员、隧道、邀请记录与设备指纹封禁已清除", stBefore.Name))
 	b.mu.Unlock()
-	return b.buildNetworkDTO(st, hostNames, ttl, ver), nil
-}
-
-func (b *LiveBackend) networkName(networkID string) string {
-	if st, ok := b.mgr.Status(networkID); ok {
-		return st.Name
-	}
-	return ""
-}
-
-/* ------------------------------ Backend 实现 ------------------------------ */
-
-func (b *LiveBackend) GetBootstrap() (Bootstrap, error) {
-	return b.snapshot(), nil
-}
-
-func (b *LiveBackend) UpdatePreferences(in UpdatePreferencesInput) (Preferences, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if in.DeviceName != nil {
-		value := strings.TrimSpace(*in.DeviceName)
-		if err := validateDisplayName(value, "设备名称"); err != nil {
-			return Preferences{}, err
-		}
-		b.prefs.DeviceName = value
-	}
-	if in.AutoConnect != nil {
-		b.prefs.AutoConnect = *in.AutoConnect
-	}
-	if err := b.savePrefsLocked(); err != nil {
-		return Preferences{}, fmt.Errorf("保存本机偏好失败：%v", err)
-	}
-	b.addLogLocked("info", "", "", "已更新本机设置")
-	return Preferences{DeviceName: b.prefs.DeviceName, AutoConnect: b.prefs.AutoConnect}, nil
-}
-
-func (b *LiveBackend) ClearLogs() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.logs = []LogEntry{}
 	return nil
 }
 
-// ResetDemoData 真实模式不支持移除演示数据后的重置操作。
-func (b *LiveBackend) ResetDemoData() (Bootstrap, error) {
-	return Bootstrap{}, errors.New("真实模式不支持重置演示数据。")
+// SetNetworkEnabled 开启/断开一个网络（StartNetwork/StopNetwork 语义）：断开仅释放本机连接与回环监听，
+// 远端持久化网络、成员、邀请与隧道保留（绝不发送 NETWORK_DELETE）。
+func (b *LiveBackend) SetNetworkEnabled(input SetNetworkEnabledInput) (Network, error) {
+	st, err := b.mgr.SetNetworkEnabled(input.NetworkID, input.Enabled)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "切换网络连接", err)
+	}
+	if st.Name == "" {
+		if cur, ok := b.mgr.Status(input.NetworkID); ok {
+			st = cur
+		}
+	}
+	b.addLog("info", input.NetworkID, map[bool]string{true: "已请求开启网络连接（正在连接中继）", false: "已断开网络：本机连接/回环监听已释放，远端网络保留"}[input.Enabled])
+	return networkDTO(st), nil
 }
 
-/* ---------- 中继服务器与 TOFU 指纹 ---------- */
-
-func (b *LiveBackend) SaveServer(in SaveServerInput) (ServerProfile, error) {
-	rawAddr := strings.TrimSpace(in.Address)
-	if strings.TrimSpace(in.ID) == "" && rawAddr == "" && strings.TrimSpace(in.HostKey) == "" {
-		return ServerProfile{}, errors.New("请输入服务器地址。")
-	}
-	address, err := normalizeAddressForUI(in.Address)
+// ImportInvite 导入 GLI2 邀请码加入网络（新成员一律为访客）；旧版 GLI1/校验失败由客户端核心给出中文错误。
+func (b *LiveBackend) ImportInvite(input ImportInviteInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(connectOpTimeout)
+	defer cancel()
+	st, err := b.mgr.ImportInvite(ctx, input.Code, client.ImportOptions{})
 	if err != nil {
-		return ServerProfile{}, err
+		b.addLog("warn", "", "导入邀请码失败："+localizeClientError(err).Error())
+		return Network{}, localizeClientError(err)
 	}
-	name := strings.TrimSpace(in.Name)
-	if name != "" {
-		if err := validateDisplayName(name, "服务器备注"); err != nil {
-			return ServerProfile{}, err
-		}
-	}
-	rawKey := strings.TrimSpace(in.HostKey)
-	canonicalKey := ""
-	if rawKey != "" {
-		canonicalKey, err = normalizeHostKey(rawKey)
-		if err != nil {
-			return ServerProfile{}, err
-		}
-	}
+	b.addLog("success", st.NetworkID, fmt.Sprintf("已使用邀请码加入网络「%s」，加入身份为访客；可由房主或管理员调整角色", st.Name))
+	return networkDTO(st), nil
+}
 
-	infos := b.mgr.HostInfos()
-	existingIdx := -1
-	if in.ID != "" {
-		for i := range infos {
-			if infos[i].ServerAddress == in.ID {
-				existingIdx = i
+/* ------------------------------ 成员与角色 ------------------------------ */
+
+func memberDisplayName(st client.NetworkStatus, memberID string) string {
+	if st.HasSnapshot {
+		for _, m := range st.Snapshot.Members {
+			if m.MemberID.String() == memberID {
+				if m.Nickname != "" {
+					return m.Nickname
+				}
+				if m.DeviceName != "" {
+					return m.DeviceName
+				}
+			}
+		}
+	}
+	return memberID
+}
+
+// SetMemberRole 按权限矩阵调整成员角色（房主：任意成员→2/3/4；管理员：仅玩家↔访客；服务端最终强制）。
+func (b *LiveBackend) SetMemberRole(input SetMemberRoleInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	var before client.NetworkStatus
+	if st, ok := b.mgr.Status(input.NetworkID); ok {
+		before = st
+	}
+	role := protocol.Role(input.Role)
+	st, err := b.mgr.SetMemberRole(ctx, input.NetworkID, input.MemberID, role)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "调整成员角色", err)
+	}
+	if before.HasSnapshot {
+		oldRole := ""
+		for _, m := range before.Snapshot.Members {
+			if m.MemberID.String() == input.MemberID {
+				oldRole = roleLabelCN(int(m.Role))
+			}
+		}
+		name := memberDisplayName(before, input.MemberID)
+		if oldRole != "" {
+			b.addLog("info", input.NetworkID, fmt.Sprintf("已将成员「%s」的角色由「%s」调整为「%s」：其旧邀请码已失效，隧道状态已按新角色重算", name, oldRole, roleLabelCN(int(role))))
+		}
+	}
+	return networkDTO(st), nil
+}
+
+// KickMember 移出成员：永久拉黑其设备指纹、删除其全部隧道、作废其作为邀请者的所有有效邀请码；
+// 被踢者客户端收到事件/关闭码后进入终态 KICKED 并清除本地身份、隧道登记与自己的邀请明文。
+func (b *LiveBackend) KickMember(input KickMemberInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	var before client.NetworkStatus
+	if st, ok := b.mgr.Status(input.NetworkID); ok {
+		before = st
+	}
+	st, err := b.mgr.KickMember(ctx, input.NetworkID, input.MemberID)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "移出成员", err)
+	}
+	name := memberDisplayName(before, input.MemberID)
+	b.addLog("warn", input.NetworkID, fmt.Sprintf("已将成员「%s」移出网络：永久拉黑该设备指纹、删除其全部隧道并作废其邀请码；已通过其邀请入网的成员不受影响", name))
+	return networkDTO(st), nil
+}
+
+/* ------------------------------ 邀请码 ------------------------------ */
+
+// CreateInvite 生成/替换自己唯一的 active 邀请码（房主/管理员：1/3/7 日或长期；玩家固定 600 秒）。
+// 返回更新后的网络快照（含新的 ownInvite 明文与已替换的旧记录）。
+func (b *LiveBackend) CreateInvite(input CreateInviteInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	res, err := b.mgr.GenerateInvite(ctx, input.NetworkID, input.TTLSeconds)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "生成邀请码", err)
+	}
+	b.addLog("info", input.NetworkID, fmt.Sprintf("已生成新的邀请码（有效期：%d 秒）；此前你分享的邀请码已失效，新人加入一律为访客，明文仅在本机显示给你", res.TTLSeconds))
+	return b.currentNetwork(input.NetworkID)
+}
+
+// RevokeInvite 按可见/可撤销范围撤销一枚 active 邀请记录；若为自己当前邀请码则同步清除本地明文。
+func (b *LiveBackend) RevokeInvite(input RevokeInviteInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	rec, err := b.mgr.RevokeInvite(ctx, input.NetworkID, input.InviteID)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "撤销邀请码", err)
+	}
+	b.addLog("info", input.NetworkID, fmt.Sprintf("已撤销邀请记录 %s（状态：%s）：该邀请码立即失效，已加入的成员不受影响", shortID(rec.InviteID.String()), rec.Status))
+	return b.currentNetwork(input.NetworkID)
+}
+
+/* ------------------------------ 自建隧道 ------------------------------ */
+
+// CreateTunnel 创建自己的隧道（访客 FORBIDDEN；玩家每人 2 条配额；网络总上限 32；外部端口不得冲突）。
+func (b *LiveBackend) CreateTunnel(input CreateTunnelInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	st, err := b.mgr.CreateTunnel(ctx, input.NetworkID, client.TunnelInput{
+		Name:         input.Name,
+		Protocol:     input.Protocol,
+		LocalPort:    input.LocalPort,
+		ExternalPort: input.ExternalPort,
+	})
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "创建隧道", err)
+	}
+	b.addLog("info", input.NetworkID, fmt.Sprintf("已添加隧道「%s」（%s 本机 127.0.0.1:%d → 对外 :%d）", input.Name, strings.ToUpper(input.Protocol), input.LocalPort, input.ExternalPort))
+	return networkDTO(st), nil
+}
+
+// UpdateTunnel 修改自己隧道的参数（仅所有者且非访客保留；锁/配额禁用不阻止改参数，隧道保持离线）。
+func (b *LiveBackend) UpdateTunnel(input UpdateTunnelInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	st, err := b.mgr.UpdateTunnel(ctx, input.NetworkID, input.ServiceID, client.TunnelInput{
+		ServiceID:    input.ServiceID,
+		Name:         input.Name,
+		Protocol:     input.Protocol,
+		LocalPort:    input.LocalPort,
+		ExternalPort: input.ExternalPort,
+	})
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "更新隧道参数", err)
+	}
+	b.addLog("info", input.NetworkID, fmt.Sprintf("已更新隧道「%s」的参数（%s 本机 127.0.0.1:%d → 对外 :%d）；经该隧道的已有连接会被重置", input.Name, strings.ToUpper(input.Protocol), input.LocalPort, input.ExternalPort))
+	return networkDTO(st), nil
+}
+
+// SetTunnelEnabled 启用/停用自己的隧道：访客保留一律拒绝；被锁/配额禁用不可启用（仍可停用），绝不绕过。
+func (b *LiveBackend) SetTunnelEnabled(input SetTunnelEnabledInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	st, err := b.mgr.SetTunnelEnabled(ctx, input.NetworkID, input.ServiceID, input.Enabled)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "切换隧道启停", err)
+	}
+	action := "已停用"
+	if input.Enabled {
+		action = "已启用"
+	}
+	b.addLog("info", input.NetworkID, fmt.Sprintf("%s隧道（service_id=%s）", action, shortID(input.ServiceID)))
+	return networkDTO(st), nil
+}
+
+// DeleteTunnel 删除隧道：所有者始终可删自有（含访客保留/被锁/配额禁用）；房主任意；管理员仅玩家/访客隧道。
+func (b *LiveBackend) DeleteTunnel(input DeleteTunnelInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	name := input.ServiceID
+	if before, ok := b.mgr.Status(input.NetworkID); ok && before.HasSnapshot {
+		for _, t := range before.Snapshot.Tunnels {
+			if t.ServiceID.String() == input.ServiceID {
+				name = t.Name
 				break
 			}
 		}
-		if existingIdx < 0 {
-			return ServerProfile{}, errors.New("服务器不存在或已被删除，请刷新后重试。")
+	}
+	st, err := b.mgr.DeleteTunnel(ctx, input.NetworkID, input.ServiceID)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "删除隧道", err)
+	}
+	b.addLog("warn", input.NetworkID, fmt.Sprintf("已删除隧道「%s」：端口与配额占位释放，所有经它转发的连接已中断", name))
+	return networkDTO(st), nil
+}
+
+// LockTunnel 禁用锁定他人隧道（房主：管理员/玩家隧道→host 级，可升级 admin 锁；管理员：仅玩家隧道→admin 级）。
+func (b *LiveBackend) LockTunnel(input LockTunnelInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	st, err := b.mgr.LockTunnel(ctx, input.NetworkID, input.ServiceID)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "锁定隧道", err)
+	}
+	level := ""
+	if st.HasSnapshot {
+		for _, t := range st.Snapshot.Tunnels {
+			if t.ServiceID.String() == input.ServiceID && t.Lock != nil {
+				if t.Lock.Level == protocol.LockLevelHost {
+					level = "房主级锁定（仅房主可解除）"
+				} else {
+					level = "管理员级锁定（管理员或房主可解除）"
+				}
+				break
+			}
 		}
 	}
-	if existingIdx >= 0 {
-		existing := infos[existingIdx]
-		if address != existing.ServerAddress {
-			// 被房主网络引用时核心会拒绝；未引用时由核心迁移档案/密钥/备注，并清除旧地址待确认指纹。
-			updated, changeErr := b.mgr.ChangeHostServerAddress(existing.ServerAddress, address)
-			if changeErr != nil {
-				return ServerProfile{}, localizeError(changeErr)
+	b.addLog("warn", input.NetworkID, fmt.Sprintf("已禁用锁定隧道（service_id=%s）：%s；活动连接已回收，所有者不能启用被锁定的隧道", shortID(input.ServiceID), level))
+	return networkDTO(st), nil
+}
+
+// UnlockTunnel 解除隧道锁定（房主可解 admin/host；管理员仅 admin 级）；解锁后按公式重算在线状态。
+func (b *LiveBackend) UnlockTunnel(input UnlockTunnelInput) (Network, error) {
+	ctx, cancel := b.contextWithTimeout(opTimeout)
+	defer cancel()
+	st, err := b.mgr.UnlockTunnel(ctx, input.NetworkID, input.ServiceID)
+	if err != nil {
+		return Network{}, b.opError(input.NetworkID, "解除隧道锁定", err)
+	}
+	b.addLog("info", input.NetworkID, fmt.Sprintf("已解除隧道锁定（service_id=%s）；若所有者已启用且未被配额禁用并在线，隧道会重新上线", shortID(input.ServiceID)))
+	return networkDTO(st), nil
+}
+
+/* ------------------------------ 托盘批量开关 ------------------------------ */
+
+// summarizeToggleResult 把客户端 ToggleResult 映射为界面/托盘提示摘要（部分失败如实报告，不伪造成全部成功）。
+func summarizeToggleResult(res client.ToggleResult) TrayToggleResult {
+	out := TrayToggleResult{
+		Action:  res.Action,
+		Changed: res.SucceededCount,
+		Skipped: res.SkippedCount,
+		Failed:  res.FailedCount,
+	}
+	if out.Action != "disabled" {
+		out.Action = "enabled"
+	}
+	switch res.Action {
+	case "disabled":
+		out.Message = fmt.Sprintf("已关闭所有隧道：停用 %d 条自有隧道", res.SucceededCount)
+	case "enabled":
+		out.Message = fmt.Sprintf("已开启所有隧道：启用 %d 条自有隧道", res.SucceededCount)
+	default:
+		out.Message = "没有可开启或关闭的自有隧道"
+	}
+	if res.Action == "none" {
+		return out
+	}
+	if res.SkippedCount > 0 {
+		out.Message += fmt.Sprintf("，跳过 %d 条", res.SkippedCount)
+	}
+	if res.FailedCount > 0 {
+		out.Message += fmt.Sprintf("，失败 %d 条", res.FailedCount)
+		for _, item := range res.Items {
+			if item.Outcome == "failed" {
+				detail := strings.TrimSpace(item.Message)
+				if detail == "" {
+					detail = client.ErrorText(item.Code)
+				}
+				if detail == "" {
+					detail = item.Code
+				}
+				if item.Name != "" {
+					out.Message += fmt.Sprintf("（「%s」：%s）", item.Name, detail)
+				} else {
+					out.Message += fmt.Sprintf("（%s）", detail)
+				}
+				break
 			}
-			existing = updated
 		}
-		if name != existing.ServerName {
-			if err := b.mgr.RenameHostServer(existing.ServerAddress, name); err != nil {
-				return ServerProfile{}, localizeError(err)
+	}
+	out.Message += "。"
+	return out
+}
+
+// ToggleAllTunnels 执行托盘“开启所有隧道 / 关闭所有隧道”：只操作自己创建的非访客保留隧道；
+// 开启时跳过被锁定/配额禁用/访客保留者（客户端核心逐项预检+服务端最终校验），部分失败如实计数。
+func (b *LiveBackend) ToggleAllTunnels() (TrayToggleResult, error) {
+	ctx, cancel := b.contextWithTimeout(toggleAllTimeout)
+	defer cancel()
+	res, err := b.mgr.ToggleAllTunnels(ctx)
+	if err != nil {
+		return TrayToggleResult{}, b.opError("", "托盘批量开关", err)
+	}
+	out := summarizeToggleResult(res)
+	if res.Action != "none" {
+		b.addLog("info", "", "托盘批量开关："+out.Message)
+	}
+	return out, nil
+}
+
+/* ------------------------------ 中继服务器（房主） ------------------------------ */
+
+// SaveServer 新增或编辑中继服务器：
+//   - ID 为空：新增（AddHostServer + 可选 RenameHostServer）；已存在同地址 → 明确报错；
+//   - ID 非空：编辑（可改备注名、续/换建房密钥、在未被房主网络引用时改地址）。
+//
+// 明文建房密钥只作为入参传给客户端核心加密保存，DTO 只返回掩码 (hostKeyHint)。
+func (b *LiveBackend) SaveServer(input SaveServerInput) (ServerProfile, error) {
+	rawAddr := strings.TrimSpace(input.Address)
+	if rawAddr == "" {
+		return ServerProfile{}, errors.New("请输入服务器地址。")
+	}
+	norm, err := protocol.NormalizeServerAddress(rawAddr, 0)
+	if err != nil || norm == "" {
+		return ServerProfile{}, errors.New("服务器地址格式不正确：应为 host:port（例如 relay.example.com:443）。")
+	}
+	name := strings.TrimSpace(input.Name)
+	oldID := strings.TrimSpace(input.ID)
+	hostKey := strings.TrimSpace(input.HostKey)
+
+	if oldID == "" {
+		if _, exists := b.mgr.HostInfo(norm); exists {
+			return ServerProfile{}, fmt.Errorf("服务器地址 %s 已存在，请直接编辑已有条目。", norm)
+		}
+		if hostKey == "" {
+			return ServerProfile{}, errors.New("请输入建房密钥。")
+		}
+		hi, err := b.mgr.AddHostServer(norm, hostKey)
+		if err != nil {
+			return ServerProfile{}, localizeClientError(err)
+		}
+		if name != "" && name != hi.ServerName {
+			if err := b.mgr.RenameHostServer(hi.ServerAddress, name); err != nil {
+				return ServerProfile{}, localizeClientError(err)
 			}
 		}
-		if canonicalKey != "" {
-			if _, err := b.mgr.AddHostServer(existing.ServerAddress, canonicalKey); err != nil {
-				return ServerProfile{}, localizeError(err)
-			}
-		}
-		finalInfo, ok := b.mgr.HostInfo(existing.ServerAddress)
+		final, ok := b.mgr.HostInfo(norm)
 		if !ok {
-			return ServerProfile{}, errors.New("服务器不存在或已被删除，请刷新后重试。")
+			final = hi
 		}
-		b.mu.Lock()
-		b.addLogLocked("info", "", "", fmt.Sprintf("已更新中继服务器 %s", finalInfo.ServerAddress))
-		b.mu.Unlock()
-		return serverDTOFromHostInfo(finalInfo), nil
+		b.addLog("info", "", fmt.Sprintf("已添加中继服务器 %s（备注：%s）；首次连接前需探测并核对服务器证书指纹（TOFU）", final.ServerAddress, displayServerName(final)))
+		return serverDTO(final), nil
 	}
 
-	if canonicalKey == "" {
-		return ServerProfile{}, errors.New("请输入建房密钥。")
-	}
-	// 其它服务器已占用同一地址（大小写/端口规范化后相同）。
-	for _, hi := range infos {
-		if strings.EqualFold(hi.ServerAddress, address) {
-			return ServerProfile{}, fmt.Errorf("服务器地址 %s 已存在，请直接编辑已有条目。", address)
-		}
-	}
-	if _, err := b.mgr.AddHostServer(address, canonicalKey); err != nil {
-		return ServerProfile{}, localizeError(err)
-	}
-	if name != "" {
-		if err := b.mgr.RenameHostServer(address, name); err != nil {
-			return ServerProfile{}, localizeError(err)
-		}
-	}
-	info, ok := b.mgr.HostInfo(address)
+	oldInfo, ok := b.mgr.HostInfo(oldID)
 	if !ok {
 		return ServerProfile{}, errors.New("服务器不存在或已被删除，请刷新后重试。")
 	}
-	b.mu.Lock()
-	b.addLogLocked("info", "", "", fmt.Sprintf("已添加中继服务器 %s（首次连接前需验证并固定服务器证书指纹）", info.ServerAddress))
-	b.mu.Unlock()
-	return serverDTOFromHostInfo(info), nil
-}
-
-func (b *LiveBackend) DeleteServer(in DeleteServerInput) error {
-	infos := b.mgr.HostInfos()
-	found := false
-	for _, hi := range infos {
-		if hi.ServerAddress == in.ID {
-			found = true
-			break
+	currentAddr := oldInfo.ServerAddress
+	if norm != currentAddr {
+		if _, exists := b.mgr.HostInfo(norm); exists {
+			return ServerProfile{}, fmt.Errorf("服务器地址 %s 已存在，请直接编辑已有条目。", norm)
+		}
+		changed, err := b.mgr.ChangeHostServerAddress(currentAddr, norm)
+		if err != nil {
+			return ServerProfile{}, localizeClientError(err)
+		}
+		currentAddr = changed.ServerAddress
+	}
+	if hostKey != "" {
+		if _, err := b.mgr.AddHostServer(currentAddr, hostKey); err != nil {
+			return ServerProfile{}, localizeClientError(err)
 		}
 	}
-	if !found {
-		return errors.New("服务器不存在或已被删除，请刷新后重试。")
+	final, ok := b.mgr.HostInfo(currentAddr)
+	if !ok {
+		return ServerProfile{}, errors.New("服务器更新后无法读取配置，请刷新后重试。")
 	}
-	if err := b.mgr.RemoveHostServer(in.ID); err != nil {
-		return localizeError(err)
+	if final.ServerName != name {
+		if err := b.mgr.RenameHostServer(currentAddr, name); err != nil {
+			return ServerProfile{}, localizeClientError(err)
+		}
+		if refreshed, ok := b.mgr.HostInfo(currentAddr); ok {
+			final = refreshed
+		}
 	}
-	b.mu.Lock()
-	delete(b.prefs.InviteTTL, in.ID)
-	delete(b.prefs.InviteVersion, in.ID)
-	b.addLogLocked("warn", "", "", fmt.Sprintf("已删除中继服务器 %s", in.ID))
-	b.mu.Unlock()
+	b.addLog("info", "", fmt.Sprintf("已更新中继服务器 %s（备注：%s）", final.ServerAddress, displayServerName(final)))
+	return serverDTO(final), nil
+}
+
+func displayServerName(hi client.HostInfo) string {
+	if hi.ServerName != "" {
+		return hi.ServerName
+	}
+	return hi.ServerAddress
+}
+
+// DeleteServer 删除未被任何房主网络引用的中继服务器配置（被引用时客户端返回 HOST_IN_USE 中文说明）。
+func (b *LiveBackend) DeleteServer(input DeleteServerInput) error {
+	if err := b.mgr.RemoveHostServer(input.ID); err != nil {
+		return localizeClientError(err)
+	}
+	b.addLog("warn", "", fmt.Sprintf("已删除中继服务器 %s 的本机配置（含加密保存的建房密钥与固定指纹）", input.ID))
 	return nil
 }
 
-func (b *LiveBackend) serverAddressByID(serverID string) (client.HostInfo, error) {
-	for _, hi := range b.mgr.HostInfos() {
-		if hi.ServerAddress == serverID {
-			return hi, nil
-		}
-	}
-	return client.HostInfo{}, errors.New("服务器不存在或已被删除，请刷新后重试。")
-}
-
-func (b *LiveBackend) ProbeServerFingerprint(in ProbeServerFingerprintInput) (FingerprintResult, error) {
-	info, err := b.serverAddressByID(in.ServerID)
-	if err != nil {
-		return FingerprintResult{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), b.probeTimeout)
+// ProbeServerFingerprint 仅握手探测服务器证书指纹（TOFU；不发送任何凭据），结果暂存为待确认。
+func (b *LiveBackend) ProbeServerFingerprint(input ProbeServerFingerprintInput) (FingerprintResult, error) {
+	ctx, cancel := b.contextWithTimeout(probeTimeout)
 	defer cancel()
-	fp, err := b.mgr.ProbeHostFingerprint(ctx, info.ServerAddress)
+	fp, err := b.mgr.ProbeHostFingerprint(ctx, input.ServerID)
 	if err != nil {
-		return FingerprintResult{}, fmt.Errorf("无法获取服务器指纹：%w", localizeError(err))
+		return FingerprintResult{}, localizeClientError(err)
 	}
-	b.mu.Lock()
-	b.addLogLocked("info", "", "", fmt.Sprintf("已探测中继服务器 %s 的证书指纹 %s，等待你核对确认", info.ServerAddress, formatFingerprint(fp.String())))
-	b.mu.Unlock()
-	return FingerprintResult{ServerID: info.ServerAddress, Address: info.ServerAddress, Fingerprint: fp.String()}, nil
+	addr := input.ServerID
+	if hi, ok := b.mgr.HostInfo(input.ServerID); ok {
+		addr = hi.ServerAddress
+	}
+	b.addLog("info", "", fmt.Sprintf("已探测中继服务器 %s 的证书指纹 %s，等待你核对并固定（TOFU）", addr, shortFingerprint(fp.String())))
+	return FingerprintResult{ServerID: addr, Address: addr, Fingerprint: fp.String()}, nil
 }
 
-func (b *LiveBackend) ConfirmServerFingerprint(in ConfirmServerFingerprintInput) (ServerProfile, error) {
-	info, err := b.serverAddressByID(in.ServerID)
-	if err != nil {
-		return ServerProfile{}, err
-	}
-	fpHex := strings.ToLower(strings.TrimSpace(in.Fingerprint))
-	fp, err := protocol.ParseFingerprint(fpHex)
+// ConfirmServerFingerprint 在用户核对后固定服务器证书指纹（之后指纹变化会被拒绝）。
+func (b *LiveBackend) ConfirmServerFingerprint(input ConfirmServerFingerprintInput) (ServerProfile, error) {
+	raw := strings.TrimSpace(input.Fingerprint)
+	fp, err := protocol.ParseFingerprint(raw)
 	if err != nil {
 		return ServerProfile{}, errors.New("指纹格式不正确：应为 64 位十六进制 SHA-256 指纹。")
 	}
-	if err := b.mgr.ConfirmHostFingerprint(info.ServerAddress, fp); err != nil {
-		return ServerProfile{}, localizeError(err)
+	if err := b.mgr.ConfirmHostFingerprint(input.ServerID, fp); err != nil {
+		return ServerProfile{}, localizeClientError(err)
 	}
-	updated, ok := b.mgr.HostInfo(info.ServerAddress)
+	hi, ok := b.mgr.HostInfo(input.ServerID)
 	if !ok {
 		return ServerProfile{}, errors.New("服务器不存在或已被删除，请刷新后重试。")
 	}
-	b.mu.Lock()
-	b.addLogLocked("success", "", "", fmt.Sprintf("已固定中继服务器 %s 的证书指纹 %s", info.ServerAddress, formatFingerprint(fp.String())))
-	b.mu.Unlock()
-	return serverDTOFromHostInfo(updated), nil
+	b.addLog("success", "", fmt.Sprintf("已固定中继服务器 %s 的证书指纹 %s；之后指纹变化将被拒绝", hi.ServerAddress, shortFingerprint(hi.ServerFingerprint)))
+	return serverDTO(hi), nil
 }
 
-/* ---------- 网络生命周期 ---------- */
-
-func (b *LiveBackend) CreateNetwork(in CreateNetworkInput) (Network, error) {
-	name := strings.TrimSpace(in.Name)
-	if err := validateDisplayName(name, "网络名称"); err != nil {
-		return Network{}, err
+func shortFingerprint(fp string) string {
+	if len(fp) <= 16 {
+		return fp
 	}
-	ttlDur, ttlKey, err := parseTTL(in.InviteTTL)
-	if err != nil {
-		return Network{}, err
-	}
-	info, err := b.serverAddressByID(in.ServerID)
-	if err != nil {
-		return Network{}, errors.New("所选的中继服务器不存在，请先在「设置」中添加服务器。")
-	}
-	if !info.FingerprintPinned {
-		return Network{}, errors.New("该服务器的证书指纹尚未确认，请先在「设置」中验证并固定服务器指纹。")
-	}
-
-	profile, err := b.mgr.CreateHostNetwork(info.ServerAddress, name)
-	if err != nil {
-		return Network{}, localizeError(err)
-	}
-	nid := profile.NetworkID.String()
-	rollback := func() {
-		_ = b.mgr.StopNetwork(nid)
-		_ = b.mgr.RemoveNetwork(nid)
-		b.mu.Lock()
-		delete(b.prefs.InviteTTL, nid)
-		delete(b.prefs.InviteVersion, nid)
-		b.mu.Unlock()
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), b.createTimeout)
-	connErr := b.mgr.ConnectNetwork(ctx, nid)
-	cancel()
-	if connErr != nil {
-		rollback()
-		return Network{}, fmt.Errorf("无法连接中继服务器：%w", localizeError(connErr))
-	}
-	inv, genErr := b.mgr.GenerateInvite(nid, ttlDur)
-	if genErr != nil {
-		rollback()
-		return Network{}, fmt.Errorf("连接成功但生成邀请码失败：%w", localizeError(genErr))
-	}
-	b.mu.Lock()
-	b.prefs.InviteTTL[nid] = ttlKey
-	b.prefs.InviteVersion[nid] = 1
-	_ = b.savePrefsLocked()
-	b.addLogLocked("success", nid, name, fmt.Sprintf("邀请码已生成（有效期：%s，版本 1）", ttlLabel(ttlKey)))
-	b.mu.Unlock()
-	_ = inv
-	return b.networkSnapshot(nid)
+	return fp[:8] + "…" + fp[len(fp)-8:]
 }
 
-func (b *LiveBackend) SetNetworkEnabled(in SetNetworkEnabledInput) (Network, error) {
-	if in.Enabled {
-		if err := b.mgr.StartNetwork(in.NetworkID); err != nil {
-			return Network{}, localizeError(err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), b.inviteWait)
-		waitErr := b.mgr.WaitReady(ctx, in.NetworkID)
-		cancel()
-		if waitErr != nil {
-			var ce *client.Error
-			if errors.As(waitErr, &ce) && ce.Code != client.ErrCodeTimeout && ce.Code != client.ErrCodeCanceled {
-				// 终态或明确失败：保留核心状态（界面会显示异常胶囊与原因），把错误交给调用方提示。
-				return Network{}, localizeError(waitErr)
-			}
-			// 超时：核心仍在后台连接/重连，不作为错误，返回当前状态（connecting/reconnecting）。
-		}
-	} else {
-		if err := b.mgr.StopNetwork(in.NetworkID); err != nil {
-			return Network{}, localizeError(err)
-		}
+func shortID(id string) string {
+	if len(id) <= 12 {
+		return id
 	}
-	return b.networkSnapshot(in.NetworkID)
+	return id[:6] + "…" + id[len(id)-4:]
 }
 
-func (b *LiveBackend) GenerateInvite(in GenerateInviteInput) (Network, error) {
-	st, ok := b.mgr.Status(in.NetworkID)
-	if !ok {
-		return Network{}, errors.New("网络不存在或已被删除，请刷新后重试。")
-	}
-	if st.Role != string(protocol.RoleHost) {
-		return Network{}, errors.New("只有房主网络可以生成邀请码。")
-	}
-	if st.State != client.StateOnline {
-		return Network{}, errors.New("网络当前未连接中继服务器，请先开启并等待网络在线后再更换邀请码或调整有效期。")
-	}
-	ttlDur, ttlKey, err := parseTTL(in.TTL)
-	if err != nil {
-		return Network{}, err
-	}
-	if _, err := b.mgr.GenerateInvite(in.NetworkID, ttlDur); err != nil {
-		return Network{}, localizeError(err)
-	}
-	b.mu.Lock()
-	b.prefs.InviteTTL[in.NetworkID] = ttlKey
-	if b.prefs.InviteVersion[in.NetworkID] <= 0 {
-		b.prefs.InviteVersion[in.NetworkID] = 1
-	}
-	b.prefs.InviteVersion[in.NetworkID]++
-	_ = b.savePrefsLocked()
-	b.addLogLocked("info", in.NetworkID, st.Name, fmt.Sprintf("已生成新的邀请码（有效期：%s），此前发出的邀请码已失效", ttlLabel(ttlKey)))
-	b.mu.Unlock()
-	return b.networkSnapshot(in.NetworkID)
-}
+/* ------------------------------ 日志 / 演示数据 ------------------------------ */
 
-func (b *LiveBackend) KickMember(in KickMemberInput) error {
-	memberName := ""
-	if st, ok := b.mgr.Status(in.NetworkID); ok {
-		for _, m := range st.Members {
-			if m.MemberID.String() == in.MemberID {
-				memberName = m.DeviceName
-				break
-			}
-		}
-	}
-	res, err := b.mgr.KickMember(in.NetworkID, in.MemberID)
-	if err != nil {
-		return localizeError(err)
-	}
-	name := b.networkName(in.NetworkID)
+// ClearLogs 清空本机内存运行日志。
+func (b *LiveBackend) ClearLogs() error {
 	b.mu.Lock()
-	label := memberName
-	if label == "" {
-		label = "该成员"
-	}
-	b.addLogLocked("warn", in.NetworkID, name, fmt.Sprintf("已将成员「%s」移出网络（仅吊销该设备，邀请码仍然有效）", label))
-	if res.Notice != "" {
-		b.addLogLocked("info", in.NetworkID, name, res.Notice)
-	}
+	b.logs = []LogEntry{}
 	b.mu.Unlock()
 	return nil
 }
 
-func (b *LiveBackend) ImportInvite(in ImportInviteInput) (Network, error) {
-	code := strings.TrimSpace(in.Code)
-	if code == "" {
-		return Network{}, errors.New("请粘贴邀请码。")
-	}
-	b.mu.Lock()
-	deviceName := b.prefs.DeviceName
-	b.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), b.importTimeout)
-	defer cancel()
-	profile, err := b.mgr.ImportInvite(ctx, code, client.ImportOptions{DeviceName: deviceName})
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return Network{}, errors.New("加入网络超时，请检查网络连接或稍后重试。")
-		}
-		return Network{}, localizeError(err)
-	}
-	nid := profile.NetworkID.String()
-	network, snapErr := b.networkSnapshot(nid)
-	if snapErr != nil {
-		return Network{}, snapErr
-	}
-	displayDevice := network.DeviceName
-	if displayDevice == "" {
-		displayDevice = deviceName
-	}
-	b.mu.Lock()
-	b.addLogLocked("info", network.ID, network.Name, fmt.Sprintf("正在使用邀请码加入网络「%s」（设备名：%s）", network.Name, displayDevice))
-	b.addLogLocked("success", network.ID, network.Name, fmt.Sprintf("已导入邀请码并加入网络「%s」，回环映射地址 %s", network.Name, network.LoopbackIP))
-	for _, svc := range network.Services {
-		b.addLogLocked("info", network.ID, network.Name, fmt.Sprintf("回环转发已就绪：%s:%d → %s（%s）", network.LoopbackIP, svc.ExternalPort, svc.Name, strings.ToUpper(svc.Protocol)))
-	}
-	b.mu.Unlock()
-	return network, nil
-}
-
-/* ---------- 端口映射 ---------- */
-
-func (b *LiveBackend) AddService(in AddServiceInput) (Service, error) {
-	st, ok := b.mgr.Status(in.NetworkID)
-	if !ok {
-		return Service{}, errors.New("网络不存在或已被删除，请刷新后重试。")
-	}
-	if st.Role != string(protocol.RoleHost) {
-		return Service{}, errors.New("只有房主网络可以执行此操作。")
-	}
-	name := strings.TrimSpace(in.Name)
-	if err := validateDisplayName(name, "服务名称"); err != nil {
-		return Service{}, err
-	}
-	if in.Protocol != protocol.ProtocolTCP && in.Protocol != protocol.ProtocolUDP {
-		return Service{}, errors.New("协议仅支持 TCP 或 UDP。")
-	}
-	if err := validatePort(in.LocalPort, "本地目标端口"); err != nil {
-		return Service{}, err
-	}
-	if err := validatePort(in.ExternalPort, "对外端口"); err != nil {
-		return Service{}, err
-	}
-	if len(st.Services) >= protocol.HardMaxServicesPerRoom {
-		return Service{}, fmt.Errorf("已达到单个网络的服务数量上限（%d 个）。", protocol.HardMaxServicesPerRoom)
-	}
-	for _, s := range st.Services {
-		if s.Protocol == in.Protocol && s.ExternalPort == in.ExternalPort {
-			return Service{}, fmt.Errorf("对外端口 %d 已被「%s」占用（%s），请更换对外端口。", in.ExternalPort, s.Name, strings.ToUpper(in.Protocol))
-		}
-	}
-	sp, err := b.mgr.SetService(in.NetworkID, client.ServiceInput{
-		Name:         name,
-		Protocol:     in.Protocol,
-		LocalPort:    in.LocalPort,
-		ExternalPort: in.ExternalPort,
-	})
-	if err != nil {
-		return Service{}, localizeError(err)
-	}
-	svc := Service{ID: sp.ServiceID.String(), Name: sp.Name, Protocol: sp.Protocol, LocalPort: sp.LocalPort, ExternalPort: sp.ExternalPort}
-	b.mu.Lock()
-	if st.State == client.StateOnline {
-		b.addLogLocked("success", in.NetworkID, st.Name, fmt.Sprintf("已添加端口映射并下发到中继：%s 127.0.0.1:%d → 对外 :%d「%s」", strings.ToUpper(svc.Protocol), svc.LocalPort, svc.ExternalPort, svc.Name))
-	} else {
-		b.addLogLocked("info", in.NetworkID, st.Name, fmt.Sprintf("已添加端口映射：%s 127.0.0.1:%d → 对外 :%d「%s」（网络上线后自动同步到中继）", strings.ToUpper(svc.Protocol), svc.LocalPort, svc.ExternalPort, svc.Name))
-	}
-	b.mu.Unlock()
-	return svc, nil
-}
-
-func (b *LiveBackend) RemoveService(in RemoveServiceInput) error {
-	st, ok := b.mgr.Status(in.NetworkID)
-	if !ok {
-		return errors.New("网络不存在或已被删除，请刷新后重试。")
-	}
-	if st.Role != string(protocol.RoleHost) {
-		return errors.New("只有房主网络可以执行此操作。")
-	}
-	var removed *client.ServiceStatus
-	for i := range st.Services {
-		if st.Services[i].ServiceID == in.ServiceID {
-			removed = &st.Services[i]
-			break
-		}
-	}
-	if err := b.mgr.DeleteService(in.NetworkID, in.ServiceID); err != nil {
-		return localizeError(err)
-	}
-	b.mu.Lock()
-	if removed != nil {
-		b.addLogLocked("warn", in.NetworkID, st.Name, fmt.Sprintf("已删除端口映射「%s」（%s :%d）", removed.Name, strings.ToUpper(removed.Protocol), removed.ExternalPort))
-	} else {
-		b.addLogLocked("warn", in.NetworkID, st.Name, "已删除一条端口映射")
-	}
-	b.mu.Unlock()
-	return nil
+// ResetDemoData 仅浏览器预览的 TS Mock 可用；真实桌面后端不包含任何演示数据路径。
+func (b *LiveBackend) ResetDemoData() (Bootstrap, error) {
+	return Bootstrap{}, errors.New("真实模式不支持重置演示数据（桌面客户端不包含演示数据）")
 }

@@ -9,7 +9,7 @@
 #   /var/lib/gamelink/server.json            配置（gamelink-server init 生成）
 #   /var/lib/gamelink/certs/server.crt.pem   自签名 TLS 证书（公开信息）
 #   /var/lib/gamelink/certs/server.key.pem   私钥（0600，请勿提交/外传）
-#   /var/lib/gamelink/data/state.json        房间/成员/邀请哈希/墓碑元数据（可选，0600）
+#   /var/lib/gamelink/data/state.json        网络/成员/角色/邀请记录哈希/隧道/封禁指纹元数据（v2，0600）
 #
 # 端口（Docker 默认配置）：
 #   容器以非 root（65532）运行且不保留任何 Linux capability。宿主默认
@@ -24,7 +24,7 @@
 # 构建（在仓库根目录）：
 #   docker build -f deploy/Dockerfile -t gamelink-server:local .
 # 或在 deploy/ 目录：docker compose build
-# 版本默认 0.1.1，可用 --build-arg VERSION=... 覆盖（经 -ldflags -X main.version 注入）。
+# 版本默认 0.2.0，可用 --build-arg VERSION=... 覆盖（经 -ldflags -X main.version 注入）。
 
 # ---------- 构建阶段 ----------
 FROM golang:1.27.5-alpine AS build
@@ -39,7 +39,7 @@ COPY pkg ./pkg
 COPY server ./server
 COPY cmd/gamelink-server ./cmd/gamelink-server
 
-ARG VERSION=0.1.1
+ARG VERSION=0.2.0
 # 纯 Go 静态二进制（CGO_ENABLED=0）；-trimpath 去除本机路径；-s -w 去除符号表以缩小镜像。
 ENV CGO_ENABLED=0 GOOS=linux
 RUN go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/gamelink-server ./cmd/gamelink-server

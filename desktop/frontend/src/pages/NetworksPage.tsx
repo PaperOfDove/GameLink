@@ -7,138 +7,66 @@ import {
   Inbox,
   Network as NetworkIcon,
   Plus,
-  RefreshCw,
-  Trash2,
-  UserMinus,
   Users,
   Waypoints,
 } from 'lucide-react';
-import { bridge } from '../api';
-import type { InviteTtl, Member, Network, Role, Service } from '../api/types';
+import type { Network } from '../api/types';
+import { ROLE_HOST } from '../api/types';
 import { useApp } from '../app/context';
 import { Button } from '../components/Button';
-import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DemoBanner } from '../components/DemoBanner';
 import { EmptyState } from '../components/EmptyState';
-import { AddServiceModal } from '../features/networks/AddServiceModal';
 import { CreateNetworkModal } from '../features/networks/CreateNetworkModal';
 import { ImportInviteModal } from '../features/networks/ImportInviteModal';
 import { NetworkCard } from '../features/networks/NetworkCard';
-import { errorMessage } from '../lib/errors';
-import { ttlLabel } from '../lib/validators';
+import { isOwnTunnel } from '../lib/permissions';
 
-type RoleFilter = 'all' | Role;
+type RoleFilter = 'all' | 'host' | 'joined';
 
-type ConfirmState =
-  | { type: 'invite'; networkId: string; networkName: string; ttl: InviteTtl; sameTtl: boolean }
-  | { type: 'kick'; networkId: string; networkName: string; member: Member }
-  | { type: 'removeService'; networkId: string; networkName: string; service: Service; loopbackIp: string };
-
-interface ConfirmContent {
-  title: string;
-  message: ReactNode;
-  detail: ReactNode;
-  confirmLabel: string;
-  tone: 'primary' | 'danger';
-  icon: ReactNode;
+function myTunnelCount(network: Network): number {
+  const actor = { role: network.role, memberId: network.myMemberId };
+  return network.tunnels.filter((tunnel) => isOwnTunnel(actor, tunnel)).length;
 }
 
-function buildConfirmContent(state: ConfirmState): ConfirmContent {
-  if (state.type === 'invite') {
-    if (state.sameTtl) {
-      return {
-        title: '更换邀请码？',
-        message: (
-          <>
-            将为网络「{state.networkName}」生成一枚新的 <strong>{ttlLabel(state.ttl)}</strong> 有效邀请码。
-          </>
-        ),
-        detail: '当前显示的邀请码会立即失效；已经加入的成员不受影响。新成员必须使用新邀请码才能加入。',
-        confirmLabel: '更换邀请码',
-        tone: 'primary',
-        icon: <RefreshCw size={20} />,
-      };
-    }
-    return {
-      title: '更换邀请码有效期？',
-      message: (
-        <>
-          将把「{state.networkName}」的邀请码有效期改为 <strong>{ttlLabel(state.ttl)}</strong>，并生成一枚新的邀请码。
-        </>
-      ),
-      detail: '当前邀请码会立即失效，即使它还没有到期；已加入的成员不受影响，新成员需使用带新有效期的邀请码。',
-      confirmLabel: '生成新邀请码',
-      tone: 'primary',
-      icon: <RefreshCw size={20} />,
-    };
-  }
-  if (state.type === 'kick') {
-    return {
-      title: `移出成员「${state.member.deviceName}」？`,
-      message: (
-        <>
-          确定要把「{state.member.deviceName}」从网络「{state.networkName}」中移出吗？对方将立即断开与本网络的连接。
-        </>
-      ),
-      detail: '移出成员只会吊销该设备的访问权限，邀请码不会因此失效；如需阻止旧邀请码继续加入，请随后更换邀请码。',
-      confirmLabel: '移出成员',
-      tone: 'danger',
-      icon: <UserMinus size={20} />,
-    };
-  }
-  return {
-    title: '删除端口映射？',
-    message: (
-      <>
-        将删除「{state.networkName}」中的映射「{state.service.name}」（{state.service.protocol.toUpperCase()} 对外 :
-        {state.service.externalPort}）。
-      </>
-    ),
-    detail: `删除后，成员将无法再通过回环地址 ${state.loopbackIp}:${state.service.externalPort} 访问该服务，已有连接会被关闭。`,
-    confirmLabel: '删除映射',
-    tone: 'danger',
-    icon: <Trash2 size={20} />,
-  };
-}
-
-/** 网络 / 隧道主页：概览、筛选、网络卡片列表与所有网络相关的弹窗。 */
+/** 网络 / 隧道主页：概览、按“我创建的 / 我加入的”筛选、v0.2 网络卡片（隧道 / 成员 / 邀请码）。 */
 export function NetworksPage() {
-  const { boot, refresh, toast, nowMs } = useApp();
+  const { boot, refresh, toast } = useApp();
   const networks = boot.networks;
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [addServiceNetworkId, setAddServiceNetworkId] = useState<string | null>(null);
-  const [pendingToggles, setPendingToggles] = useState<Record<string, { enabled: boolean } | undefined>>({});
-  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const stats = useMemo(() => {
-    const running = networks.filter((n) => n.status === 'running').length;
-    const hostNetworks = networks.filter((n) => n.role === 'host');
-    const hostServices = hostNetworks.reduce((sum, n) => sum + n.services.length, 0);
-    const onlineMembers = hostNetworks.reduce((sum, n) => sum + n.members.filter((m) => m.online).length, 0);
-    const totalMembers = hostNetworks.reduce((sum, n) => sum + n.members.length, 0);
-    return { running, hostServices, onlineMembers, totalMembers };
+    const online = networks.filter((n) => n.status === 'online').length;
+    const mine = networks.reduce((sum, n) => sum + myTunnelCount(n), 0);
+    const tunnels = networks.reduce((sum, n) => sum + n.tunnels.length, 0);
+    let onlineIdentities = 0;
+    let totalIdentities = 0;
+    for (const n of networks) {
+      totalIdentities += 1 + n.members.length;
+      onlineIdentities += (n.host.online ? 1 : 0) + n.members.filter((m) => m.online).length;
+    }
+    return { online, mine, tunnels, onlineIdentities, totalIdentities };
   }, [networks]);
 
   const counts = useMemo(
     () => ({
       all: networks.length,
-      host: networks.filter((n) => n.role === 'host').length,
-      member: networks.filter((n) => n.role === 'member').length,
+      host: networks.filter((n) => n.role === ROLE_HOST).length,
+      joined: networks.filter((n) => n.role !== ROLE_HOST).length,
     }),
     [networks],
   );
 
   const filtered = useMemo(
-    () => (roleFilter === 'all' ? networks : networks.filter((n) => n.role === roleFilter)),
+    () =>
+      roleFilter === 'all'
+        ? networks
+        : roleFilter === 'host'
+          ? networks.filter((n) => n.role === ROLE_HOST)
+          : networks.filter((n) => n.role !== ROLE_HOST),
     [networks, roleFilter],
   );
-
-  const addServiceNetwork = addServiceNetworkId
-    ? networks.find((n) => n.id === addServiceNetworkId) ?? null
-    : null;
 
   const revealNetwork = (networkId: string) => {
     setRoleFilter('all');
@@ -147,81 +75,15 @@ export function NetworksPage() {
     }, 180);
   };
 
-  const handleToggle = async (network: Network) => {
-    if (pendingToggles[network.id]) return;
-    const next = !network.enabled;
-    setPendingToggles((prev) => ({ ...prev, [network.id]: { enabled: next } }));
-    try {
-      const updated = await bridge.setNetworkEnabled({ networkId: network.id, enabled: next });
-      await refresh();
-      if (next) {
-        if (updated.status === 'running') {
-          toast(
-            'success',
-            network.role === 'host'
-              ? `已开启「${network.name}」，房间在线`
-              : `已开启「${network.name}」，回环转发已启动`,
-          );
-        } else {
-          toast('info', `已开启「${network.name}」，正在连接中继服务器…`);
-        }
-      } else {
-        toast(
-          'success',
-          network.role === 'host' ? `已停止「${network.name}」，房间已关闭` : `已停止「${network.name}」，回环转发已关闭`,
-        );
-      }
-    } catch (err) {
-      toast('error', errorMessage(err));
-      await refresh();
-    } finally {
-      setPendingToggles((prev) => {
-        const copy = { ...prev };
-        delete copy[network.id];
-        return copy;
-      });
-    }
+  const handleReload = async () => {
+    await refresh();
+    toast('info', '已刷新网络状态快照');
   };
 
-  const handleConfirm = async () => {
-    if (!confirmState || confirmBusy) return;
-    setConfirmBusy(true);
-    try {
-      if (confirmState.type === 'invite') {
-        await bridge.generateInvite({ networkId: confirmState.networkId, ttl: confirmState.ttl });
-        await refresh();
-        toast(
-          'success',
-          confirmState.sameTtl
-            ? '邀请码已更换，旧邀请码已失效'
-            : `邀请码有效期已改为「${ttlLabel(confirmState.ttl)}」，新邀请码已生效`,
-        );
-      } else if (confirmState.type === 'kick') {
-        await bridge.kickMember({ networkId: confirmState.networkId, memberId: confirmState.member.id });
-        await refresh();
-        toast('success', `已将「${confirmState.member.deviceName}」移出网络，邀请码仍然有效`);
-      } else {
-        await bridge.removeService({
-          networkId: confirmState.networkId,
-          serviceId: confirmState.service.id,
-        });
-        await refresh();
-        toast('success', `已删除端口映射「${confirmState.service.name}」`);
-      }
-      setConfirmState(null);
-    } catch (err) {
-      toast('error', errorMessage(err));
-      setConfirmState(null);
-    } finally {
-      setConfirmBusy(false);
-    }
-  };
-
-  const confirmContent = confirmState ? buildConfirmContent(confirmState) : null;
   const filterTabs: Array<{ key: RoleFilter; label: string; icon: ReactNode; count: number }> = [
     { key: 'all', label: '全部', icon: <Waypoints size={14} />, count: counts.all },
     { key: 'host', label: '我创建的', icon: <Crown size={14} />, count: counts.host },
-    { key: 'member', label: '我加入的', icon: <Users size={14} />, count: counts.member },
+    { key: 'joined', label: '我加入的', icon: <Users size={14} />, count: counts.joined },
   ];
 
   return (
@@ -230,10 +92,13 @@ export function NetworksPage() {
         <div className="page-header__text">
           <h1 className="page-header__title">网络与隧道</h1>
           <p className="page-header__subtitle">
-            创建房间、映射本机端口，或导入好友的邀请码，和朋友直接联机。
+            创建持久化网络、管理成员与邀请码，或导入好友的 GLI2 邀请码以访客身份加入联机。
           </p>
         </div>
         <div className="page-header__actions">
+          <Button variant="ghost" icon={<Activity size={16} />} onClick={() => void handleReload()}>
+            刷新状态
+          </Button>
           <Button variant="secondary" icon={<Download size={16} />} onClick={() => setImportOpen(true)}>
             导入邀请码
           </Button>
@@ -251,17 +116,17 @@ export function NetworksPage() {
             <Activity size={20} />
           </div>
           <div className="stat-card__body">
-            <div className="stat-card__label">运行中的网络</div>
+            <div className="stat-card__label">在线网络</div>
             <div className="stat-card__value">
-              {stats.running}
+              {stats.online}
               <span className="stat-card__unit">/ {networks.length}</span>
             </div>
             <div className="stat-card__sub">
               {networks.length === 0
                 ? '还没有网络'
-                : stats.running === networks.length
-                  ? '全部在线'
-                  : `${networks.length - stats.running} 个未运行`}
+                : stats.online === networks.length
+                  ? '全部已连接'
+                  : `${networks.length - stats.online} 个未连接`}
             </div>
           </div>
         </div>
@@ -271,9 +136,9 @@ export function NetworksPage() {
             <Cable size={20} />
           </div>
           <div className="stat-card__body">
-            <div className="stat-card__label">端口映射</div>
-            <div className="stat-card__value">{stats.hostServices}</div>
-            <div className="stat-card__sub">由我创建的网络声明</div>
+            <div className="stat-card__label">我创建的隧道</div>
+            <div className="stat-card__value">{stats.mine}</div>
+            <div className="stat-card__sub">全部网络共 {stats.tunnels} 条 · 玩家每人最多 2 条</div>
           </div>
         </div>
 
@@ -282,12 +147,12 @@ export function NetworksPage() {
             <Users size={20} />
           </div>
           <div className="stat-card__body">
-            <div className="stat-card__label">在线成员</div>
+            <div className="stat-card__label">在线身份</div>
             <div className="stat-card__value">
-              {stats.onlineMembers}
-              <span className="stat-card__unit">/ {stats.totalMembers}</span>
+              {stats.onlineIdentities}
+              <span className="stat-card__unit">/ {stats.totalIdentities}</span>
             </div>
-            <div className="stat-card__sub">房主网络中的设备</div>
+            <div className="stat-card__sub">房主与成员（含离线成员）</div>
           </div>
         </div>
 
@@ -298,7 +163,7 @@ export function NetworksPage() {
           <div className="stat-card__body">
             <div className="stat-card__label">回环映射网段</div>
             <div className="stat-card__value stat-card__value--mono">{boot.limits.loopbackCidr}</div>
-            <div className="stat-card__sub">一网络一地址 · 多网络隔离</div>
+            <div className="stat-card__sub">一网络一地址 · 自有隧道不经中继</div>
           </div>
         </div>
       </section>
@@ -308,7 +173,7 @@ export function NetworksPage() {
           <h2>我的网络</h2>
           <span className="count-chip">{networks.length}</span>
         </div>
-        <div className="filter-tabs" role="group" aria-label="按角色筛选网络">
+        <div className="filter-tabs" role="group" aria-label="按身份筛选网络">
           {filterTabs.map((tab) => {
             const active = roleFilter === tab.key;
             return (
@@ -336,7 +201,7 @@ export function NetworksPage() {
             variant="page"
             icon={<Waypoints size={30} />}
             title="还没有任何网络"
-            description="创建一个房主网络并分享邀请码，或者导入好友发来的邀请码加入他们的房间。"
+            description="创建一个房主网络并分享邀请码，或者导入好友发来的 GLI2 邀请码加入他们的房间（加入后为访客）。"
             action={
               <div className="empty-state__actions">
                 <Button variant="secondary" icon={<Download size={16} />} onClick={() => setImportOpen(true)}>
@@ -355,8 +220,8 @@ export function NetworksPage() {
             title={roleFilter === 'host' ? '你还没有创建过网络' : '你还没有加入任何网络'}
             description={
               roleFilter === 'host'
-                ? '用已保存的中继服务器创建一个网络，添加端口映射后即可邀请好友加入。'
-                : '向好友索取邀请码，导入后会自动配置回环连接地址。'
+                ? '用已固定指纹的中继服务器创建一个持久化网络，添加隧道后即可邀请好友加入。'
+                : '向好友索取 GLI2 邀请码，导入后会自动获得回环连接地址；加入身份一律为访客。'
             }
             action={
               <div className="empty-state__actions">
@@ -378,73 +243,19 @@ export function NetworksPage() {
         )
       ) : (
         <div className="network-list">
-          {filtered.map((network) => (
-            <NetworkCard
-              key={network.id}
-              network={network}
-              limits={boot.limits}
-              nowMs={nowMs}
-              pending={pendingToggles[network.id]}
-              onToggle={handleToggle}
-              onAddService={(n) => setAddServiceNetworkId(n.id)}
-              onRemoveService={(n, service) =>
-                setConfirmState({
-                  type: 'removeService',
-                  networkId: n.id,
-                  networkName: n.name,
-                  service,
-                  loopbackIp: n.loopbackIp,
-                })
-              }
-              onRequestInviteChange={(n, ttl) =>
-                setConfirmState({
-                  type: 'invite',
-                  networkId: n.id,
-                  networkName: n.name,
-                  ttl,
-                  sameTtl: !n.invite || n.invite.ttl === ttl,
-                })
-              }
-              onKick={(n, member) =>
-                setConfirmState({
-                  type: 'kick',
-                  networkId: n.id,
-                  networkName: n.name,
-                  member,
-                })
-              }
-            />
+          {filtered.map((network: Network) => (
+            <div key={network.id} id={`network-${network.id}`}>
+              <NetworkCard network={network} limits={boot.limits} />
+            </div>
           ))}
         </div>
       )}
 
       {createOpen ? (
-        <CreateNetworkModal onClose={() => setCreateOpen(false)} onCreated={(n) => revealNetwork(n.id)} />
+        <CreateNetworkModal onClose={() => setCreateOpen(false)} onCreated={(network) => revealNetwork(network.id)} />
       ) : null}
       {importOpen ? (
-        <ImportInviteModal onClose={() => setImportOpen(false)} onImported={(n) => revealNetwork(n.id)} />
-      ) : null}
-      {addServiceNetwork ? (
-        <AddServiceModal
-          network={addServiceNetwork}
-          onClose={() => setAddServiceNetworkId(null)}
-          onAdded={() => revealNetwork(addServiceNetwork.id)}
-        />
-      ) : null}
-      {confirmState && confirmContent ? (
-        <ConfirmDialog
-          title={confirmContent.title}
-          message={confirmContent.message}
-          detail={confirmContent.detail}
-          confirmLabel={confirmContent.confirmLabel}
-          tone={confirmContent.tone}
-          icon={confirmContent.icon}
-          busy={confirmBusy}
-          onConfirm={handleConfirm}
-          onCancel={() => {
-            if (!confirmBusy) setConfirmState(null);
-          }}
-        />
+        <ImportInviteModal onClose={() => setImportOpen(false)} onImported={(network) => revealNetwork(network.id)} />
       ) : null}
     </div>
   );

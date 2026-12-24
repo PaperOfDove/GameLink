@@ -235,13 +235,13 @@ func TestAuthFailureRateLimits(t *testing.T) {
 			cfg.RateLimits.JoinAttemptsPerMinutePerIP = 3
 			cfg.RateLimits.AuthFailuresPerMinutePerIP = 10
 		})
-		fx := setupRoom(t, env, "rate-room")
+		fx := setupNetwork(t, env, "rate-network")
 		wrongKey, _ := protocol.NewInviteKey()
-		id := newMemberIdentity(t, "m", wrongKey)
+		id := newMemberIdentity(t, "m", "rate-ip-member")
 		attempt := func(key protocol.InviteKey, want string, closeWant protocol.ConnErrorCode) *testClient {
 			c := env.dial(t)
 			c.hello()
-			callErr(t, c, protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: key, DevicePublicKey: id.pub, DeviceName: "m"}, want)
+			callErr(t, c, protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: key, DevicePublicKey: id.pub, FingerprintHash: id.fingerprint, DeviceName: "m"}, want)
 			c.waitClosed(closeWant, 3*time.Second)
 			return c
 		}
@@ -249,18 +249,18 @@ func TestAuthFailureRateLimits(t *testing.T) {
 		attempt(wrongKey, protocol.CodeInviteInvalid, protocol.ConnErrAuthFailed)
 		attempt(wrongKey, protocol.CodeInviteInvalid, protocol.ConnErrAuthFailed)
 		// 第 3 次：正确邀请密钥 → 成功加入。
-		good := newMemberIdentity(t, "good", fx.inviteKey)
+		good := newMemberIdentity(t, "good", "rate-ip-good")
 		ok := env.dial(t)
 		ok.hello()
-		data := callOK[protocol.MemberAuthData](t, ok, protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: fx.inviteKey, DevicePublicKey: good.pub, DeviceName: "good"})
+		data := callOK[protocol.MemberAuthData](t, ok, protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: fx.hostKey, DevicePublicKey: good.pub, FingerprintHash: good.fingerprint, DeviceName: "good"})
 		if data.MemberID.IsZero() {
 			t.Fatal("join should succeed on third attempt")
 		}
-		fx.host.waitRoomEvent(2 * time.Second)
+		fx.host.waitNetworkEvent(2 * time.Second)
 		// 第 4 次（同一分钟窗口）：即使凭有效邀请码也被 RATE_LIMITED。
 		c4 := env.dial(t)
 		c4.hello()
-		resp, err := c4.call(protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: fx.inviteKey, DevicePublicKey: id.pub, DeviceName: "m"})
+		resp, err := c4.call(protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: fx.hostKey, DevicePublicKey: id.pub, FingerprintHash: id.fingerprint, DeviceName: "m"})
 		if err != nil {
 			t.Fatalf("call: %v", err)
 		}
@@ -276,17 +276,17 @@ func TestAuthFailureRateLimits(t *testing.T) {
 			cfg.RateLimits.JoinAttemptsPerMinutePerIP = 100
 			cfg.RateLimits.ConnectionAttemptsPerSecondPerIP = 100
 		})
-		fx := setupRoom(t, env, "shared-room")
+		fx := setupNetwork(t, env, "shared-network")
 		// 一次房主认证失败用尽该 IP 的每分钟失败额度。
 		c := env.dial(t)
 		c.hello()
 		callErr(t, c, protocol.TypeHostAuth, &protocol.HostAuthRequest{Signature: protocol.Signature{9}}, protocol.CodeUnauthorized)
 		c.waitClosed(protocol.ConnErrAuthFailed, 3*time.Second)
 		// 此后同一 IP 的成员加入（即使凭据正确）也被限流。
-		id := newMemberIdentity(t, "m", fx.inviteKey)
+		id := newMemberIdentity(t, "m", "shared-ip-member")
 		c2 := env.dial(t)
 		c2.hello()
-		resp, err := c2.call(protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: fx.inviteKey, DevicePublicKey: id.pub, DeviceName: "m"})
+		resp, err := c2.call(protocol.TypeMemberJoin, &protocol.MemberJoinRequest{NetworkID: fx.networkID, InviteKey: fx.hostKey, DevicePublicKey: id.pub, FingerprintHash: id.fingerprint, DeviceName: "m"})
 		if err != nil {
 			t.Fatalf("call: %v", err)
 		}

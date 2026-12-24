@@ -21,7 +21,7 @@ func TestFrameWireLayout(t *testing.T) {
 		t.Fatalf("encoded frame = % x, want % x", raw, want)
 	}
 	// 长度字段为网络字节序 uint32。
-	big := Frame{Type: TypeServiceSet, Payload: make([]byte, 300)}
+	big := Frame{Type: TypeTunnelCreate, Payload: make([]byte, 300)}
 	raw, _ = EncodeFrame(big)
 	if got := binary.BigEndian.Uint32(raw[4:8]); got != 300 {
 		t.Fatalf("length field = %d, want 300", got)
@@ -35,9 +35,9 @@ func TestFrameRoundTrip(t *testing.T) {
 		max     int
 	}{
 		{TypeHello, []byte(`{"id":1}`), MaxPreAuthPayload},
-		{TypeRoomOpen, bytes.Repeat([]byte("a"), 100), MaxControlPayload},
+		{TypeNetworkCreate, bytes.Repeat([]byte("a"), 100), MaxControlPayload},
 		{TypePing, []byte{}, MaxPreAuthPayload},
-		{TypeRoomOpen, bytes.Repeat([]byte("z"), MaxControlPayload), MaxControlPayload},
+		{TypeNetworkCreate, bytes.Repeat([]byte("z"), MaxControlPayload), MaxControlPayload},
 	} {
 		raw, err := EncodeFrame(Frame{Type: tc.typ, Payload: tc.payload})
 		if err != nil {
@@ -60,13 +60,13 @@ func TestReadFrameTooLarge(t *testing.T) {
 	if !errors.Is(err, ErrFrameTooLarge) {
 		t.Fatalf("error = %v, want ErrFrameTooLarge", err)
 	}
-	// 超过协议硬上限：即使 maxPayload 传得更大也按硬上限拒绝。
-	huge := []byte{0x05, 0, 0, 0, 0, 1, 0x00, 0x01} // 65537
+	// 超过协议硬上限（1 MiB）：即使 maxPayload 传得更大也按硬上限拒绝。
+	huge := []byte{0x05, 0, 0, 0, 0, 0x10, 0x00, 0x01} // 1048577 = MaxControlPayload+1
 	_, err = ReadFrame(bytes.NewReader(huge), 1<<30)
 	if !errors.Is(err, ErrFrameTooLarge) {
 		t.Fatalf("error = %v, want ErrFrameTooLarge", err)
 	}
-	if _, err := EncodeFrame(Frame{Type: TypeRoomOpen, Payload: make([]byte, MaxControlPayload+1)}); !errors.Is(err, ErrFrameTooLarge) {
+	if _, err := EncodeFrame(Frame{Type: TypeNetworkCreate, Payload: make([]byte, MaxControlPayload+1)}); !errors.Is(err, ErrFrameTooLarge) {
 		t.Fatalf("EncodeFrame oversize error = %v, want ErrFrameTooLarge", err)
 	}
 }
@@ -115,7 +115,7 @@ func TestFrameWriterConcurrent(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < perWriter; i++ {
 				payload := []byte(strings.Repeat(string(rune('a'+w)), i+1))
-				if err := fw.WriteFrame(Frame{Type: TypeRoomOpen, Payload: payload}); err != nil {
+				if err := fw.WriteFrame(Frame{Type: TypeNetworkCreate, Payload: payload}); err != nil {
 					t.Errorf("write: %v", err)
 					return
 				}

@@ -16,12 +16,18 @@ import (
 )
 
 func TestCLIUsageVersionHelp(t *testing.T) {
+	if version != "0.2.0" || defaultVersion != "0.2.0" {
+		t.Fatalf("server version = %q (default %q), want 0.2.0", version, defaultVersion)
+	}
 	var out, errOut bytes.Buffer
 	if code := run([]string{"version"}, &out, &errOut); code != 0 {
 		t.Fatalf("version exit code = %d", code)
 	}
 	if !strings.Contains(out.String(), "gamelink-server "+version) {
 		t.Fatalf("version output = %q", out.String())
+	}
+	if !strings.Contains(out.String(), "0.2.0") || !strings.Contains(out.String(), "protocol v2") {
+		t.Fatalf("version output should report 0.2.0 and protocol v2: %q", out.String())
 	}
 	out.Reset()
 	errOut.Reset()

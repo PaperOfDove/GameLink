@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, LoaderCircle, RotateCcw } from 'lucide-react';
 import { bridge } from './api';
-import type { Bootstrap, DesktopBridge, PageKey } from './api/types';
+import type { Bootstrap, DesktopBridge, DesktopEvent, PageKey } from './api/types';
 import { AppContext, type AppContextValue, type ToastItem, type ToastKind } from './app/context';
 import { Button } from './components/Button';
+import { CloseBehaviorDialog } from './components/CloseBehaviorDialog';
 import { BrandMark, Sakura } from './components/Logo';
 import { Sidebar } from './components/Sidebar';
 import { ToastStack } from './components/Toast';
@@ -25,7 +26,7 @@ export interface AppProps {
   bridge?: DesktopBridge;
 }
 
-/** 应用根组件：载入桥接数据、管理页面导航、全局通知与上下文。 */
+/** 应用根组件：载入桥接数据、管理页面导航、后端事件（托盘/关闭询问）、全局通知与上下文。 */
 export default function App({ bridge: bridgeOverride }: AppProps = {}) {
   const client = bridgeOverride ?? bridge;
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -35,9 +36,13 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingNetworkId, setPendingNetworkId] = useState<string | null>(null);
+  const [closeRequest, setCloseRequest] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const toastSeq = useRef(0);
   const toastTimers = useRef<Map<number, number>>(new Map());
+  const closeSeq = useRef(0);
+  const clientRef = useRef(client);
+  clientRef.current = client;
 
   const dismissToast = useCallback((id: number) => {
     const timer = toastTimers.current.get(id);
@@ -48,20 +53,17 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const toast = useCallback(
-    (kind: ToastKind, message: string, title?: string) => {
-      toastSeq.current += 1;
-      const id = toastSeq.current;
-      const item: ToastItem = { id, kind, message, title };
-      setToasts((prev) => [...prev.slice(-3), item]);
-      const timer = window.setTimeout(() => {
-        toastTimers.current.delete(id);
-        setToasts((prev) => prev.filter((entry) => entry.id !== id));
-      }, TOAST_DURATION[kind]);
-      toastTimers.current.set(id, timer);
-    },
-    [],
-  );
+  const toast = useCallback((kind: ToastKind, message: string, title?: string) => {
+    toastSeq.current += 1;
+    const id = toastSeq.current;
+    const item: ToastItem = { id, kind, message, title };
+    setToasts((prev) => [...prev.slice(-3), item]);
+    const timer = window.setTimeout(() => {
+      toastTimers.current.delete(id);
+      setToasts((prev) => prev.filter((entry) => entry.id !== id));
+    }, TOAST_DURATION[kind]);
+    toastTimers.current.set(id, timer);
+  }, []);
 
   useEffect(() => {
     const timers = toastTimers.current;
@@ -94,8 +96,37 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
     return () => window.clearInterval(timer);
   }, []);
 
-  // 真实模式下状态由后台会话与事件驱动：每 1.5 秒轮询一次快照（窗口重新获得焦点时立即刷新），
-  // 让成员上下线、重连状态与运行日志自动出现在界面上。浏览器预览/测试使用 TS Mock，不启用轮询。
+  // 订阅后端事件：托盘菜单动作后的状态刷新/提示，以及“每次询问”关闭偏好下的 X 关闭请求。
+  useEffect(() => {
+    const handleEvent = async (event: DesktopEvent) => {
+      if (event.type === 'close-requested') {
+        closeSeq.current += 1;
+        setCloseRequest(closeSeq.current);
+        return;
+      }
+      if (event.type === 'toast') {
+        toast(event.level, event.message);
+        return;
+      }
+      if (event.boot) {
+        setBoot(event.boot);
+        setNowMs(Date.now());
+      } else {
+        try {
+          const next = await clientRef.current.getBootstrap();
+          setBoot(next);
+          setNowMs(Date.now());
+        } catch {
+          /* 事件驱动的刷新失败不打扰用户；轮询/手动刷新会补偿 */
+        }
+      }
+      if (event.message) toast('info', event.message);
+    };
+    return client.subscribe((event) => void handleEvent(event));
+  }, [client, toast]);
+
+  // 真实模式下状态由后台会话与事件驱动：每 1.5 秒轮询一次快照（窗口重新获得焦点时立即刷新）。
+  // 浏览器预览/测试使用 TS Mock，不启用轮询。
   const bootMode = boot?.mode;
   useEffect(() => {
     if (bootMode !== 'live') return;
@@ -144,6 +175,7 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
   const value = useMemo<AppContextValue | null>(() => {
     if (!boot) return null;
     return {
+      bridge: client,
       boot,
       logs: boot.logs,
       mode: boot.mode,
@@ -158,7 +190,7 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
       pendingNetworkId,
       setPendingNetworkId,
     };
-  }, [boot, page, nowMs, refresh, replaceBoot, navigate, toast, dismissToast, toasts, pendingNetworkId]);
+  }, [client, boot, page, nowMs, refresh, replaceBoot, navigate, toast, dismissToast, toasts, pendingNetworkId]);
 
   if (!value) {
     return (
@@ -212,6 +244,16 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
           </div>
         </main>
         <ToastStack />
+        {closeRequest !== null ? (
+          <CloseBehaviorDialog
+            requestKey={closeRequest}
+            onResolved={() => {
+              setCloseRequest(null);
+              // 弹窗可能保存了“不再询问”的新偏好：立即刷新界面，使设置页单选项与后端状态一致。
+              void refresh();
+            }}
+          />
+        ) : null}
       </div>
     </AppContext.Provider>
   );

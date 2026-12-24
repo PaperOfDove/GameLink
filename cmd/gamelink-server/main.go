@@ -6,6 +6,10 @@
 //	gamelink-server run         加载配置并以 QUIC/TLS 1.3 单 UDP 端口运行中继服务
 //	gamelink-server healthcheck 以配置中的证书指纹固定 TLS 连接本机服务，HELLO+PING 探测健康
 //	gamelink-server version     输出版本
+//
+// v0.2.0（gamelink/2）：持久化网络（state_file v2，重启恢复；房主断线不关闭网络，仅显式删除）、
+// 四级角色、每成员独立邀请码、设备指纹绑定与永久拉黑、多所有者 TCP/UDP 中继。
+// 旧 v0.1.x 的 version=1 配置/状态文件不兼容，加载时会明确报错并拒绝启动，不迁移旧数据。
 package main
 
 import (
@@ -33,7 +37,9 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-var version = "0.1.1"
+const defaultVersion = "0.2.0"
+
+var version = defaultVersion
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -52,7 +58,7 @@ init 旗标：
   --cert PATH          证书 PEM 路径（默认 certs/server.crt.pem），原样写入配置
   --key PATH           PKCS#8 私钥 PEM 路径（默认 certs/server.key.pem），原样写入配置
   --state PATH         状态文件路径（默认 data/state.json），原样写入配置
-  --no-state           纯内存模式：配置不写 state_file（重启后房间/成员/墓碑丢失）
+  --no-state           纯内存模式：配置不写 state_file（重启后网络/成员/邀请/隧道丢失）
   --listen ADDR        QUIC/UDP 监听地址（默认 0.0.0.0:443）
   --server-name NAME   展示名（默认 "Game Link Relay"）
   --force              覆盖已存在的 config/cert/key（全量轮换；不触碰 state_file）
@@ -160,7 +166,7 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 
 func stateDisplay(path string) string {
 	if path == "" {
-		return "未启用（纯内存模式；重启后房间、成员与吊销墓碑丢失）"
+		return "未启用（纯内存模式；重启后网络、成员、邀请记录与隧道全部丢失）"
 	}
 	return path
 }

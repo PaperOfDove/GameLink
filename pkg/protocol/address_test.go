@@ -167,33 +167,33 @@ func TestValidName(t *testing.T) {
 	}
 }
 
-func TestServiceValidate(t *testing.T) {
-	base := Service{ServiceID: testServiceID(), Name: "Minecraft", Protocol: ProtocolTCP, LocalPort: 25565, ExternalPort: 25566}
-	if err := base.Validate(); err != nil {
-		t.Fatalf("valid service rejected: %v", err)
+func TestTunnelValidateParams(t *testing.T) {
+	base := Tunnel{ServiceID: testServiceID(), Name: "Minecraft", Protocol: ProtocolTCP, LocalPort: 25565, ExternalPort: 25566}
+	if err := base.ValidateParams(); err != nil {
+		t.Fatalf("valid tunnel rejected: %v", err)
 	}
 	udp := base
 	udp.Protocol = ProtocolUDP
-	if err := udp.Validate(); err != nil {
-		t.Fatalf("valid udp service rejected: %v", err)
+	if err := udp.ValidateParams(); err != nil {
+		t.Fatalf("valid udp tunnel rejected: %v", err)
 	}
-	mut := []func(*Service){
-		func(s *Service) { s.ServiceID = ServiceID{} },
-		func(s *Service) { s.Name = "" },
-		func(s *Service) { s.Name = " bad" },
-		func(s *Service) { s.Protocol = "TCP" },
-		func(s *Service) { s.Protocol = "icmp" },
-		func(s *Service) { s.LocalPort = 0 },
-		func(s *Service) { s.LocalPort = 65536 },
-		func(s *Service) { s.LocalPort = -1 },
-		func(s *Service) { s.ExternalPort = 0 },
-		func(s *Service) { s.ExternalPort = 65536 },
+	mut := []func(*Tunnel){
+		func(s *Tunnel) { s.ServiceID = ServiceID{} },
+		func(s *Tunnel) { s.Name = "" },
+		func(s *Tunnel) { s.Name = " bad" },
+		func(s *Tunnel) { s.Protocol = "TCP" },
+		func(s *Tunnel) { s.Protocol = "icmp" },
+		func(s *Tunnel) { s.LocalPort = 0 },
+		func(s *Tunnel) { s.LocalPort = 65536 },
+		func(s *Tunnel) { s.LocalPort = -1 },
+		func(s *Tunnel) { s.ExternalPort = 0 },
+		func(s *Tunnel) { s.ExternalPort = 65536 },
 	}
 	for i, m := range mut {
 		s := base
 		m(&s)
-		if err := s.Validate(); !errors.Is(err, ErrInvalidService) {
-			t.Errorf("case %d: error = %v, want ErrInvalidService", i, err)
+		if err := s.ValidateParams(); !errors.Is(err, ErrInvalidTunnel) {
+			t.Errorf("case %d: error = %v, want ErrInvalidTunnel", i, err)
 		}
 	}
 	if !ValidPort(1) || !ValidPort(65535) || ValidPort(0) || ValidPort(65536) {

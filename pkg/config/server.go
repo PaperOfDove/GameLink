@@ -1,12 +1,14 @@
-// Package config 定义 Game Link 服务端与客户端的共享配置模型、默认值与校验规则。
+// Package config 定义 Game Link v0.2（gamelink/2）服务端与客户端的共享配置模型、默认值与校验规则。
 //
 //   - ServerConfig：服务端持久化配置（gamelink-server init 生成，服务端进程加载）。
-//   - ClientConfig：客户端非敏感配置（网络档案、固定指纹、回环映射地址等）。
-//   - ClientSecrets：客户端敏感字段（建房密钥、邀请密钥、设备种子），必须交给密钥存储
+//   - ClientConfig：客户端非敏感配置（网络档案、固定指纹、回环映射地址、自建隧道登记等）。
+//   - ClientSecrets：客户端敏感字段（建房密钥、自己的邀请密钥、设备种子），必须交给密钥存储
 //     （Windows DPAPI；非 Windows 仅测试可回退内存/受限文件），不得写入普通配置文件。
-//   - RateLimits：服务端按 IP / 连接 / 房间限速的配置项。
+//   - RateLimits：服务端按 IP / 连接 / 网络限速的配置项。
+//   - ServerState（state.go）：state_file v2 持久化模型（网络/成员/角色/邀请记录/隧道/封禁指纹）。
 //
-// 配置版本号当前均为 1；新增可选字段属于向后兼容变更。
+// 配置版本号当前均为 2；v0.1.x（version=1）配置/状态不兼容，加载时明确拒绝，不迁移。
+// 新增可选字段属于向后兼容变更。
 package config
 
 import (
@@ -21,7 +23,8 @@ import (
 )
 
 // ConfigVersion 是配置文件格式版本（ServerConfig.Version / ClientConfig.Version）。
-const ConfigVersion = 1
+// gamelink/2 对应版本 2；v1 配置被 Validate 拒绝。
+const ConfigVersion = 2
 
 // RateLimits 是服务端限速参数。服务端应将其实现为令牌桶/滑动窗口；
 // 具体算法由服务端决定，但不得低于配置允许的速率。
@@ -36,17 +39,17 @@ type RateLimits struct {
 	JoinAttemptsPerMinutePerIP int `json:"join_attempts_per_minute_per_ip"`
 	// ControlRequestsPerSecondPerConn 是单连接每秒控制请求上限。
 	ControlRequestsPerSecondPerConn int `json:"control_requests_per_second_per_conn"`
-	// RelayOpensPerSecondPerConn 是单连接每秒新建 TCP 中继流上限。
+	// RelayOpensPerSecondPerConn 是单连接每秒新建 TCP 中继流上限（房主/成员作为请求者同一规则）。
 	RelayOpensPerSecondPerConn int `json:"relay_opens_per_second_per_conn"`
 	// DatagramsPerSecondPerConn 是单连接每秒中继数据报上限（双向合并计算）。
 	DatagramsPerSecondPerConn int `json:"datagrams_per_second_per_conn"`
-	// DatagramsPerSecondPerRoom 是单房间每秒中继数据报上限。
-	DatagramsPerSecondPerRoom int `json:"datagrams_per_second_per_room"`
-	// RelayBytesPerSecondPerRoom 是单房间每秒中继字节数上限（TCP 与 UDP 合计）。
-	RelayBytesPerSecondPerRoom int64 `json:"relay_bytes_per_second_per_room"`
+	// DatagramsPerSecondPerNetwork 是单网络每秒中继数据报上限（所有请求者/所有者合计）。
+	DatagramsPerSecondPerNetwork int `json:"datagrams_per_second_per_network"`
+	// RelayBytesPerSecondPerNetwork 是单网络每秒中继字节数上限（TCP 与 UDP 合计）。
+	RelayBytesPerSecondPerNetwork int64 `json:"relay_bytes_per_second_per_network"`
 }
 
-// DefaultRateLimits 返回默认限速配置。
+// DefaultRateLimits 返回默认限速配置（数值沿用 v0.1 默认；room→network 范围语义）。
 func DefaultRateLimits() RateLimits {
 	return RateLimits{
 		MaxConnectionsPerIP:              32,
@@ -56,8 +59,8 @@ func DefaultRateLimits() RateLimits {
 		ControlRequestsPerSecondPerConn:  50,
 		RelayOpensPerSecondPerConn:       50,
 		DatagramsPerSecondPerConn:        1000,
-		DatagramsPerSecondPerRoom:        5000,
-		RelayBytesPerSecondPerRoom:       32 << 20, // 32 MiB/s
+		DatagramsPerSecondPerNetwork:     5000,
+		RelayBytesPerSecondPerNetwork:    32 << 20, // 32 MiB/s
 	}
 }
 
@@ -77,7 +80,7 @@ func (r RateLimits) Normalize() (RateLimits, error) {
 		{"control_requests_per_second_per_conn", &out.ControlRequestsPerSecondPerConn, d.ControlRequestsPerSecondPerConn},
 		{"relay_opens_per_second_per_conn", &out.RelayOpensPerSecondPerConn, d.RelayOpensPerSecondPerConn},
 		{"datagrams_per_second_per_conn", &out.DatagramsPerSecondPerConn, d.DatagramsPerSecondPerConn},
-		{"datagrams_per_second_per_room", &out.DatagramsPerSecondPerRoom, d.DatagramsPerSecondPerRoom},
+		{"datagrams_per_second_per_network", &out.DatagramsPerSecondPerNetwork, d.DatagramsPerSecondPerNetwork},
 	}
 	for _, f := range intFields {
 		if *f.val == 0 {
@@ -88,8 +91,8 @@ func (r RateLimits) Normalize() (RateLimits, error) {
 			return RateLimits{}, fmt.Errorf("config: rate_limits.%s must not be negative", f.name)
 		}
 	}
-	if out.RelayBytesPerSecondPerRoom == 0 {
-		out.RelayBytesPerSecondPerRoom = d.RelayBytesPerSecondPerRoom
+	if out.RelayBytesPerSecondPerNetwork == 0 {
+		out.RelayBytesPerSecondPerNetwork = d.RelayBytesPerSecondPerNetwork
 	}
 	if err := out.Validate(); err != nil {
 		return RateLimits{}, err
@@ -110,8 +113,8 @@ func (r RateLimits) Validate() error {
 		{"control_requests_per_second_per_conn", int64(r.ControlRequestsPerSecondPerConn)},
 		{"relay_opens_per_second_per_conn", int64(r.RelayOpensPerSecondPerConn)},
 		{"datagrams_per_second_per_conn", int64(r.DatagramsPerSecondPerConn)},
-		{"datagrams_per_second_per_room", int64(r.DatagramsPerSecondPerRoom)},
-		{"relay_bytes_per_second_per_room", r.RelayBytesPerSecondPerRoom},
+		{"datagrams_per_second_per_network", int64(r.DatagramsPerSecondPerNetwork)},
+		{"relay_bytes_per_second_per_network", r.RelayBytesPerSecondPerNetwork},
 	}
 	for _, f := range fields {
 		if f.val < 1 {
@@ -121,7 +124,7 @@ func (r RateLimits) Validate() error {
 	return nil
 }
 
-// ServerConfig 是服务端持久化配置模型（JSON）。
+// ServerConfig 是服务端持久化配置模型（JSON，version=2）。
 //
 // init 流程由服务端命令实现：生成建房密钥（明文只打印一次）、派生房主公钥、
 // 生成自签名 Ed25519 证书并写入 CertFile/KeyFile，再写出本配置。
@@ -137,7 +140,8 @@ type ServerConfig struct {
 	KeyFile  string `json:"key_file"`
 	// HostPublicKey 是由建房密钥派生的 Ed25519 公钥；服务端不保存建房密钥明文。
 	HostPublicKey protocol.PublicKey `json:"host_public_key"`
-	// StateFile 是可选的房间/成员/邀请状态持久化文件路径；为空表示仅内存（重启后依赖房主重连恢复）。
+	// StateFile 是 v2 状态持久化文件路径（见 state.go）。生产必须设置：持久化网络、成员、角色、
+	// 邀请记录哈希、隧道、锁、配额与封禁指纹，服务重启后恢复；为空表示仅内存（测试/临时，重启丢失全部网络）。
 	StateFile string `json:"state_file,omitempty"`
 	// MaxConnections 是服务端全局并发 QUIC 连接数上限（默认 256）；超出时以 ConnErrServerBusy 拒绝新连接。
 	MaxConnections int `json:"max_connections"`
@@ -191,7 +195,7 @@ func (c *ServerConfig) ApplyDefaults() error {
 // Validate 校验服务端配置的完整性与合法性（应先 ApplyDefaults）。
 func (c ServerConfig) Validate() error {
 	if c.Version != ConfigVersion {
-		return fmt.Errorf("config: unsupported server config version %d", c.Version)
+		return fmt.Errorf("config: unsupported server config version %d (gamelink/2 requires version %d; v0.1.x config is not compatible, re-run init)", c.Version, ConfigVersion)
 	}
 	if err := validateListenAddress(c.Listen); err != nil {
 		return fmt.Errorf("config: listen: %w", err)

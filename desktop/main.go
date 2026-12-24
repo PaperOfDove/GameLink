@@ -7,6 +7,11 @@
 // 唯一的生产后端是 LiveBackend：它调用 client.Manager 连接真实中继服务端，敏感凭据经
 // Windows DPAPI 加密保存。浏览器 `npm run dev` 预览使用的 TS Mock 适配器仅位于前端开发侧，
 // 不参与本 exe 的运行路径。
+//
+// 桌面壳层（v0.2）：
+//   - OnBeforeClose 拦截主窗口关闭并按“关闭主窗口时”偏好处理：每次询问（弹询问框）/ 最小化到托盘（隐藏窗口，
+//     后台保持运行）/ 直接退出（放行关闭并触发 OnShutdown → Manager.Close）；OS 关机/注销通知一律放行；
+//   - 原生 Windows 系统托盘见 tray_windows.go（energye/systray，纯 Go Win32 实现，随单 exe 分发，无额外运行时）。
 package main
 
 import (
@@ -38,6 +43,7 @@ func main() {
 		BackgroundColour:         &options.RGBA{R: 12, G: 9, B: 20, A: 255},
 		OnStartup:                app.startup,
 		OnShutdown:               app.shutdown,
+		OnBeforeClose:            app.OnBeforeClose,
 		Bind:                     []interface{}{app},
 		EnableDefaultContextMenu: false,
 		Windows: &windows.Options{

@@ -32,32 +32,41 @@ func TestFixedHexJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inviteID, err := NewInviteID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fpHash := HashDeviceFingerprint("test-guid", "00112233-4455-6677-8899-aabbccddeeff")
 	fp := FingerprintFromCertDER([]byte("test-certificate-der"))
 	pub := seed.PublicKey()
 
 	type bundle struct {
-		NetworkID   NetworkID     `json:"network_id"`
-		MemberID    MemberID      `json:"member_id"`
-		ServiceID   ServiceID     `json:"service_id"`
-		Fingerprint Fingerprint   `json:"fingerprint"`
-		InviteKey   InviteKey     `json:"invite_key"`
-		KeyHash     InviteKeyHash `json:"key_hash"`
-		Nonce       Nonce         `json:"nonce"`
-		PublicKey   PublicKey     `json:"public_key"`
-		Signature   Signature     `json:"signature"`
-		Seed        DeviceSeed    `json:"seed"`
+		NetworkID       NetworkID             `json:"network_id"`
+		MemberID        MemberID              `json:"member_id"`
+		InviteID        InviteID              `json:"invite_id"`
+		ServiceID       ServiceID             `json:"service_id"`
+		Fingerprint     Fingerprint           `json:"fingerprint"`
+		FingerprintHash DeviceFingerprintHash `json:"fingerprint_hash"`
+		InviteKey       InviteKey             `json:"invite_key"`
+		KeyHash         InviteKeyHash         `json:"key_hash"`
+		Nonce           Nonce                 `json:"nonce"`
+		PublicKey       PublicKey             `json:"public_key"`
+		Signature       Signature             `json:"signature"`
+		Seed            DeviceSeed            `json:"seed"`
 	}
 	in := bundle{
-		NetworkID:   netID,
-		MemberID:    memberID,
-		ServiceID:   svcID,
-		Fingerprint: fp,
-		InviteKey:   inviteKey,
-		KeyHash:     inviteKey.Hash(),
-		Nonce:       nonce,
-		PublicKey:   pub,
-		Signature:   Signature{1, 2, 3},
-		Seed:        seed,
+		NetworkID:       netID,
+		MemberID:        memberID,
+		InviteID:        inviteID,
+		ServiceID:       svcID,
+		Fingerprint:     fp,
+		FingerprintHash: fpHash,
+		InviteKey:       inviteKey,
+		KeyHash:         inviteKey.Hash(),
+		Nonce:           nonce,
+		PublicKey:       pub,
+		Signature:       Signature{1, 2, 3},
+		Seed:            seed,
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
@@ -69,16 +78,18 @@ func TestFixedHexJSONRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLens := map[string]int{
-		"network_id":  32,
-		"member_id":   32,
-		"service_id":  16,
-		"fingerprint": 64,
-		"invite_key":  64,
-		"key_hash":    64,
-		"nonce":       64,
-		"public_key":  64,
-		"signature":   128,
-		"seed":        64,
+		"network_id":       32,
+		"member_id":        32,
+		"invite_id":        32,
+		"service_id":       16,
+		"fingerprint":      64,
+		"fingerprint_hash": 64,
+		"invite_key":       64,
+		"key_hash":         64,
+		"nonce":            64,
+		"public_key":       64,
+		"signature":        128,
+		"seed":             64,
 	}
 	for k, wantLen := range wantLens {
 		s, ok := generic[k].(string)
@@ -100,8 +111,8 @@ func TestFixedHexJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.NetworkID != in.NetworkID || out.MemberID != in.MemberID || out.ServiceID != in.ServiceID ||
-		out.Fingerprint != in.Fingerprint || out.InviteKey != in.InviteKey || out.KeyHash != in.KeyHash ||
+	if out.NetworkID != in.NetworkID || out.MemberID != in.MemberID || out.InviteID != in.InviteID || out.ServiceID != in.ServiceID ||
+		out.Fingerprint != in.Fingerprint || out.FingerprintHash != in.FingerprintHash || out.InviteKey != in.InviteKey || out.KeyHash != in.KeyHash ||
 		out.Nonce != in.Nonce || out.PublicKey != in.PublicKey || out.Signature != in.Signature || out.Seed != in.Seed {
 		t.Fatalf("JSON round trip mismatch")
 	}
@@ -134,6 +145,7 @@ func TestFixedHexParsing(t *testing.T) {
 		t.Fatalf("IsZero wrong")
 	}
 	if !(MemberID{}).IsZero() || !(ServiceID{}).IsZero() || !(Fingerprint{}).IsZero() ||
+		!(InviteID{}).IsZero() || !(DeviceFingerprintHash{}).IsZero() ||
 		!(InviteKey{}).IsZero() || !(InviteKeyHash{}).IsZero() || !(Nonce{}).IsZero() ||
 		!(PublicKey{}).IsZero() || !(Signature{}).IsZero() || !(DeviceSeed{}).IsZero() {
 		t.Fatalf("zero value IsZero wrong")
@@ -146,6 +158,12 @@ func TestFixedHexParsing(t *testing.T) {
 	}
 	if _, err := ParseMemberID(strings.Repeat("cd", 16)); err != nil {
 		t.Fatalf("ParseMemberID valid: %v", err)
+	}
+	if _, err := ParseInviteID(strings.Repeat("ab", 16)); err != nil {
+		t.Fatalf("ParseInviteID valid: %v", err)
+	}
+	if _, err := ParseDeviceFingerprintHash(strings.Repeat("cd", 32)); err != nil {
+		t.Fatalf("ParseDeviceFingerprintHash valid: %v", err)
 	}
 	if _, err := ParseInviteKey(strings.Repeat("ef", 32)); err != nil {
 		t.Fatalf("ParseInviteKey valid: %v", err)

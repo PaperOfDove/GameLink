@@ -3,28 +3,49 @@ package protocol
 import "fmt"
 
 // API 错误码：出现在响应 JSON 的 error.code 字段中。
+// 客户端必须依据 code 做逻辑判断，message 仅供展示/日志。
 const (
-	CodeBadRequest           = "BAD_REQUEST"           // 载荷校验失败（字段缺失、名称非法、端口越界、零 ID 等）
+	// 通用。
+	CodeBadRequest           = "BAD_REQUEST"           // 载荷校验失败（缺字段、非法名称/昵称/端口/协议/角色值、零 ID 等）
 	CodeUnsupportedVersion   = "UNSUPPORTED_VERSION"   // HELLO 协议版本不受支持
-	CodeUnauthorized         = "UNAUTHORIZED"          // HOST_AUTH 签名验证失败
-	CodeForbidden            = "FORBIDDEN"             // 角色无权执行该请求（如成员尝试管理房间）
+	CodeUnauthorized         = "UNAUTHORIZED"          // HOST_AUTH 或 MEMBER_RESUME 签名验证失败
+	CodeForbidden            = "FORBIDDEN"             // 当前角色/身份/所有权/可见范围无权执行该请求
 	CodeNotAuthenticated     = "NOT_AUTHENTICATED"     // 尚未完成认证
 	CodeAlreadyAuthenticated = "ALREADY_AUTHENTICATED" // 本连接已完成认证，不能再次认证
 	CodeRateLimited          = "RATE_LIMITED"          // 触发限流；可带 retry_after_ms
 	CodeServerBusy           = "SERVER_BUSY"           // 服务端资源耗尽，稍后重试
-	CodeInviteInvalid        = "INVITE_INVALID"        // 邀请密钥与服务端登记的活动邀请码不匹配（含已被更换）
-	CodeInviteExpired        = "INVITE_EXPIRED"        // 邀请码已过期
-	CodeInviteExpiryInvalid  = "INVITE_EXPIRY_INVALID" // expires_at 非 0 且不晚于服务端当前时间
-	CodeRoomNotFound         = "ROOM_NOT_FOUND"        // 房间不存在或已关闭
-	CodeRoomLimit            = "ROOM_LIMIT"            // 达到服务端房间数量上限
-	CodeServiceNotFound      = "SERVICE_NOT_FOUND"     // 服务不存在
-	CodeServiceLimit         = "SERVICE_LIMIT"         // 达到房间服务数量上限
-	CodePortConflict         = "PORT_CONFLICT"         // 同协议对外端口已被房间内其他服务占用
-	CodeMemberNotFound       = "MEMBER_NOT_FOUND"      // 成员不存在、已被踢出或服务端状态已重置
-	CodeMemberLimit          = "MEMBER_LIMIT"          // 达到房间成员数量上限
-	CodeDeviceRevoked        = "DEVICE_REVOKED"        // 设备已被房主踢出；更换邀请码前拒绝恢复与重新加入
 	CodeUnsupportedMessage   = "UNSUPPORTED_MESSAGE"   // 未知请求类型
 	CodeInternal             = "INTERNAL"              // 服务端内部错误
+
+	// 持久化网络。
+	CodeNetworkNotFound = "NETWORK_NOT_FOUND" // 网络不存在，或房主会话未在本连接打开该网络
+	CodeNetworkExists   = "NETWORK_EXISTS"    // NETWORK_CREATE 使用的 network_id 已存在
+	CodeNetworkLimit    = "NETWORK_LIMIT"     // 达到服务端网络数量上限
+
+	// 成员与设备指纹。
+	CodeMemberNotFound      = "MEMBER_NOT_FOUND"     // 目标成员/成员身份不存在
+	CodeMemberLimit         = "MEMBER_LIMIT"         // 达到网络成员记录上限
+	CodeFingerprintInUse    = "FINGERPRINT_IN_USE"   // 同网络已有成员绑定该设备指纹哈希（含离线成员）
+	CodeFingerprintMismatch = "FINGERPRINT_MISMATCH" // MEMBER_RESUME 上报的指纹哈希与成员绑定值不一致
+	CodeDeviceBanned        = "DEVICE_BANNED"        // 设备指纹哈希在该网络被永久拉黑（被踢出）
+
+	// 邀请码。
+	CodeInviteInvalid    = "INVITE_INVALID"     // 邀请密钥哈希没有对应的 active 记录（未创建、已替换、已撤销、已失效或邀请者已无效）
+	CodeInviteExpired    = "INVITE_EXPIRED"     // 邀请记录有效但已过期（仅阻止新加入）
+	CodeInviteTTLInvalid = "INVITE_TTL_INVALID" // ttl_seconds 不属于当前角色允许的预设（玩家必须且只能 600）
+	CodeInviteConflict   = "INVITE_CONFLICT"    // key_hash 与该网络已有邀请记录冲突
+	CodeInviteNotFound   = "INVITE_NOT_FOUND"   // 指定的 invite_id 在该网络不存在
+	CodeInviteNotActive  = "INVITE_NOT_ACTIVE"  // 撤销目标记录已不是 active（被替换/撤销/失效/过期）
+
+	// 隧道。
+	CodeTunnelNotFound  = "TUNNEL_NOT_FOUND"  // 指定 service_id 的隧道不存在
+	CodeTunnelExists    = "TUNNEL_EXISTS"     // 该网络已存在相同 service_id 的隧道
+	CodeTunnelLimit     = "TUNNEL_LIMIT"      // 达到网络隧道总数上限（limits.max_tunnels_per_network）
+	CodePortConflict    = "PORT_CONFLICT"     // 同网络内 (protocol, external_port) 已被其他隧道占用
+	CodeQuotaExceeded   = "QUOTA_EXCEEDED"    // 玩家隧道配额（2 条）已满：创建超额或启用配额禁用的隧道
+	CodeTunnelLocked    = "TUNNEL_LOCKED"     // 所有者尝试启用被管理员/房主锁定的隧道
+	CodeTunnelNotLocked = "TUNNEL_NOT_LOCKED" // 解锁目标当前没有锁
+	CodeTunnelRetained  = "TUNNEL_RETAINED"   // 访客保留隧道仅可删除：不可启用或修改参数
 )
 
 // APIError 是控制响应中的结构化错误，同时实现 error 接口。
@@ -51,13 +72,13 @@ type ConnErrorCode uint64
 
 // 连接级应用错误码。
 const (
-	ConnErrProtocolError ConnErrorCode = 0x1001 // 帧格式非法、超限、消息顺序/角色违规
-	ConnErrAuthFailed    ConnErrorCode = 0x1002 // 认证失败
-	ConnErrKicked        ConnErrorCode = 0x1004 // 被房主踢出
-	ConnErrGoingAway     ConnErrorCode = 0x1005 // 服务端优雅停机
-	ConnErrRoomClosed    ConnErrorCode = 0x1006 // 房间已被房主关闭
-	ConnErrServerBusy    ConnErrorCode = 0x1007 // 服务端连接数已满
-	ConnErrRateLimited   ConnErrorCode = 0x1008 // 限流断开
+	ConnErrProtocolError  ConnErrorCode = 0x1001 // 帧格式非法、超限、消息顺序/角色违规
+	ConnErrAuthFailed     ConnErrorCode = 0x1002 // 认证失败或认证超时（随失败响应后关闭）
+	ConnErrKicked         ConnErrorCode = 0x1004 // 当前成员被踢出（权威信号）
+	ConnErrGoingAway      ConnErrorCode = 0x1005 // 服务端优雅停机，或会话/网络绑定被新连接接管
+	ConnErrNetworkDeleted ConnErrorCode = 0x1006 // 成员所在网络被房主显式删除
+	ConnErrServerBusy     ConnErrorCode = 0x1007 // 服务端连接数已满
+	ConnErrRateLimited    ConnErrorCode = 0x1008 // 限流断开（持续滥用）
 )
 
 // ConnErrorText 返回连接级错误码的可读说明。
@@ -71,8 +92,8 @@ func ConnErrorText(code ConnErrorCode) string {
 		return "KICKED"
 	case ConnErrGoingAway:
 		return "GOING_AWAY"
-	case ConnErrRoomClosed:
-		return "ROOM_CLOSED"
+	case ConnErrNetworkDeleted:
+		return "NETWORK_DELETED"
 	case ConnErrServerBusy:
 		return "SERVER_BUSY"
 	case ConnErrRateLimited:
@@ -88,14 +109,18 @@ type RelayErrorCode uint64
 
 // 中继流错误码。
 const (
-	RelayErrProtocolError      RelayErrorCode = 0x2001 // 流前导帧非法或角色/顺序违规
-	RelayErrServiceNotFound    RelayErrorCode = 0x2002 // 服务不存在或协议不匹配
-	RelayErrHostOffline        RelayErrorCode = 0x2003 // 房主不在线
-	RelayErrForbidden          RelayErrorCode = 0x2004 // 未认证或不属于该房间
-	RelayErrTooManyStreams     RelayErrorCode = 0x2005 // 达到并发 TCP 中继流上限
-	RelayErrRateLimited        RelayErrorCode = 0x2006 // 触发打开流限流
-	RelayErrLocalConnectFailed RelayErrorCode = 0x2007 // 房主连接本机 127.0.0.1:local_port 失败
-	RelayErrRoomClosed         RelayErrorCode = 0x2008 // 房间已关闭
+	RelayErrProtocolError      RelayErrorCode = 0x2001 // 流前导帧非法或协议字段非 tcp
+	RelayErrServiceNotFound    RelayErrorCode = 0x2002 // 隧道不存在、协议不匹配，或隧道被删除/参数变更使旧映射失效
+	RelayErrOwnerOffline       RelayErrorCode = 0x2003 // 隧道所有者不在线/未绑定网络（含房主离线时房主自有隧道）
+	RelayErrForbidden          RelayErrorCode = 0x2004 // 未认证、不属于该网络、角色不符，或请求自己拥有的隧道
+	RelayErrTooManyStreams     RelayErrorCode = 0x2005 // 请求者或所有者并发 TCP 中继流达到上限
+	RelayErrRateLimited        RelayErrorCode = 0x2006 // 新建中继流速率超限
+	RelayErrLocalConnectFailed RelayErrorCode = 0x2007 // 所有者连接本机 127.0.0.1:local_port 失败（所有者→服务端→请求者传播）
+	RelayErrNetworkDeleted     RelayErrorCode = 0x2008 // 网络已被房主删除
+	RelayErrTunnelDisabled     RelayErrorCode = 0x2009 // 隧道所有者已停用（enabled=false）
+	RelayErrTunnelLocked       RelayErrorCode = 0x200A // 隧道被管理员或房主锁定
+	RelayErrQuotaDisabled      RelayErrorCode = 0x200B // 隧道因玩家配额被强制禁用（quota_disabled）
+	RelayErrGuestRetained      RelayErrorCode = 0x200C // 隧道为访客保留状态（guest_retained），不可路由
 )
 
 // RelayErrorText 返回中继流错误码的可读说明。
@@ -105,8 +130,8 @@ func RelayErrorText(code RelayErrorCode) string {
 		return "PROTOCOL_ERROR"
 	case RelayErrServiceNotFound:
 		return "SERVICE_NOT_FOUND"
-	case RelayErrHostOffline:
-		return "HOST_OFFLINE"
+	case RelayErrOwnerOffline:
+		return "OWNER_OFFLINE"
 	case RelayErrForbidden:
 		return "FORBIDDEN"
 	case RelayErrTooManyStreams:
@@ -115,8 +140,16 @@ func RelayErrorText(code RelayErrorCode) string {
 		return "RATE_LIMITED"
 	case RelayErrLocalConnectFailed:
 		return "LOCAL_CONNECT_FAILED"
-	case RelayErrRoomClosed:
-		return "ROOM_CLOSED"
+	case RelayErrNetworkDeleted:
+		return "NETWORK_DELETED"
+	case RelayErrTunnelDisabled:
+		return "TUNNEL_DISABLED"
+	case RelayErrTunnelLocked:
+		return "TUNNEL_LOCKED"
+	case RelayErrQuotaDisabled:
+		return "QUOTA_DISABLED"
+	case RelayErrGuestRetained:
+		return "GUEST_RETAINED"
 	default:
 		return fmt.Sprintf("RELAY_ERROR_0x%X", uint64(code))
 	}

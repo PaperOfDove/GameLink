@@ -1,23 +1,23 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { bridge } from '../api';
 
-const ZBASE = 'ybndrfg8ejkmcpqxot1uwisza345h769';
-const VALID_HOST_KEY = `glhost_${`n${ZBASE.repeat(2)}`.slice(0, 52)}`;
+const HOST_NET = '周末开黑';
+const ADMIN_NET = '独立游戏测试间';
+const PLAYER_NET = '阿哲的泰拉瑞亚小屋';
+const GUEST_NET = '小周的星露谷牧场';
+const DEVICE = 'DESKTOP-7K3Q9M2';
 
-function card(name: string, role: 'host' | 'member'): HTMLElement {
-  const el = document.querySelector(`[data-testid="network-card-${name}"][data-role="${role}"]`);
-  if (!el) throw new Error(`未找到网络卡片 ${name}/${role}`);
-  return el as HTMLElement;
+function card(name: string): HTMLElement {
+  const el = document.querySelector<HTMLElement>(`[data-testid="network-card-${name}"]`);
+  if (!el) throw new Error(`未找到网络卡片 ${name}`);
+  return el;
 }
 
-function lastToast(): HTMLElement {
-  const all = screen.queryAllByTestId('toast');
-  const last = all[all.length - 1];
-  if (!last) throw new Error('当前没有 toast');
-  return last;
+function tunnelRow(cardEl: HTMLElement, name: string): HTMLElement {
+  return within(cardEl).getByTestId(`tunnel-row-${name}`);
 }
 
 async function renderApp() {
@@ -27,8 +27,31 @@ async function renderApp() {
   return user;
 }
 
-function nav(): HTMLElement {
-  return screen.getByRole('navigation', { name: '主导航' });
+async function openTab(user: ReturnType<typeof userEvent.setup>, cardEl: HTMLElement, label: RegExp) {
+  await user.click(within(cardEl).getByRole('tab', { name: label }));
+}
+
+async function goSettings(user: ReturnType<typeof userEvent.setup>) {
+  const nav = screen.getByRole('navigation', { name: '主导航' });
+  await user.click(within(nav).getByRole('button', { name: '设置' }));
+  await screen.findByRole('heading', { name: '设置', level: 1 });
+}
+
+async function goNetworks(user: ReturnType<typeof userEvent.setup>) {
+  const nav = screen.getByRole('navigation', { name: '主导航' });
+  await user.click(within(nav).getByRole('button', { name: /网络 \/ 隧道/ }));
+  await screen.findByRole('heading', { name: '网络与隧道', level: 1 });
+}
+
+function alertDialog(): HTMLElement {
+  return screen.getByRole('alertdialog');
+}
+
+async function confirmDialog(label: string | RegExp) {
+  const dlg = alertDialog();
+  const button = within(dlg).getByRole('button', { name: label });
+  await userEvent.setup().click(button);
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
 }
 
 beforeEach(async () => {
@@ -36,607 +59,963 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
 });
 
-describe('Game Link 桌面界面（TS Mock 适配器）', () => {
-  it('首屏渲染侧边栏、概览、房主/成员网络卡片，并可切换四个页面', async () => {
-    const user = await renderApp();
-
-    const navEl = nav();
-    expect(within(navEl).getByRole('button', { name: /网络 \/ 隧道/ })).toHaveAttribute('aria-current', 'page');
-    expect(within(navEl).getByRole('button', { name: /日志/ })).toBeInTheDocument();
-    expect(within(navEl).getByRole('button', { name: '设置' })).toBeInTheDocument();
-    expect(within(navEl).getByRole('button', { name: '关于' })).toBeInTheDocument();
+describe('Game Link v0.2 桌面界面：概览与昵称/设备名展示', () => {
+  it('首屏渲染侧边栏、概览与四个角色视角网络卡片，保持暗色中文界面结构', async () => {
+    await renderApp();
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    expect(within(nav).getByRole('button', { name: /网络 \/ 隧道/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('button', { name: /日志/ })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: '设置' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: '关于' })).toBeInTheDocument();
     expect(screen.getByText('演示模式', { selector: '.mode-card__title' })).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('当前界面使用本地模拟数据');
 
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
-      '周末开黑',
-      '独立游戏测试间',
-      '阿哲的泰拉瑞亚小屋',
+      HOST_NET,
+      ADMIN_NET,
+      PLAYER_NET,
+      GUEST_NET,
     ]);
-
-    // 房主卡片：名称、服务器、状态开关、端口映射、邀请码与成员。
-    const host = card('周末开黑', 'host');
-    expect(within(host).getByText('房主')).toBeInTheDocument();
+    for (const [name, role] of [
+      [HOST_NET, '1'],
+      [ADMIN_NET, '2'],
+      [PLAYER_NET, '3'],
+      [GUEST_NET, '4'],
+    ] as const) {
+      expect(card(name)).toHaveAttribute('data-role', role);
+    }
+    const host = card(HOST_NET);
+    expect(within(host).getByText('我的角色：房主')).toBeInTheDocument();
     expect(within(host).getByText('relay.example.com:443')).toBeInTheDocument();
-    expect(within(host).getByText('示例中继 · 主节点（演示）')).toBeInTheDocument();
-    const hostSwitch = within(host).getByRole('switch', { name: '开启或停止网络「周末开黑」' });
-    expect(hostSwitch).toHaveAttribute('aria-checked', 'true');
-    expect(within(host).getByText('运行中')).toBeInTheDocument();
-
-    const mcRow = within(host).getByTestId('service-row-Minecraft 生存服');
-    expect(mcRow).toHaveTextContent('TCP');
-    expect(mcRow).toHaveTextContent('127.0.0.1:25565');
-    expect(mcRow).toHaveTextContent('对外:25565');
-    const webRow = within(host).getByTestId('service-row-网页地图 · Dynmap');
-    expect(webRow).toHaveTextContent('127.0.0.1:8080');
-    expect(webRow).toHaveTextContent('对外:18080');
-    expect(within(host).getByTestId('service-row-基岩版 · 联机大厅')).toHaveTextContent('UDP');
-
-    expect(within(host).getByText('第 3 版')).toBeInTheDocument();
-    expect(within(host).getByRole('radiogroup', { name: '邀请码有效期' })).toBeInTheDocument();
-    expect(within(host).getByRole('radio', { name: '7 日' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(host).getByTestId('invite-code').textContent).toMatch(/^GLI1-[a-z0-9]{5}-/);
-    expect(within(host).getByTestId('invite-expiry').textContent).toMatch(/^有效期至 \d{4}-\d{2}-\d{2} \d{2}:\d{2} · 剩余 /);
-    expect(within(host).getByRole('button', { name: '复制邀请码' })).toBeInTheDocument();
-    expect(within(host).getByRole('button', { name: '更换邀请码' })).toBeInTheDocument();
-
-    expect(within(host).getByTestId('member-row-小樱的电脑')).toHaveTextContent('在线');
-    expect(within(host).getByTestId('member-row-阿哲的笔记本')).toHaveTextContent('在线');
-    expect(within(host).getByTestId('member-row-周末访客')).toHaveTextContent('离线');
-    expect(within(host).getByRole('button', { name: '移出成员「周末访客」' })).toBeInTheDocument();
-
-    // 已停止的房主网络与空成员/映射状态。
-    const stopped = card('独立游戏测试间', 'host');
-    expect(within(stopped).getByRole('switch', { name: '开启或停止网络「独立游戏测试间」' })).toHaveAttribute('aria-checked', 'false');
-    expect(within(stopped).getByText('已停止')).toBeInTheDocument();
-    expect(within(stopped).getByText('还没有成员加入')).toBeInTheDocument();
-    expect(within(stopped).getByRole('radio', { name: '3 日' })).toHaveAttribute('aria-checked', 'true');
-
-    // 成员卡片：自动生成的连接地址。
-    const member = card('阿哲的泰拉瑞亚小屋', 'member');
-    expect(within(member).getByText('成员')).toBeInTheDocument();
-    expect(within(member).getByText('已由邀请码自动配置')).toBeInTheDocument();
-    expect(within(member).getByRole('button', { name: '复制「泰拉瑞亚 · 开荒局」的连接地址 127.77.10.3:7777' })).toBeInTheDocument();
-    expect(within(member).getByRole('button', { name: '复制「求生之路 2 · 四人合作」的连接地址 127.77.10.3:27015' })).toBeInTheDocument();
-    expect(within(member).queryByRole('button', { name: /添加服务/ })).not.toBeInTheDocument();
-
-    // 筛选按钮。
-    await user.click(screen.getByRole('button', { name: /^我加入的/ }));
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['阿哲的泰拉瑞亚小屋']);
-    await user.click(screen.getByRole('button', { name: /^我创建的/ }));
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['周末开黑', '独立游戏测试间']);
-    await user.click(screen.getByRole('button', { name: /^全部/ }));
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
-
-    // 日志页。
-    await user.click(within(navEl).getByRole('button', { name: /日志/ }));
-    expect(await screen.findByRole('heading', { name: '运行日志', level: 1 })).toBeInTheDocument();
-    expect(document.querySelectorAll('.log-row')).toHaveLength(12);
-    expect(screen.getByText('共 12 条 · 最新在前')).toBeInTheDocument();
-
-    // 设置页：服务器、建房密钥掩码与固定指纹提示。
-    await user.click(within(navEl).getByRole('button', { name: '设置' }));
-    expect(await screen.findByRole('heading', { name: '设置', level: 1 })).toBeInTheDocument();
-    expect(screen.getByText('示例中继 · 主节点（演示）')).toBeInTheDocument();
-    expect(screen.getByText('relay.example.com:443')).toBeInTheDocument();
-    expect(screen.getAllByText(/^glhost_•{12}[a-z0-9]{4}$/)).toHaveLength(2);
-    expect(screen.getAllByText(/^已固定指纹/)).toHaveLength(2);
-    expect(screen.getByLabelText('设备名称')).toHaveValue('我的电脑');
-
-    // 关于页。
-    await user.click(within(navEl).getByRole('button', { name: '关于' }));
-    expect(await screen.findByRole('heading', { name: '关于', level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '它是如何工作的' })).toBeInTheDocument();
-    expect(screen.getByText('凭据只留本机')).toBeInTheDocument();
-    expect(screen.getByText('浏览器预览（Mock 适配器）')).toBeInTheDocument();
+    expect(within(host).getByText('127.77.10.1')).toBeInTheDocument();
+    // “我在本网络”资料：主显示全局昵称，下方小字显示只读设备名
+    const me = within(host).getByTestId(`network-me-${HOST_NET}`);
+    expect(within(me).getByText('小明')).toBeInTheDocument();
+    expect(within(me).getByText(DEVICE)).toBeInTheDocument();
+    expect(within(host).getByRole('switch', { name: `开启或断开网络「${HOST_NET}」` })).toHaveAttribute('aria-checked', 'true');
+    expect(within(card(ADMIN_NET)).getByText('我的角色：管理员')).toBeInTheDocument();
+    expect(within(card(PLAYER_NET)).getByText('我的角色：玩家')).toBeInTheDocument();
+    expect(within(card(GUEST_NET)).getByText('我的角色：访客')).toBeInTheDocument();
+    // 房主卡片有“删除网络”，其余角色没有
+    expect(within(host).getByRole('button', { name: `删除网络：${HOST_NET}` })).toBeInTheDocument();
+    expect(within(card(ADMIN_NET)).queryByRole('button', { name: /删除网络/ })).toBeNull();
   });
 
-  it('创建网络：空名称内联报错，填写后可创建并生成长期邀请码，回到列表自动定位到新卡片', async () => {
+  it('成员列表 / 隧道所有者 / 邀请创建者：有昵称主显示昵称并下方小字显示只读设备名；无昵称主显示设备名', async () => {
     const user = await renderApp();
+    const host = card(HOST_NET);
 
-    await user.click(screen.getByRole('button', { name: '创建网络' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: '创建网络' })).toBeInTheDocument();
-    expect(document.activeElement).toBe(within(dialog).getByLabelText('网络名称'));
+    // 成员列表
+    await openTab(user, host, /成员/);
+    const azhe = within(host).getByTestId('member-row-AZHE-PC');
+    expect(azhe.querySelector('.identity')).toHaveAttribute('data-display', 'nickname');
+    expect(within(azhe).getByText('阿哲')).toBeInTheDocument();
+    expect(within(azhe).getByText('AZHE-PC')).toBeInTheDocument();
+    expect(within(azhe).getByText('AZHE-PC')).toHaveClass('identity__sub');
+    const dali = within(host).getByTestId('member-row-Windows-PC-4F2A');
+    expect(dali.querySelector('.identity')).toHaveAttribute('data-display', 'device');
+    expect(dali.querySelector('.identity__sub')).toBeNull();
+    expect(within(dali).getByText('Windows-PC-4F2A')).toBeInTheDocument();
+    expect(within(dali).getByText('Windows-PC-4F2A')).toHaveClass('identity__main');
+    // 成员在线/离线、加入时间等信息
+    expect(within(dali).getByTestId('member-online-Windows-PC-4F2A')).toHaveTextContent('离线');
+    expect(within(azhe).getByTestId('member-online-AZHE-PC')).toHaveTextContent('在线');
+    expect(azhe.textContent).toContain('加入时间：');
+    const hostRow = within(host).getByTestId('member-row-host');
+    expect(hostRow.querySelector('.identity')).toHaveAttribute('data-display', 'nickname');
+    expect(within(hostRow).getByText(DEVICE)).toBeInTheDocument();
+    expect(hostRow.textContent).toContain('网络创建者');
 
-    await user.click(within(dialog).getByRole('button', { name: '创建网络' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('请输入网络名称。');
+    // 隧道所有者
+    await openTab(user, host, /隧道/);
+    const xiaoyuTunnel = tunnelRow(host, '星露谷 · 合作农场');
+    expect(within(xiaoyuTunnel).getByText('小雨')).toBeInTheDocument();
+    expect(within(xiaoyuTunnel).getByText('DESKTOP-XIAOYU')).toBeInTheDocument();
+    const retainedTunnel = tunnelRow(host, '泰拉瑞亚 · 旧服');
+    expect(retainedTunnel.querySelector('.identity')).toHaveAttribute('data-display', 'device');
+    expect(within(retainedTunnel).getByText('Windows-PC-4F2A')).toBeInTheDocument();
+    const hostTunnel = tunnelRow(host, 'Minecraft 生存服');
+    expect(within(hostTunnel).getByText('小明')).toBeInTheDocument();
+    expect(within(hostTunnel).getByText(DEVICE)).toBeInTheDocument();
+    expect(within(hostTunnel).getByText('我创建')).toBeInTheDocument();
 
-    const nameInput = within(dialog).getByLabelText('网络名称');
-    await user.type(nameInput, '深夜开黑局');
-    expect(within(dialog).getByText('15/96 字节')).toBeInTheDocument();
-    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    // 邀请创建者
+    await openTab(user, host, /邀请码/);
+    const inviteRow = within(host).getByTestId('invite-row-1000000000000003');
+    expect(within(inviteRow).getByText('小雨')).toBeInTheDocument();
+    expect(within(inviteRow).getByText('DESKTOP-XIAOYU')).toBeInTheDocument();
+    const guestInvite = within(host).getByTestId('invite-row-1000000000000005');
+    expect(guestInvite.querySelector('.identity')).toHaveAttribute('data-display', 'device');
+    expect(within(guestInvite).getByText('Windows-PC-4F2A')).toBeInTheDocument();
+  }, 20000);
 
-    await user.click(within(dialog).getByRole('radio', { name: '长期' }));
-    expect(within(dialog).getByRole('radio', { name: '长期' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(dialog).getByText('直到手动更换')).toBeInTheDocument();
-
-    // 服务器下拉应包含已保存的两台中继。
-    const select = within(dialog).getByLabelText('中继服务器');
-    expect(within(select).getAllByRole('option')).toHaveLength(2);
-
-    await user.click(within(dialog).getByRole('button', { name: '创建网络' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-    const heading = await screen.findByRole('heading', { name: '深夜开黑局', level: 3 });
-    const created = heading.closest('article')!;
-    expect(within(created).getByText('房主')).toBeInTheDocument();
-    expect(within(created).getByText('第 1 版')).toBeInTheDocument();
-    expect(within(created).getByRole('radio', { name: '长期' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(created).getByTestId('invite-expiry')).toHaveTextContent('长期有效 · 直到手动更换');
-    expect(within(created).getByText('127.77.10.4')).toBeInTheDocument();
-    expect(within(created).getByText('还没有端口映射')).toBeInTheDocument();
-    expect(within(created).getByText('还没有成员加入')).toBeInTheDocument();
-    expect(within(created).getByRole('switch', { name: '开启或停止网络「深夜开黑局」' })).toHaveAttribute('aria-checked', 'true');
-    expect(lastToast()).toHaveTextContent('网络「深夜开黑局」已创建并开启，邀请码已生成');
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(4);
-  });
-
-  it('添加端口映射：重复对外端口内联提示，切换 UDP 后允许同端口并成功添加', async () => {
+  it('设置全局昵称：宽度校验（中文/全角/emoji=2，ASCII=1）、trim、可清空；同步到所有网络身份；设备名只读', async () => {
     const user = await renderApp();
-    const host = card('周末开黑', 'host');
+    await goSettings(user);
+    const input = screen.getByLabelText('全局昵称');
+    expect(input).toHaveValue('小明');
+    expect(screen.getByTestId('nickname-width')).toHaveTextContent('4 / 16 列');
+    // 只读设备名：没有可编辑控件
+    expect(screen.getByTestId('device-name-readonly')).toHaveTextContent(DEVICE);
+    expect(screen.queryByRole('textbox', { name: /设备名/ })).toBeNull();
 
-    await user.click(within(host).getByRole('button', { name: '添加服务' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: '添加端口映射' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: /^TCP/ })).toHaveAttribute('aria-checked', 'true');
+    // 9 个汉字 = 18 列 > 16：即时提示并阻止保存
+    await user.clear(input);
+    await user.type(input, '汉'.repeat(9));
+    expect(screen.getByTestId('nickname-width')).toHaveTextContent('18 / 16 列');
+    expect(screen.getByTestId('nickname-width')).toHaveClass('is-over');
+    await user.click(screen.getByRole('button', { name: '保存昵称' }));
+    expect(await screen.findByText(/昵称过宽：当前 18 列，最多 16 列/)).toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
 
-    // 空提交：名称、本地端口、对外端口全部内联报错。
-    await user.click(within(dialog).getByRole('button', { name: '添加映射' }));
-    expect(within(dialog).getAllByRole('alert').map((e) => e.textContent)).toEqual([
-      '请输入服务名称。',
-      '请输入本地目标端口。',
-      '请输入对外端口。',
+    // 8 个 emoji = 16 列合法；16 个 ASCII 合法，17 个超宽
+    await user.clear(input);
+    await user.type(input, '😀'.repeat(8));
+    expect(screen.getByTestId('nickname-width')).toHaveTextContent('16 / 16 列');
+    await user.clear(input);
+    await user.type(input, 'a'.repeat(17));
+    expect(screen.getByTestId('nickname-width')).toHaveTextContent('17 / 16 列');
+    await user.click(screen.getByRole('button', { name: '保存昵称' }));
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+
+    // 混合并按列相加，首尾空白会在保存时裁剪
+    await user.clear(input);
+    await user.type(input, '  ab中文ab中文abcd  ');
+    expect(screen.getByTestId('nickname-width')).toHaveTextContent('16 / 16 列');
+    expect(screen.getByText('保存时会自动去除首尾空白')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '保存昵称' }));
+    expect(await screen.findByText(/全局昵称已保存为「ab中文ab中文abcd」/)).toBeInTheDocument();
+    expect(input).toHaveValue('ab中文ab中文abcd');
+    expect(await screen.findByText('16 / 16 列')).toBeInTheDocument();
+
+    // 同步到房主自身资料与所有成员身份
+    await goNetworks(user);
+    const me = within(card(HOST_NET)).getByTestId(`network-me-${HOST_NET}`);
+    expect(within(me).getByText('ab中文ab中文abcd')).toBeInTheDocument();
+    expect(within(me).getByText(DEVICE)).toBeInTheDocument();
+    const playerMe = within(card(PLAYER_NET)).getByTestId(`network-me-${PLAYER_NET}`);
+    expect(within(playerMe).getByText('ab中文ab中文abcd')).toBeInTheDocument();
+    // 他人身份不受影响
+    expect(within(card(HOST_NET)).getByTestId('tunnel-row-泰拉瑞亚 · 开黑').textContent).toContain('阿哲');
+
+    // 清空昵称：主显示回退为只读设备名
+    await goSettings(user);
+    const input2 = screen.getByLabelText('全局昵称');
+    await user.click(screen.getByRole('button', { name: '清空' }));
+    expect(input2).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: '保存昵称' }));
+    expect(await screen.findByText(/已清空全局昵称，主显示将回退为自动设备名/)).toBeInTheDocument();
+    await goNetworks(user);
+    const meAfter = within(card(HOST_NET)).getByTestId(`network-me-${HOST_NET}`);
+    expect(meAfter.querySelector('.identity')).toHaveAttribute('data-display', 'device');
+    expect(within(meAfter).getByText(DEVICE)).toHaveClass('identity__main');
+    expect(within(card(PLAYER_NET)).getByTestId(`network-me-${PLAYER_NET}`).querySelector('.identity')).toHaveAttribute(
+      'data-display',
+      'device',
+    );
+  }, 30000);
+});
+
+describe('角色与成员管理 UI（权限矩阵、确认弹窗与后果）', () => {
+  it('房主：可把任意成员改为管理员/玩家/访客并可移出；角色变更确认说明邀请失效与隧道重算，并真实生效', async () => {
+    const user = await renderApp();
+    const host = card(HOST_NET);
+    await openTab(user, host, /成员/);
+
+    const adminSelect = within(host).getByLabelText('修改成员「阿哲」的角色');
+    expect(within(adminSelect).getAllByRole('option').map((o) => o.textContent)).toEqual(['管理员（当前）', '玩家', '访客']);
+    const playerSelect = within(host).getByLabelText('修改成员「小雨」的角色');
+    expect(within(playerSelect).getAllByRole('option').map((o) => o.textContent)).toEqual(['玩家（当前）', '管理员', '访客']);
+    const guestSelect = within(host).getByLabelText('修改成员「Windows-PC-4F2A」的角色');
+    expect(within(guestSelect).getAllByRole('option').map((o) => o.textContent)).toEqual(['访客（当前）', '管理员', '玩家']);
+    // 房主行没有任何管理控件
+    const hostRow = within(host).getByTestId('member-row-host');
+    expect(within(hostRow).queryByRole('combobox')).toBeNull();
+    expect(within(hostRow).queryByRole('button')).toBeNull();
+    // 所有成员都有“移出”入口
+    for (const device of ['AZHE-PC', 'DESKTOP-XIAOYU', 'LENOVO-LEGION', 'Windows-PC-4F2A']) {
+      expect(within(within(host).getByTestId(`member-row-${device}`)).getByRole('button', { name: /^移出成员：/ })).toBeInTheDocument();
+    }
+
+    // 把玩家 小雨 改为访客：确认弹窗
+    await user.selectOptions(playerSelect, '4');
+    let dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '将「小雨」改为访客？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('由 玩家 调整为 访客');
+    expect(dlg.textContent).toContain('其当前有效的邀请码会立即失效');
+    expect(dlg.textContent).toContain('访客保留');
+    expect(dlg.textContent).toContain('不能再启用、停用或修改参数');
+    // 取消不改变角色
+    await user.click(within(dlg).getByRole('button', { name: '取消' }));
+    expect(within(host).getByTestId('member-row-DESKTOP-XIAOYU')).toHaveAttribute('data-role', '3');
+    // 再次选择并确认
+    await user.selectOptions(within(host).getByLabelText('修改成员「小雨」的角色'), '4');
+    await confirmDialog('确认改为访客');
+    expect(await screen.findByText(/已将「小雨」改为访客；其旧邀请码已失效/)).toBeInTheDocument();
+    const demoted = within(host).getByTestId('member-row-DESKTOP-XIAOYU');
+    expect(demoted).toHaveAttribute('data-role', '4');
+    expect(demoted.textContent).toContain('访客（当前）');
+    expect(within(within(host).getByLabelText('修改成员「小雨」的角色')).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      '访客（当前）',
+      '管理员',
+      '玩家',
     ]);
 
-    await user.type(within(dialog).getByLabelText('服务名称'), '模组服');
-    await user.type(within(dialog).getByLabelText('本地目标端口'), '25566');
-    await user.click(within(dialog).getByText('同本地端口'));
-    expect(within(dialog).getByLabelText('对外端口')).toHaveValue('25566');
-    await user.clear(within(dialog).getByLabelText('对外端口'));
-    await user.type(within(dialog).getByLabelText('对外端口'), '25565');
+    // 隧道按新角色重算：小雨的全部自有隧道变成访客保留、强制停用，仅可删除
+    await openTab(user, host, /隧道/);
+    const star = tunnelRow(host, '星露谷 · 合作农场');
+    expect(within(star).getByText('访客保留')).toBeInTheDocument();
+    expect(within(star).queryByRole('switch')).toBeNull();
+    expect(within(star).queryByRole('button', { name: /编辑隧道/ })).toBeNull();
+    expect(within(star).getByRole('button', { name: '删除隧道：星露谷 · 合作农场' })).toBeInTheDocument();
+    expect(within(tunnelRow(host, 'Minecraft 小号服')).getByText('访客保留')).toBeInTheDocument();
+    expect(within(tunnelRow(host, 'Minecraft 小号服')).queryByText('配额禁用')).toBeNull();
 
-    await user.click(within(dialog).getByRole('button', { name: '添加映射' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(
-      '对外端口 25565 已被「Minecraft 生存服」占用（TCP），请更换对外端口。',
-    );
-    expect(within(dialog).getByLabelText('对外端口')).toHaveAttribute('aria-invalid', 'true');
+    // 邀请：小雨的 active 记录立即失效（原“有效”变为“已失效 / 邀请者角色变更”）
+    await openTab(user, host, /邀请码/);
+    const inviteRow = within(host).getByTestId('invite-row-1000000000000003');
+    expect(within(inviteRow).getByTestId('invite-status-1000000000000003')).toHaveTextContent('已失效');
+    expect(inviteRow.textContent).toContain('邀请者角色变更');
+    expect(within(inviteRow).queryByRole('button')).toBeNull();
 
-    // 切换为 UDP 后，同一对外端口不再冲突。
-    await user.click(within(dialog).getByRole('radio', { name: /^UDP/ }));
-    expect(within(dialog).getByRole('radio', { name: /^UDP/ })).toHaveAttribute('aria-checked', 'true');
-    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '添加映射' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // 把管理员 阿哲 改为玩家：确认提示配额重算
+    await openTab(user, host, /成员/);
+    await user.selectOptions(within(host).getByLabelText('修改成员「阿哲」的角色'), '3');
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '将「阿哲」改为玩家？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('由 管理员 调整为 玩家');
+    expect(dlg.textContent).toContain('仅最新 2 条有效');
+    await user.click(within(dlg).getByRole('button', { name: '取消' }));
+  }, 30000);
 
-    const updated = card('周末开黑', 'host');
-    const row = within(updated).getByTestId('service-row-模组服');
-    expect(row).toHaveTextContent('UDP');
-    expect(row).toHaveTextContent('127.0.0.1:25566');
-    expect(row).toHaveTextContent('对外:25565');
-    expect(within(updated).getByText('端口映射')).toBeInTheDocument();
-    expect(lastToast()).toHaveTextContent('已添加端口映射 UDP :25565「模组服」');
-  });
-
-  it('邀请码有效期切换与更换均需确认；复制邀请码；踢出成员有提示且不改变邀请码', async () => {
+  it('管理员：只能把玩家↔访客（不能授予管理员），可移出玩家/访客；对管理员/房主无任何管理入口', async () => {
     const user = await renderApp();
-    let host = card('周末开黑', 'host');
-    const originalCode = within(host).getByTestId('invite-code').textContent!;
+    const adminNet = card(ADMIN_NET);
+    await openTab(user, adminNet, /成员/);
+    expect(within(adminNet).getByTestId('admin-manage-note').textContent).toContain('不能管理其他管理员或房主，也不能授予管理员');
 
-    // 切换有效期：先取消，不产生任何变化。
-    await user.click(within(host).getByRole('radio', { name: '1 日' }));
-    let dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByRole('heading', { name: '更换邀请码有效期？' })).toBeInTheDocument();
-    expect(within(dialog).getByText(/将把「周末开黑」的邀请码有效期改为/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/当前邀请码会立即失效/)).toBeInTheDocument();
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '取消' }));
-    await user.click(within(dialog).getByRole('button', { name: '取消' }));
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(within(host).getByRole('radio', { name: '7 日' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(host).getByTestId('invite-code').textContent).toBe(originalCode);
+    // 房主行、其他管理员行、自己（管理员）行：无角色选择、无移出
+    for (const testId of ['member-row-host', `member-row-${DEVICE}`, 'member-row-CHEN-PC']) {
+      const row = within(adminNet).getByTestId(testId);
+      expect(within(row).queryByRole('combobox')).toBeNull();
+      expect(within(row).queryByRole('button', { name: /移出成员/ })).toBeNull();
+    }
+    expect(within(adminNet).getByTestId('member-readonly-CHEN-PC')).toHaveTextContent('不可管理');
+    expect(within(adminNet).getByTestId('member-row-host').textContent).toContain('房主不可被管理');
 
-    // 确认切换为 1 日：生成新邀请码，版本 +1，有效期改为约 24 小时。
-    await user.click(within(host).getByRole('radio', { name: '1 日' }));
-    dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('button', { name: '生成新邀请码' }));
+    // 玩家行：只有 玩家（当前）/访客 两个选项，绝不出现“管理员”；有移出入口
+    const meiSelect = within(adminNet).getByLabelText('修改成员「小美」的角色');
+    expect(within(meiSelect).getAllByRole('option').map((o) => o.textContent)).toEqual(['玩家（当前）', '访客']);
+    expect(within(meiSelect).queryByRole('option', { name: '管理员' })).toBeNull();
+    expect(within(adminNet).getByRole('button', { name: '移出成员：小美' })).toBeInTheDocument();
+    // 访客行：只有 访客（当前）/玩家
+    const guestSelect = within(adminNet).getByLabelText('修改成员「GUEST-PC」的角色');
+    expect(within(guestSelect).getAllByRole('option').map((o) => o.textContent)).toEqual(['访客（当前）', '玩家']);
+    expect(within(adminNet).getByRole('button', { name: '移出成员：GUEST-PC' })).toBeInTheDocument();
+    // 阿杰（无昵称玩家）：显示回退为设备名
+    expect(within(adminNet).getByLabelText('修改成员「Windows-PC-9C1D」的角色')).toBeInTheDocument();
+    expect(within(adminNet).getByRole('button', { name: '移出成员：Windows-PC-9C1D' })).toBeInTheDocument();
+
+    // 管理员把访客 路人甲 改为玩家
+    await user.selectOptions(guestSelect, '3');
+    const dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '将「GUEST-PC」改为玩家？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('访客保留隧道不会自动恢复启用');
+    await user.click(within(dlg).getByRole('button', { name: '取消' }));
+
+    // 管理员把玩家 小美 改为访客
+    await user.selectOptions(within(adminNet).getByLabelText('修改成员「小美」的角色'), '4');
+    await confirmDialog('确认改为访客');
+    expect(await screen.findByText(/已将「小美」改为访客/)).toBeInTheDocument();
+    expect(within(adminNet).getByTestId('member-row-MEI-LAPTOP')).toHaveAttribute('data-role', '4');
+
+    // 小美的隧道转为访客保留；管理员仍可删除，但不可启用/编辑
+    await openTab(user, adminNet, /隧道/);
+    const double = tunnelRow(adminNet, '双人成行');
+    expect(within(double).getByText('访客保留')).toBeInTheDocument();
+    expect(within(double).queryByRole('switch')).toBeNull();
+    expect(within(double).queryByRole('button', { name: /编辑隧道/ })).toBeNull();
+    expect(within(double).getByRole('button', { name: '删除隧道：双人成行' })).toBeInTheDocument();
+
+    // 踢出玩家：确认弹窗明确说明永久拉黑设备指纹、删除其隧道、作废邀请
+    await openTab(user, adminNet, /成员/);
+    await user.click(within(adminNet).getByRole('button', { name: '移出成员：Windows-PC-9C1D' }));
+    const kickDlg = alertDialog();
+    expect(within(kickDlg).getByRole('heading', { name: '移出成员「Windows-PC-9C1D」？' })).toBeInTheDocument();
+    expect(kickDlg.textContent).toContain('永久拉黑');
+    expect(kickDlg.textContent).toContain('全部隧道将被删除');
+    expect(kickDlg.textContent).toContain('所有有效邀请码同时作废');
+    expect(kickDlg.textContent).toContain('此操作不可撤销');
+    await user.click(within(kickDlg).getByRole('button', { name: '移出并永久拉黑' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    host = card('周末开黑', 'host');
-    const codeAfterTtl = within(host).getByTestId('invite-code').textContent!;
-    expect(codeAfterTtl).not.toBe(originalCode);
-    expect(codeAfterTtl).toMatch(/^GLI1-/);
-    expect(within(host).getByRole('radio', { name: '1 日' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(host).getByText('第 4 版')).toBeInTheDocument();
-    expect(within(host).getByTestId('invite-expiry')).toHaveTextContent(/剩余 23 小时/);
-    expect(lastToast()).toHaveTextContent('邀请码有效期已改为「1 日」，新邀请码已生效');
+    expect(await screen.findByText(/已将「Windows-PC-9C1D」移出并永久拉黑设备指纹/)).toBeInTheDocument();
+    expect(within(adminNet).queryByTestId('member-row-Windows-PC-9C1D')).toBeNull();
 
-    // 点击“更换”：确认框说明旧邀请码立即失效、已加入成员不受影响。
-    await user.click(within(host).getByRole('button', { name: '更换邀请码' }));
-    dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByRole('heading', { name: '更换邀请码？' })).toBeInTheDocument();
-    expect(within(dialog).getByText(/已经加入的成员不受影响/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '更换邀请码' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    host = card('周末开黑', 'host');
-    const codeAfterRotate = within(host).getByTestId('invite-code').textContent!;
-    expect(codeAfterRotate).not.toBe(codeAfterTtl);
-    expect(within(host).getByText('第 5 版')).toBeInTheDocument();
-    expect(within(host).getByRole('radio', { name: '1 日' })).toHaveAttribute('aria-checked', 'true');
-    expect(lastToast()).toHaveTextContent('邀请码已更换，旧邀请码已失效');
+    await openTab(user, adminNet, /隧道/);
+    expect(within(adminNet).queryByTestId('tunnel-row-像素工厂 · 多人')).toBeNull();
+  }, 30000);
 
-    // 复制邀请码：调用剪贴板并给出“已复制”反馈与 toast。
-    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
-    await user.click(within(host).getByRole('button', { name: '复制邀请码' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(codeAfterRotate));
-    expect(within(host).getByRole('button', { name: '复制邀请码' })).toHaveTextContent('已复制');
-    expect(lastToast()).toHaveTextContent('邀请码已复制，快发给好友吧');
-
-    // 踢人确认框：写明只吊销该设备、邀请码仍有效。
-    await user.click(within(host).getByRole('button', { name: '移出成员「周末访客」' }));
-    dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByRole('heading', { name: '移出成员「周末访客」？' })).toBeInTheDocument();
-    expect(within(dialog).getByText(/对方将立即断开与本网络的连接/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/邀请码不会因此失效/)).toBeInTheDocument();
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '取消' }));
-    await user.click(within(dialog).getByRole('button', { name: '移出成员' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-
-    host = card('周末开黑', 'host');
-    expect(within(host).queryByTestId('member-row-周末访客')).not.toBeInTheDocument();
-    expect(within(host).getByTestId('member-row-小樱的电脑')).toBeInTheDocument();
-    expect(within(host).getByText('2/2 在线')).toBeInTheDocument();
-    expect(within(host).getByTestId('invite-code').textContent).toBe(codeAfterRotate);
-    expect(lastToast()).toHaveTextContent('已将「周末访客」移出网络，邀请码仍然有效');
-  });
-
-  it('导入邀请码：格式错误内联提示、演示邀请导入后自动生成连接地址并防重复导入', async () => {
+  it('玩家与访客视角：成员管理只读（无角色选择、无移出）', async () => {
     const user = await renderApp();
+    for (const name of [PLAYER_NET, GUEST_NET]) {
+      const c = card(name);
+      await openTab(user, c, /成员/);
+      expect(within(c).queryAllByRole('combobox')).toHaveLength(0);
+      expect(within(c).queryAllByRole('button', { name: /移出成员/ })).toHaveLength(0);
+      expect(within(c).getByTestId('member-row-host')).toBeInTheDocument();
+      expect(within(c).queryAllByRole('button', { name: /^移出成员：/ })).toHaveLength(0);
+    }
+  }, 20000);
+});
 
-    await user.click(screen.getByRole('button', { name: '导入邀请码' }));
-    let dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: '导入邀请码' })).toBeInTheDocument();
-    expect(document.activeElement).toBe(within(dialog).getByLabelText('邀请码'));
+describe('邀请码 UI（时长策略、明文边界、记录范围与撤销）', () => {
+  it('房主：可选 1/3/7 日/长期；更换邀请码替换旧码；复制、撤销、重新生成；记录显示全部状态', async () => {
+    const user = await renderApp();
+    const host = card(HOST_NET);
+    await openTab(user, host, /邀请码/);
 
-    await user.click(within(dialog).getByRole('button', { name: '导入并配置连接' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('请粘贴邀请码。');
+    const panel = within(host).getByTestId('invites-panel');
+    expect(within(panel).getByTestId('invite-join-note').textContent).toContain('加入一律为访客');
+    expect(within(panel).getByTestId('invite-privacy-note').textContent).toContain('看不到他人明文');
+    const ttlGroup = within(panel).getByRole('radiogroup', { name: '邀请码时长' });
+    expect(within(ttlGroup).getAllByRole('radio').map((r) => r.textContent)).toEqual(['1 日', '3 日', '7 日', '长期']);
+    expect(within(ttlGroup).getByRole('radio', { name: '7 日' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(panel).queryByTestId('invite-fixed-ttl')).toBeNull();
 
-    await user.type(within(dialog).getByLabelText('邀请码'), 'not-an-invite');
-    await user.click(within(dialog).getByRole('button', { name: '导入并配置连接' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('邀请码格式不正确，请确认已完整复制。');
+    const originalCode = within(panel).getByTestId('own-invite-code').textContent!;
+    expect(originalCode).toBe('GLI2-demo-host-7k3q-mn4v');
+    expect(within(panel).getByTestId('own-invite-expiry').textContent).toContain('时长 7 日');
+    expect(within(panel).getByTestId('own-invite-expiry').textContent).toContain('有效期至');
 
-    // 一键填入演示邀请并导入。
-    expect(within(dialog).getByText(/老王的森林小屋/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '填入演示邀请码' }));
-    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
-    expect((within(dialog).getByLabelText('邀请码') as HTMLTextAreaElement).value).toMatch(/^GLI1-/);
-    await user.click(within(dialog).getByRole('button', { name: '导入并配置连接' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // 记录：房主可见全部（含已被替换、已过期、已失效）
+    expect(within(panel).getByTestId('invite-row-1000000000000001')).toHaveAttribute('data-status', 'active');
+    expect(within(panel).getByTestId('invite-row-1000000000000002')).toHaveAttribute('data-status', 'replaced');
+    expect(within(panel).getByTestId('invite-row-1000000000000004')).toHaveAttribute('data-status', 'expired');
+    expect(within(panel).getByTestId('invite-row-1000000000000005')).toHaveAttribute('data-status', 'invalid');
+    expect(within(panel).getByTestId('invite-status-1000000000000005')).toHaveTextContent('已失效');
+    expect(within(panel).getByTestId('invite-row-1000000000000005').textContent).toContain('邀请者角色变更');
+    // 仅 active 记录可撤销（过期 / 已替换 / 已失效均无撤销按钮）
+    expect(within(panel).getAllByRole('button', { name: /^撤销邀请码：/ })).toHaveLength(3);
+    expect(within(within(panel).getByTestId('invite-row-1000000000000004')).queryByRole('button')).toBeNull();
+    expect(within(within(panel).getByTestId('invite-row-1000000000000002')).queryByRole('button')).toBeNull();
 
-    const imported = card('老王的森林小屋', 'member');
-    expect(within(imported).getByText('成员')).toBeInTheDocument();
-    expect(within(imported).getByText('198.51.100.88:443')).toBeInTheDocument();
-    expect(within(imported).getByRole('button', { name: '复制「英灵神殿 · 开荒局」的连接地址 127.77.10.4:2456' })).toBeInTheDocument();
-    expect(within(imported).getByRole('button', { name: '复制「异星工厂 · 自动化车间」的连接地址 127.77.10.4:34197' })).toBeInTheDocument();
-    expect(within(imported).getByText('已由邀请码自动配置')).toBeInTheDocument();
-    expect(lastToast()).toHaveTextContent('已导入邀请码，并为「老王的森林小屋」自动配置了 2 个连接地址');
+    // 选择 3 日后更换邀请码 → 确认 → 新码生效、旧码记录变为已替换
+    await user.click(within(ttlGroup).getByRole('radio', { name: '3 日' }));
+    await user.click(within(panel).getByRole('button', { name: '更换邀请码' }));
+    let dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '更换邀请码？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('新的 3 日 邀请码');
+    expect(dlg.textContent).toContain('加入后一律为访客');
+    await user.click(within(dlg).getByRole('button', { name: '更换邀请码' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(await screen.findByText(/邀请码已更换为「3 日」有效，旧邀请码已失效/)).toBeInTheDocument();
+    await waitFor(() => {
+      const code = within(card(HOST_NET)).getByTestId('own-invite-code').textContent!;
+      expect(code).not.toBe(originalCode);
+      expect(code.startsWith('GLI2-demo-')).toBe(true);
+    });
+    const newCode = within(card(HOST_NET)).getByTestId('own-invite-code').textContent!;
+    expect(within(card(HOST_NET)).getByTestId('own-invite-expiry').textContent).toContain('时长 3 日');
+    expect(within(card(HOST_NET)).getByTestId('invite-row-1000000000000001')).toHaveAttribute('data-status', 'replaced');
+    expect(within(card(HOST_NET)).getAllByTestId(/^invite-row-/).filter((r) => r.getAttribute('data-status') === 'replaced')).toHaveLength(2);
 
-    // 再次打开：演示提示切换到下一枚未加入的邀请；导入自己的房主邀请码会被明确拒绝。
-    await user.click(screen.getByRole('button', { name: '导入邀请码' }));
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/小周的星露谷牧场/)).toBeInTheDocument();
+    // 复制邀请码
+    const clipboard = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(within(card(HOST_NET)).getByRole('button', { name: '复制邀请码' }));
+    expect(clipboard).toHaveBeenCalledWith(newCode);
+    expect(await screen.findByText('邀请码已复制到剪贴板，把它发给好友即可')).toBeInTheDocument();
 
-    const hostCode = within(card('周末开黑', 'host')).getByTestId('invite-code').textContent!.trim();
-    const textarea = within(dialog).getByLabelText('邀请码');
-    await user.click(textarea);
-    await user.paste(hostCode);
-    await user.click(within(dialog).getByRole('button', { name: '导入并配置连接' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      '这是你作为房主创建的网络「周末开黑」，无需导入自己的邀请码。',
+    // 撤销自己的邀请码 → 明文消失 → 重新生成
+    await user.click(within(card(HOST_NET)).getByRole('button', { name: '撤销我的邀请码' }));
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '撤销我的邀请码？' })).toBeInTheDocument();
+    await user.click(within(dlg).getByRole('button', { name: '撤销邀请码' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(await screen.findByText(/已撤销你的邀请码，本机明文已清除/)).toBeInTheDocument();
+    await waitFor(() => expect(within(card(HOST_NET)).queryByTestId('own-invite-code')).toBeNull());
+    expect(within(card(HOST_NET)).getByTestId('no-own-invite')).toBeInTheDocument();
+
+    await user.click(within(within(card(HOST_NET)).getByRole('radiogroup', { name: '邀请码时长' })).getByRole('radio', { name: '长期' }));
+    await user.click(within(card(HOST_NET)).getByRole('button', { name: '生成邀请码' }));
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '生成邀请码？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('长期 有效');
+    await user.click(within(dlg).getByRole('button', { name: '生成邀请码' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card(HOST_NET)).getByTestId('own-invite-code')).toBeInTheDocument());
+    expect(within(card(HOST_NET)).getByTestId('own-invite-expiry').textContent).toContain('长期有效');
+  }, 30000);
+
+  it('管理员：可选时长、记录范围不含房主与其他管理员；可撤销当前玩家可见记录', async () => {
+    const user = await renderApp();
+    const adminNet = card(ADMIN_NET);
+    await openTab(user, adminNet, /邀请码/);
+    const panel = within(adminNet).getByTestId('invites-panel');
+    expect(within(panel).getByRole('radiogroup', { name: '邀请码时长' })).toBeInTheDocument();
+    expect(within(panel).getByTestId('own-invite-code')).toHaveTextContent('GLI2-demo-admin-3d-k9x2');
+    // 记录范围：自己（inv11 active、inv12 revoked）+ 小美（inv13 active、inv16 replaced）+ 阿杰（inv14 active、inv18 revoked）+ 路人甲（inv15 invalid）
+    expect(within(panel).getAllByTestId(/^invite-row-/)).toHaveLength(7);
+    expect(within(panel).queryByTestId('invite-row-1000000000000010')).toBeNull(); // 房主记录不可见
+    expect(within(panel).queryByTestId('invite-row-1000000000000017')).toBeNull(); // 其他管理员记录不可见
+    expect(within(panel).getByTestId('invite-row-1000000000000011')).toHaveAttribute('data-status', 'active');
+    expect(within(panel).getByTestId('invite-row-1000000000000013')).toHaveAttribute('data-status', 'active');
+    expect(within(panel).getByTestId('invite-row-1000000000000016')).toHaveAttribute('data-status', 'replaced');
+    expect(within(panel).getByTestId('invite-row-1000000000000015')).toHaveAttribute('data-status', 'invalid');
+    // 当前 active 且可见的记录：inv11（自己）、inv13（小美）、inv14（阿杰）
+    const revokeButtons = within(panel).getAllByRole('button', { name: /^撤销邀请码：/ });
+    expect(revokeButtons).toHaveLength(3);
+    expect(within(within(panel).getByTestId('invite-row-1000000000000011')).getByRole('button')).toBeInTheDocument();
+    expect(within(within(panel).getByTestId('invite-row-1000000000000013')).getByRole('button')).toBeInTheDocument();
+
+    // 撤销小美的邀请码
+    await user.click(within(within(panel).getByTestId('invite-row-1000000000000013')).getByRole('button'));
+    const dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '撤销这枚邀请码？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('小美');
+    await user.click(within(dlg).getByRole('button', { name: '撤销邀请码' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(within(card(ADMIN_NET)).getByTestId('invite-row-1000000000000013')).toHaveAttribute('data-status', 'revoked'),
     );
+    expect(within(within(card(ADMIN_NET)).getByTestId('invite-row-1000000000000013')).queryByRole('button')).toBeNull();
+    expect(within(card(ADMIN_NET)).getAllByRole('button', { name: /^撤销邀请码：/ })).toHaveLength(2);
+  }, 25000);
 
-    // 导入第二枚演示邀请后，提示全部已加入。
-    await user.click(within(dialog).getByRole('button', { name: '填入演示邀请码' }));
-    await user.click(within(dialog).getByRole('button', { name: '导入并配置连接' }));
+  it('玩家：邀请固定 10 分钟且没有任何时长选择控件；只能看到自己的记录；可撤销并重新生成', async () => {
+    const user = await renderApp();
+    const player = card(PLAYER_NET);
+    await openTab(user, player, /邀请码/);
+    const panel = within(player).getByTestId('invites-panel');
+    expect(within(panel).getByTestId('invite-fixed-ttl').textContent).toContain('固定 10 分钟');
+    expect(within(panel).getByTestId('invite-fixed-ttl').textContent).toContain('不能修改时长');
+    expect(within(panel).queryByRole('radiogroup')).toBeNull();
+    expect(within(panel).queryByRole('radio')).toBeNull();
+    expect(within(panel).getByTestId('own-invite-code')).toHaveTextContent('GLI2-demo-player-600s-4p7w');
+    expect(within(panel).getByTestId('own-invite-expiry').textContent).toContain('时长 10 分钟');
+    // 只有自己的两条记录（active + revoked），看不到房主/管理员/其他玩家的记录
+    expect(within(panel).getAllByTestId(/^invite-row-/)).toHaveLength(2);
+    expect(within(panel).queryByTestId('invite-row-1000000000000020')).toBeNull();
+    expect(within(panel).queryByTestId('invite-row-1000000000000023')).toBeNull();
+    expect(within(panel).queryByTestId('invite-row-1000000000000024')).toBeNull();
+    expect(within(panel).getByTestId('invite-row-1000000000000021')).toHaveAttribute('data-status', 'active');
+    expect(within(panel).getByTestId('invite-row-1000000000000022')).toHaveAttribute('data-status', 'revoked');
+    expect(within(panel).getAllByRole('button', { name: /^撤销邀请码：/ })).toHaveLength(1);
+
+    // 撤销自己的邀请码
+    await user.click(within(panel).getByRole('button', { name: '撤销我的邀请码' }));
+    let dlg = alertDialog();
+    await user.click(within(dlg).getByRole('button', { name: '撤销邀请码' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card(PLAYER_NET)).queryByTestId('own-invite-code')).toBeNull());
+    // 再次生成：仍为固定 10 分钟，不出现时长选择
+    await user.click(within(card(PLAYER_NET)).getByRole('button', { name: '生成邀请码' }));
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '生成邀请码？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('10 分钟');
+    await user.click(within(dlg).getByRole('button', { name: '生成邀请码' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card(PLAYER_NET)).getByTestId('own-invite-code')).toBeInTheDocument());
+    expect(within(card(PLAYER_NET)).queryByRole('radiogroup')).toBeNull();
+    expect(within(card(PLAYER_NET)).getByTestId('own-invite-expiry').textContent).toContain('时长 10 分钟');
+    const rows = within(card(PLAYER_NET)).getAllByTestId(/^invite-row-/);
+    expect(rows).toHaveLength(3);
+    expect(rows.filter((r) => r.getAttribute('data-status') === 'active')).toHaveLength(1);
+  }, 25000);
+
+  it('访客：无邀请码入口、无生成/更换/撤销按钮，仅能看到自己的历史记录；加入说明常驻', async () => {
+    const user = await renderApp();
+    const guest = card(GUEST_NET);
+    await openTab(user, guest, /邀请码/);
+    const panel = within(guest).getByTestId('invites-panel');
+    expect(within(panel).getByTestId('guest-no-invite').textContent).toContain('访客不能创建或分享邀请码');
+    expect(within(panel).queryByTestId('my-invite-card')).toBeNull();
+    expect(within(panel).queryAllByRole('button')).toHaveLength(0);
+    expect(within(panel).queryByRole('radiogroup')).toBeNull();
+    expect(within(panel).getAllByTestId(/^invite-row-/)).toHaveLength(1);
+    expect(within(panel).getByTestId('invite-row-1000000000000031')).toHaveAttribute('data-status', 'invalid');
+    expect(within(panel).getByTestId('invite-join-note').textContent).toContain('加入一律为访客');
+  }, 20000);
+});
+
+describe('隧道 UI（所有权、锁/配额/访客保留状态与可用操作）', () => {
+  it('房主视角：仅所有者可编辑/启停自有隧道；对管理员/玩家隧道可锁定（含升级/解锁）/删除；访客保留仅删除', async () => {
+    const user = await renderApp();
+    const host = card(HOST_NET);
+    expect(within(host).getByTestId('tunnel-quota-hint').textContent).toContain('11 / 32');
+    expect(within(host).getByTestId('tunnel-quota-hint').textContent).toContain('每人最多 2 条');
+
+    // 自有启用隧道：开关 + 编辑 + 删除，无锁定
+    const mine = tunnelRow(host, 'Minecraft 生存服');
+    expect(within(mine).getByText('在线')).toBeInTheDocument();
+    expect(within(mine).getByRole('switch', { name: '启用或停用隧道「Minecraft 生存服」' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(mine).getByRole('button', { name: '编辑隧道：Minecraft 生存服' })).toBeInTheDocument();
+    expect(within(mine).getByRole('button', { name: '删除隧道：Minecraft 生存服' })).toBeInTheDocument();
+    expect(within(mine).queryByRole('button', { name: /锁定/ })).toBeNull();
+    expect(within(mine).getByText(/本机直连 127\.0\.0\.1:25565/)).toBeInTheDocument();
+    // 自有停用隧道：显示“所有者停用”，可重新启用
+    const mineOff = tunnelRow(host, '基岩版 · 联机大厅');
+    expect(within(mineOff).getByText('所有者停用')).toBeInTheDocument();
+    expect(within(mineOff).getByRole('switch', { name: '启用或停用隧道「基岩版 · 联机大厅」' })).toHaveAttribute('aria-checked', 'false');
+    expect(within(mineOff).getByRole('switch', { name: '启用或停用隧道「基岩版 · 联机大厅」' })).toBeEnabled();
+
+    // 管理员隧道（在线，无锁）：房主可锁定/删除，不可编辑或启停
+    const azheTunnel = tunnelRow(host, '泰拉瑞亚 · 开黑');
+    expect(within(azheTunnel).getByText('在线')).toBeInTheDocument();
+    expect(within(azheTunnel).queryByRole('switch')).toBeNull();
+    expect(within(azheTunnel).queryByRole('button', { name: /编辑隧道/ })).toBeNull();
+    expect(within(azheTunnel).getByRole('button', { name: '锁定（房主级）：泰拉瑞亚 · 开黑' })).toBeInTheDocument();
+    expect(within(azheTunnel).getByRole('button', { name: '删除隧道：泰拉瑞亚 · 开黑' })).toBeInTheDocument();
+    // 管理员隧道（已被房主锁）：可解锁/删除
+    const palworld = tunnelRow(host, 'Palworld 专用服');
+    expect(within(palworld).getByText('房主锁定')).toBeInTheDocument();
+    expect(within(palworld).getByTestId('lock-note-Palworld 专用服')).toHaveTextContent('由房主锁定');
+    expect(within(palworld).getByRole('button', { name: '解锁隧道：Palworld 专用服' })).toBeInTheDocument();
+    expect(within(palworld).queryByRole('button', { name: /锁定：/ })).toBeNull();
+    expect(within(palworld).queryByRole('switch')).toBeNull();
+
+    // 玩家隧道（已有管理员锁）：房主可升级为房主锁 / 解锁 / 删除
+    const valheim = tunnelRow(host, '英灵神殿 · 开荒');
+    expect(within(valheim).getByText('管理员锁定')).toBeInTheDocument();
+    expect(within(valheim).getByTestId('lock-note-英灵神殿 · 开荒').textContent).toContain('由管理员「阿哲」锁定');
+    expect(within(valheim).getByRole('button', { name: '升级为房主锁定：英灵神殿 · 开荒' })).toBeInTheDocument();
+    expect(within(valheim).getByRole('button', { name: '解锁隧道：英灵神殿 · 开荒' })).toBeInTheDocument();
+    expect(within(valheim).queryByRole('switch')).toBeNull();
+    // 玩家隧道：配额禁用状态，可锁定/删除
+    const quota = tunnelRow(host, 'Minecraft 小号服');
+    expect(within(quota).getByText('配额禁用')).toBeInTheDocument();
+    expect(within(quota).queryByText('在线')).toBeNull();
+    expect(within(quota).getByRole('button', { name: '锁定（房主级）：Minecraft 小号服' })).toBeInTheDocument();
+    // 访客保留隧道：仅删除
+    const retained = tunnelRow(host, '泰拉瑞亚 · 旧服');
+    expect(within(retained).getByText('访客保留')).toBeInTheDocument();
+    expect(within(retained).queryByRole('switch')).toBeNull();
+    expect(within(retained).getByRole('button', { name: '删除隧道：泰拉瑞亚 · 旧服' })).toBeInTheDocument();
+    expect(within(retained).queryByRole('button', { name: /锁定|解锁|编辑/ })).toBeNull();
+
+    // 锁定玩家隧道（房主级）
+    await user.click(within(host).getByRole('button', { name: '锁定（房主级）：星露谷 · 合作农场' }));
+    let dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '锁定隧道「星露谷 · 合作农场」？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('所有者「小雨」');
+    expect(dlg.textContent).toContain('房主级锁定');
+    expect(dlg.textContent).toContain('只有房主可以解除');
+    await user.click(within(dlg).getByRole('button', { name: '取消' }));
+    expect(within(tunnelRow(host, '星露谷 · 合作农场')).getByText('在线')).toBeInTheDocument();
+    await user.click(within(host).getByRole('button', { name: '锁定（房主级）：星露谷 · 合作农场' }));
+    await confirmDialog('确认锁定（房主级）');
+    await waitFor(() => expect(within(tunnelRow(host, '星露谷 · 合作农场')).getByText('房主锁定')).toBeInTheDocument());
+    expect(within(tunnelRow(host, '星露谷 · 合作农场')).getByRole('button', { name: '解锁隧道：星露谷 · 合作农场' })).toBeInTheDocument();
+    expect(within(tunnelRow(host, '星露谷 · 合作农场')).queryByText('在线')).toBeNull();
+
+    // 升级管理员锁 → 房主锁
+    await user.click(within(host).getByRole('button', { name: '升级为房主锁定：英灵神殿 · 开荒' }));
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '升级为房主锁定「英灵神殿 · 开荒」？' })).toBeInTheDocument();
+    await user.click(within(dlg).getByRole('button', { name: '升级为房主锁定' }));
+    await waitFor(() => {
+      const row = tunnelRow(card(HOST_NET), '英灵神殿 · 开荒');
+      expect(within(row).getByText('房主锁定')).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: /升级为房主锁定/ })).toBeNull();
+    });
+
+    // 解锁管理员隧道 → 恢复在线并重新出现所有者开关
+    await user.click(within(host).getByRole('button', { name: '解锁隧道：Palworld 专用服' }));
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '解除隧道「Palworld 专用服」的锁定？' })).toBeInTheDocument();
+    await user.click(within(dlg).getByRole('button', { name: '解除锁定' }));
+    await waitFor(() => {
+      const row = tunnelRow(card(HOST_NET), 'Palworld 专用服');
+      expect(within(row).getByText('在线')).toBeInTheDocument();
+      expect(within(row).getByRole('button', { name: '锁定（房主级）：Palworld 专用服' })).toBeInTheDocument();
+      expect(within(row).getByRole('button', { name: '删除隧道：Palworld 专用服' })).toBeInTheDocument();
+      // 房主不是该隧道的所有者：解锁后仍没有参数编辑或启停开关
+      expect(within(row).queryByRole('switch')).toBeNull();
+      expect(within(row).queryByRole('button', { name: /编辑隧道/ })).toBeNull();
+    });
+
+    // 删除他人隧道
+    await user.click(within(card(HOST_NET)).getByRole('button', { name: '删除隧道：Palworld 专用服' }));
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '删除隧道「Palworld 专用服」？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('所有者「阿哲」');
+    expect(dlg.textContent).toContain('所有经它转发的连接会被中断');
+    await user.click(within(dlg).getByRole('button', { name: '删除隧道' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(await screen.findByText(/已删除隧道「Palworld 专用服」/)).toBeInTheDocument();
+    expect(within(card(HOST_NET)).queryByTestId('tunnel-row-Palworld 专用服')).toBeNull();
+  }, 40000);
+
+  it('创建/编辑自己的隧道：外部端口冲突提示、配额内创建、启停与删除；玩家配额满时禁用添加入口', async () => {
+    const user = await renderApp();
+    const host = card(HOST_NET);
+
+    // 房主添加隧道：先填冲突的外部端口
+    await user.click(within(host).getByRole('button', { name: '添加隧道' }));
+    let dlg = screen.getByRole('dialog');
+    expect(within(dlg).getByRole('heading', { name: '添加隧道' })).toBeInTheDocument();
+    await user.type(within(dlg).getByLabelText('隧道名称'), '测试新隧道');
+    await user.type(within(dlg).getByLabelText('本地目标端口'), '50000');
+    await user.type(within(dlg).getByLabelText('对外端口'), '25565');
+    await user.click(within(dlg).getByRole('button', { name: '创建隧道' }));
+    const summary = await within(dlg).findByTestId('tunnel-form-error');
+    expect(summary).toHaveTextContent('外部端口 25565 冲突');
+    expect(summary).toHaveTextContent('Minecraft 生存服');
+    // 修正对外端口后创建成功
+    await user.clear(within(dlg).getByLabelText('对外端口'));
+    await user.type(within(dlg).getByLabelText('对外端口'), '40000');
+    await user.click(within(dlg).getByRole('button', { name: '创建隧道' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(card('小周的星露谷牧场', 'member')).toBeInTheDocument();
+    expect(await screen.findByText(/已添加隧道「测试新隧道」/)).toBeInTheDocument();
+    const added = tunnelRow(card(HOST_NET), '测试新隧道');
+    expect(within(added).getByText('在线')).toBeInTheDocument();
+    expect(added.textContent).toContain('127.0.0.1:50000');
+    expect(added.textContent).toContain(':40000');
+    expect(added.textContent).toContain('本机直连 127.0.0.1:50000');
 
-    await user.click(screen.getByRole('button', { name: '导入邀请码' }));
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/内置示例邀请都已加入过/)).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: '填入演示邀请码' })).not.toBeInTheDocument();
+    // 编辑自己的隧道
+    await user.click(within(card(HOST_NET)).getByRole('button', { name: '编辑隧道：测试新隧道' }));
+    dlg = screen.getByRole('dialog');
+    expect(within(dlg).getByRole('heading', { name: '编辑隧道「测试新隧道」' })).toBeInTheDocument();
+    const nameInput = within(dlg).getByLabelText('隧道名称') as HTMLInputElement;
+    expect(nameInput.value).toBe('测试新隧道');
+    expect((within(dlg).getByLabelText('对外端口') as HTMLInputElement).value).toBe('40000');
+    await user.clear(nameInput);
+    await user.type(nameInput, '测试新隧道改');
+    await user.click(within(dlg).getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card(HOST_NET)).getByTestId('tunnel-row-测试新隧道改')).toBeInTheDocument());
+    expect(within(card(HOST_NET)).queryByTestId('tunnel-row-测试新隧道')).toBeNull();
+
+    // 启停自己的隧道
+    const toggle = within(tunnelRow(card(HOST_NET), '测试新隧道改')).getByRole('switch', {
+      name: '启用或停用隧道「测试新隧道改」',
+    });
+    await user.click(toggle);
+    await waitFor(() => {
+      const row = tunnelRow(card(HOST_NET), '测试新隧道改');
+      expect(within(row).getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+      expect(within(row).getByText('所有者停用')).toBeInTheDocument();
+    });
+    await user.click(within(tunnelRow(card(HOST_NET), '测试新隧道改')).getByRole('switch'));
+    await waitFor(() => expect(within(tunnelRow(card(HOST_NET), '测试新隧道改')).getByText('在线')).toBeInTheDocument());
+
+    // 删除自己的隧道
+    await user.click(within(card(HOST_NET)).getByRole('button', { name: '删除隧道：测试新隧道改' }));
+    dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '删除隧道「测试新隧道改」？' })).toBeInTheDocument();
+    await user.click(within(dlg).getByRole('button', { name: '删除隧道' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card(HOST_NET)).queryByTestId('tunnel-row-测试新隧道改')).toBeNull());
+
+    // 玩家视角：自有 2/2 条 → 添加按钮禁用；自己的停用隧道可启用；他人隧道只读（含被管理员锁定的）
+    const player = card(PLAYER_NET);
+    expect(within(player).getByTestId('own-quota-count')).toHaveTextContent('你当前自有 2 / 2 条');
+    const addBtn = within(player).getByRole('button', { name: '添加隧道' });
+    expect(addBtn).toBeDisabled();
+    expect(addBtn).toHaveAttribute('title', expect.stringContaining('配额已满'));
+    expect(within(player).getByTestId('quota-full-note').textContent).toContain('删除自己的旧隧道后才能创建新隧道');
+
+    const own = tunnelRow(player, '我的世界小服');
+    const ownSwitch = within(own).getByRole('switch', { name: '启用或停用隧道「我的世界小服」' });
+    expect(ownSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(ownSwitch).toBeEnabled();
+    expect(within(own).getByRole('button', { name: '编辑隧道：我的世界小服' })).toBeInTheDocument();
+    await user.click(ownSwitch);
+    await waitFor(() => {
+      const row = tunnelRow(card(PLAYER_NET), '我的世界小服');
+      expect(within(row).getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+      expect(within(row).getByText('在线')).toBeInTheDocument();
+    });
+    // 自己的配额满后删除一条 → 添加入口恢复可用
+    await user.click(within(card(PLAYER_NET)).getByRole('button', { name: '删除隧道：我的世界小服' }));
+    let dlgPlayer = alertDialog();
+    expect(within(dlgPlayer).getByRole('heading', { name: '删除隧道「我的世界小服」？' })).toBeInTheDocument();
+    expect(dlgPlayer.textContent).toContain('你在「阿哲的泰拉瑞亚小屋」中的隧道');
+    await user.click(within(dlgPlayer).getByRole('button', { name: '删除隧道' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => {
+      expect(within(card(PLAYER_NET)).getByTestId('own-quota-count')).toHaveTextContent('你当前自有 1 / 2 条');
+      expect(within(card(PLAYER_NET)).getByRole('button', { name: '添加隧道' })).toBeEnabled();
+    });
+    expect(within(card(PLAYER_NET)).queryByTestId('quota-full-note')).toBeNull();
+
+    // 玩家对他人隧道（房主/管理员/被锁的玩家隧道）只读
+    for (const [name, owner] of [
+      ['泰拉瑞亚 · 开荒局', '阿哲'],
+      ['泰拉瑞亚 MOD 服', '小雨'],
+      ['饥荒联机版', '老王'],
+    ] as const) {
+      const row = tunnelRow(card(PLAYER_NET), name);
+      expect(within(row).queryByRole('switch')).toBeNull();
+      expect(within(row).queryByRole('button')).toBeNull();
+      expect(within(row).getByTestId(`tunnel-readonly-${name}`).textContent).toContain(`只读（所有者：${owner}）`);
+    }
+    const lockedByAdmin = tunnelRow(card(PLAYER_NET), '饥荒联机版');
+    expect(within(lockedByAdmin).getByText('管理员锁定')).toBeInTheDocument();
+    expect(within(lockedByAdmin).getByTestId('lock-note-饥荒联机版').textContent).toContain('由管理员「小雨」锁定');
+    expect(within(card(PLAYER_NET)).getByTestId('tunnel-quota-hint').textContent).toContain('5 / 32');
+  }, 40000);
+
+  it('管理员视角：对玩家隧道只能禁用/解锁/删除（无参数编辑与启停）；管理员/房主隧道只读；访客保留仅删除', async () => {
+    const user = await renderApp();
+    const adminNet = card(ADMIN_NET);
+    // 房主隧道 / 其他管理员隧道：完全只读
+    for (const [name, owner] of [
+      ['测试服 · 固定房间', '老周'],
+      ['老陈的模组服', '老陈'],
+    ] as const) {
+      const row = tunnelRow(adminNet, name);
+      expect(within(row).queryByRole('switch')).toBeNull();
+      expect(within(row).queryByRole('button')).toBeNull();
+      expect(within(row).getByTestId(`tunnel-readonly-${name}`).textContent).toContain(`只读（所有者：${owner}）`);
+    }
+    // 自己的隧道：可编辑/启停/删除，无锁定
+    const own = tunnelRow(adminNet, '本地联机测试');
+    expect(within(own).getByRole('switch', { name: '启用或停用隧道「本地联机测试」' })).toBeInTheDocument();
+    expect(within(own).getByRole('button', { name: '编辑隧道：本地联机测试' })).toBeInTheDocument();
+    expect(within(own).getByRole('button', { name: '删除隧道：本地联机测试' })).toBeInTheDocument();
+    expect(within(own).queryByRole('button', { name: /锁定/ })).toBeNull();
+
+    // 玩家隧道（无锁）：只有 锁定 + 删除，没有编辑或启停
+    const double = tunnelRow(adminNet, '双人成行');
+    expect(within(double).getByRole('button', { name: '锁定：双人成行' })).toBeInTheDocument();
+    expect(within(double).getByRole('button', { name: '删除隧道：双人成行' })).toBeInTheDocument();
+    expect(within(double).queryByRole('button', { name: /编辑隧道/ })).toBeNull();
+    expect(within(double).queryByRole('switch')).toBeNull();
+    // 玩家隧道（已有管理员锁）：只有 解锁 + 删除，没有再次锁定
+    const oldHall = tunnelRow(adminNet, '旧版联机大厅');
+    expect(within(oldHall).getByText('管理员锁定')).toBeInTheDocument();
+    expect(within(oldHall).getByTestId('lock-note-旧版联机大厅').textContent).toContain('由管理员「小明」锁定');
+    expect(within(oldHall).getByRole('button', { name: '解锁隧道：旧版联机大厅' })).toBeInTheDocument();
+    expect(within(oldHall).getByRole('button', { name: '删除隧道：旧版联机大厅' })).toBeInTheDocument();
+    expect(within(oldHall).queryByRole('button', { name: /锁定：/ })).toBeNull();
+    // 其他玩家隧道：可锁定/删除
+    const factory = tunnelRow(adminNet, '像素工厂 · 多人');
+    expect(within(factory).getByRole('button', { name: '锁定：像素工厂 · 多人' })).toBeInTheDocument();
+    expect(within(factory).queryByRole('switch')).toBeNull();
+    // 访客保留隧道：仅删除
+    const guestRetained = tunnelRow(adminNet, '访客旧隧道');
+    expect(within(guestRetained).getByText('访客保留')).toBeInTheDocument();
+    expect(within(guestRetained).getByRole('button', { name: '删除隧道：访客旧隧道' })).toBeInTheDocument();
+    expect(within(guestRetained).queryByRole('button', { name: /锁定|解锁|编辑/ })).toBeNull();
+    expect(within(guestRetained).queryByRole('switch')).toBeNull();
+
+    // 管理员锁定玩家隧道 → 管理员级锁，可再解锁
+    await user.click(within(adminNet).getByRole('button', { name: '锁定：双人成行' }));
+    let dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '锁定隧道「双人成行」？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('管理员级锁定');
+    expect(dlg.textContent).toContain('管理员或房主可以解除');
+    await user.click(within(dlg).getByRole('button', { name: '确认锁定（管理员级）' }));
+    await waitFor(() => {
+      const row = tunnelRow(card(ADMIN_NET), '双人成行');
+      expect(within(row).getByText('管理员锁定')).toBeInTheDocument();
+      expect(within(row).getByTestId('lock-note-双人成行').textContent).toContain('由管理员「小明」锁定');
+      expect(within(row).getByRole('button', { name: '解锁隧道：双人成行' })).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: /锁定：/ })).toBeNull();
+      expect(within(row).queryByText('在线')).toBeNull();
+    });
+    await user.click(within(card(ADMIN_NET)).getByRole('button', { name: '解锁隧道：双人成行' }));
+    dlg = alertDialog();
+    await user.click(within(dlg).getByRole('button', { name: '解除锁定' }));
+    await waitFor(() => expect(within(tunnelRow(card(ADMIN_NET), '双人成行')).getByText('在线')).toBeInTheDocument());
+  }, 30000);
+
+  it('访客视角：无添加隧道入口；自有访客保留隧道仅可删除（无启用/编辑/锁定）', async () => {
+    const user = await renderApp();
+    const guest = card(GUEST_NET);
+    expect(within(guest).getByTestId('guest-no-tunnel').textContent).toContain('访客不能创建隧道');
+    expect(within(guest).queryByRole('button', { name: '添加隧道' })).toBeNull();
+    // 他人隧道只读
+    const hostTunnel = tunnelRow(guest, '星露谷物语 · 合作农场');
+    expect(within(hostTunnel).queryByRole('button')).toBeNull();
+    expect(within(hostTunnel).queryByRole('switch')).toBeNull();
+    expect(within(hostTunnel).getByTestId('tunnel-readonly-星露谷物语 · 合作农场').textContent).toContain('只读（所有者：小周）');
+    // 自己的访客保留隧道：只有删除
+    const retained = tunnelRow(guest, '我曾经的小屋');
+    expect(within(retained).getByText('访客保留')).toBeInTheDocument();
+    expect(within(retained).getByTestId('retained-note-我曾经的小屋').textContent).toContain('仅可删除');
+    expect(within(retained).queryByRole('switch')).toBeNull();
+    expect(within(retained).queryByRole('button', { name: /编辑隧道|锁定|解锁/ })).toBeNull();
+    expect(within(retained).getByRole('button', { name: '删除隧道：我曾经的小屋' }).textContent).toContain('删除');
+    await user.click(within(retained).getByRole('button', { name: '删除隧道：我曾经的小屋' }));
+    const dlg = alertDialog();
+    expect(within(dlg).getByRole('heading', { name: '删除隧道「我曾经的小屋」？' })).toBeInTheDocument();
+    expect(dlg.textContent).toContain('你在「小周的星露谷牧场」中的隧道');
+    await user.click(within(dlg).getByRole('button', { name: '删除隧道' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card(GUEST_NET)).queryByTestId('tunnel-row-我曾经的小屋')).toBeNull());
+    expect(within(card(GUEST_NET)).queryByRole('button', { name: '添加隧道' })).toBeNull();
+  }, 25000);
+});
+
+describe('关闭行为、不再询问与托盘菜单状态', () => {
+  it('默认“每次询问”：X 询问弹窗默认焦点“最小化到托盘”、键盘 Esc 可用；未勾选不记住；勾选后记住本次选择并直接按偏好处理', async () => {
+    const user = await renderApp();
+    await goSettings(user);
+
+    // 默认偏好
+    expect(screen.getByRole('radiogroup', { name: '关闭主窗口时' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /^每次询问/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^最小化到托盘/ })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: /^直接退出/ })).not.toBeChecked();
+
+    const preview = screen.getByRole('button', { name: /预览关闭询问弹窗/ });
+    await user.click(preview);
+    let dlg = await screen.findByRole('alertdialog');
+    expect(within(dlg).getByRole('heading', { name: '关闭 Game Link？' })).toBeInTheDocument();
+    expect(within(dlg).getByRole('button', { name: '最小化到托盘' })).toBeInTheDocument();
+    expect(within(dlg).getByRole('button', { name: '关闭客户端' })).toBeInTheDocument();
+    // 默认焦点“最小化到托盘”
+    expect(within(dlg).getByRole('button', { name: '最小化到托盘' })).toHaveFocus();
+    const remember = within(dlg).getByRole('checkbox', { name: /不再询问，记住我的选择/ });
+    expect(remember).not.toBeChecked();
+    expect(within(dlg).queryByRole('button', { name: '关闭对话框' })).toBeNull();
+
+    // Esc = 最小化到托盘（安全默认），不记住
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  });
-
-  it('启停网络：房主停止后成员离线，重新开启恢复运行；成员网络开关同样生效', async () => {
-    const user = await renderApp();
-    const host = card('周末开黑', 'host');
-    const sw = within(host).getByRole('switch', { name: '开启或停止网络「周末开黑」' });
-
-    // 在线时可调整邀请码有效期/更换。
-    expect(within(host).getByRole('radio', { name: '7 日' })).toBeEnabled();
-    expect(within(host).getByRole('button', { name: '更换邀请码' })).toBeEnabled();
-
-    await user.click(sw);
-    await waitFor(() => expect(host).toHaveAttribute('data-status', 'stopped'));
-    expect(within(host).getByText('已停止')).toBeInTheDocument();
-    expect(within(host).getByRole('switch', { name: '开启或停止网络「周末开黑」' })).toHaveAttribute('aria-checked', 'false');
-    expect(within(host).getByTestId('member-row-小樱的电脑')).toHaveTextContent('离线');
-    expect(within(host).getByText('0/3 在线')).toBeInTheDocument();
-    // 离线时仍可复制当前邀请码，但更换邀请码/调整有效期需先开启网络（与真实核心保持一致）。
-    expect(within(host).getByRole('button', { name: '复制邀请码' })).toBeEnabled();
-    expect(within(host).getByRole('radio', { name: '7 日' })).toBeDisabled();
-    expect(within(host).getByRole('button', { name: '更换邀请码' })).toBeDisabled();
-    expect(within(host).getByText(/网络当前未在线/)).toBeInTheDocument();
-    expect(lastToast()).toHaveTextContent('已停止「周末开黑」，房间已关闭');
-
-    await user.click(within(host).getByRole('switch', { name: '开启或停止网络「周末开黑」' }));
-    await waitFor(() => expect(host).toHaveAttribute('data-status', 'running'));
-    expect(within(host).getByRole('switch', { name: '开启或停止网络「周末开黑」' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(host).getByText('运行中')).toBeInTheDocument();
-    expect(within(host).getByRole('radio', { name: '7 日' })).toBeEnabled();
-    expect(within(host).getByRole('button', { name: '更换邀请码' })).toBeEnabled();
-    expect(lastToast()).toHaveTextContent('已开启「周末开黑」，房间在线');
-
-    const member = card('阿哲的泰拉瑞亚小屋', 'member');
-    await user.click(within(member).getByRole('switch', { name: '开启或停止网络「阿哲的泰拉瑞亚小屋」' }));
-    await waitFor(() => expect(member).toHaveAttribute('data-status', 'stopped'));
-    expect(within(member).getByText(/回环转发处于暂停状态/)).toBeInTheDocument();
-    expect(lastToast()).toHaveTextContent('已停止「阿哲的泰拉瑞亚小屋」，回环转发已关闭');
-  });
-
-  it('设置：服务器地址与建房密钥校验、保存与编辑、设备名称、重置演示数据', async () => {
-    const user = await renderApp();
-    await user.click(within(nav()).getByRole('button', { name: '设置' }));
-    await screen.findByRole('heading', { name: '设置', level: 1 });
-
-    // 添加服务器：空提交 → 两个字段报错。
-    await user.click(screen.getByRole('button', { name: '添加服务器' }));
-    let dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: '添加中继服务器' })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '保存服务器' }));
-    expect(within(dialog).getAllByRole('alert').map((e) => e.textContent)).toEqual([
-      '请输入服务器地址。',
-      '请输入建房密钥。',
-    ]);
-
-    // 协议前缀被拒绝；建房密钥只允许掩码显示。
-    await user.type(within(dialog).getByLabelText('服务器地址'), 'https://relay2.example.com');
-    const keyInput = within(dialog).getByLabelText('建房密钥');
-    expect(keyInput).toHaveAttribute('type', 'password');
-    await user.type(keyInput, VALID_HOST_KEY);
-    expect(keyInput).toHaveAttribute('type', 'password');
-    expect(within(dialog).getByRole('button', { name: '显示建房密钥' })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '显示建房密钥' }));
-    expect(within(dialog).getByLabelText('建房密钥')).toHaveAttribute('type', 'text');
-
-    await user.click(within(dialog).getByRole('button', { name: '保存服务器' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('无需填写 https:// 等前缀');
-
-    // 修正地址，填写备注并保存。
-    await user.clear(within(dialog).getByLabelText('服务器地址'));
-    await user.type(within(dialog).getByLabelText('服务器地址'), 'relay2.example.com');
-    await user.type(within(dialog).getByLabelText(/备注名称/), '备用节点 · 演示');
-    await user.click(within(dialog).getByRole('button', { name: '保存服务器' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-    const newRow = screen.getByTestId('server-row-relay2.example.com:443');
-    expect(newRow).toHaveTextContent('备用节点 · 演示');
-    expect(newRow).toHaveTextContent('尚未固定指纹 · 首次连接前需核对');
-    expect(within(newRow).getByText(`glhost_${'•'.repeat(12)}${VALID_HOST_KEY.slice(-4)}`)).toBeInTheDocument();
-    expect(lastToast()).toHaveTextContent('已添加中继服务器 relay2.example.com:443');
-
-    // TOFU：探测指纹 → 展示完整 SHA-256 指纹供核对 → 取消后保留待确认状态 → 再次打开并确认固定。
-    await user.click(within(newRow).getByRole('button', { name: '验证服务器 relay2.example.com:443 的证书指纹' }));
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: '确认服务器指纹' })).toBeInTheDocument();
-    expect(within(dialog).getByText(/为什么要核对指纹/)).toBeInTheDocument();
-    const fullFingerprint = within(dialog).getByTestId('fingerprint-value').textContent!;
-    expect(fullFingerprint).toMatch(/^([0-9a-f]{2}:){31}[0-9a-f]{2}$/);
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '取消' }));
-    await user.click(within(dialog).getByRole('button', { name: '取消' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    const pendingRow = screen.getByTestId('server-row-relay2.example.com:443');
-    expect(pendingRow).toHaveTextContent('待确认指纹');
-    expect(pendingRow).not.toHaveTextContent('已固定指纹');
-
-    // 再次点击“验证指纹”：直接展示已探测的待确认指纹（不重新探测），确认后固定。
-    await user.click(within(pendingRow).getByRole('button', { name: '验证服务器 relay2.example.com:443 的证书指纹' }));
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByTestId('fingerprint-value')).toHaveTextContent(fullFingerprint);
-    await user.click(within(dialog).getByRole('button', { name: '确认并固定指纹' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    const pinnedRow = screen.getByTestId('server-row-relay2.example.com:443');
-    expect(pinnedRow).toHaveTextContent('已固定指纹');
-    expect(pinnedRow).not.toHaveTextContent('尚未固定指纹');
-    expect(pinnedRow).not.toHaveTextContent('待确认指纹');
-    expect(within(pinnedRow).queryByRole('button', { name: /验证服务器/ })).not.toBeInTheDocument();
-    expect(lastToast()).toHaveTextContent('已固定服务器 relay2.example.com:443 的证书指纹');
-
-    // 被网络使用的服务器：地址锁定，删除按钮禁用；备注可改。
-    const primaryRow = screen.getByTestId('server-row-relay.example.com:443');
-    expect(within(primaryRow).getByRole('button', { name: '删除服务器 relay.example.com:443' })).toBeDisabled();
-    expect(primaryRow).toHaveTextContent('1 个网络使用中');
-    await user.click(within(primaryRow).getByRole('button', { name: '编辑服务器 relay.example.com:443' }));
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: '编辑中继服务器' })).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('服务器地址')).toBeDisabled();
-    expect(within(dialog).getByText(/该服务器正被 1 个网络使用，地址不可修改/)).toBeInTheDocument();
-    await user.clear(within(dialog).getByLabelText(/备注名称/));
-    await user.type(within(dialog).getByLabelText(/备注名称/), '示例中继 · 主节点');
-    await user.click(within(dialog).getByRole('button', { name: '保存修改' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByTestId('server-row-relay.example.com:443')).toHaveTextContent('示例中继 · 主节点');
-
-    // 删除未使用的新服务器。
-    await user.click(screen.getByRole('button', { name: '删除服务器 relay2.example.com:443' }));
-    dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByRole('heading', { name: '删除服务器「备用节点 · 演示」？' })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '删除服务器' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(screen.queryByTestId('server-row-relay2.example.com:443')).not.toBeInTheDocument();
-    expect(screen.getAllByTestId(/^server-row-/)).toHaveLength(2);
+    expect(await screen.findByText(/已最小化到托盘；Game Link 仍在后台运行/)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /^每次询问/ })).toBeChecked();
 
-    // 设备名称：空值报错，保存后 toast 并保持新值。
-    const deviceInput = screen.getByLabelText('设备名称');
-    await user.clear(deviceInput);
-    await user.type(deviceInput, '   ');
-    await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('请输入设备名称。');
-    await user.clear(deviceInput);
-    await user.type(deviceInput, '小樱的飞行堡垒');
-    await user.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(screen.getByLabelText('设备名称')).toHaveValue('小樱的飞行堡垒'));
-    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
-    expect(lastToast()).toHaveTextContent('设备名称已更新');
-
-    // 自动连接开关。
-    const autoSwitch = screen.getByRole('switch', { name: '启动时自动连接已启用的网络' });
-    expect(autoSwitch).toHaveAttribute('aria-checked', 'true');
-    await user.click(autoSwitch);
-    await waitFor(() => expect(screen.getByRole('switch', { name: '启动时自动连接已启用的网络' })).toHaveAttribute('aria-checked', 'false'));
-    expect(lastToast()).toHaveTextContent('已关闭：启动时不再自动连接网络');
-
-    // 重置演示数据：恢复到初始示例，服务器名称与设备名称还原。
-    await user.click(screen.getByRole('button', { name: '重置演示数据' }));
-    dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByRole('heading', { name: '重置演示数据？' })).toBeInTheDocument();
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '取消' }));
-    await user.click(within(dialog).getByRole('button', { name: '重置演示数据' }));
+    // 第二次仍弹出询问框；勾选“不再询问”并选择“关闭客户端”→ 记住为直接退出
+    await user.click(screen.getByRole('button', { name: /预览关闭询问弹窗/ }));
+    dlg = await screen.findByRole('alertdialog');
+    const remember2 = within(dlg).getByRole('checkbox', { name: /不再询问，记住我的选择/ });
+    expect(remember2).not.toBeChecked();
+    await user.click(remember2);
+    expect(remember2).toBeChecked();
+    await user.click(within(dlg).getByRole('button', { name: '关闭客户端' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(await screen.findByText('示例中继 · 主节点（演示）')).toBeInTheDocument();
-    expect(screen.getByLabelText('设备名称')).toHaveValue('我的电脑');
-    expect(lastToast()).toHaveTextContent('演示数据已重置为初始状态');
+    expect(await screen.findByText(/已关闭客户端，并记住选择/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^直接退出/ })).toBeChecked());
 
-    // 重置后回到网络页：初始 3 个网络。
-    await user.click(within(nav()).getByRole('button', { name: /网络 \/ 隧道/ }));
+    // 现在 X 不再弹窗，直接按“直接退出”处理
+    await user.click(screen.getByRole('button', { name: /预览关闭询问弹窗/ }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(await screen.findByText(/已按偏好关闭客户端/)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /^直接退出/ })).toBeChecked();
+
+    // 重新挂载 App（保留桥接持久化偏好）后偏好仍然生效
+    cleanup();
+    render(<App />);
     await screen.findByRole('heading', { name: '网络与隧道', level: 1 });
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
-  });
+    const user2 = userEvent.setup();
+    await goSettings(user2);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^直接退出/ })).toBeChecked());
+  }, 35000);
 
-  it('未固定指纹的服务器：创建网络时提示并引导到设置，验证并固定指纹后可创建网络', async () => {
+  it('设置关闭偏好为“最小化到托盘/直接退出/每次询问”并持久化；勾选不再询问时记住本次选择（最小化到托盘）', async () => {
     const user = await renderApp();
+    await goSettings(user);
 
-    // 添加一台未固定指纹的新服务器。
-    await user.click(within(nav()).getByRole('button', { name: '设置' }));
-    await screen.findByRole('heading', { name: '设置', level: 1 });
-    await user.click(screen.getByRole('button', { name: '添加服务器' }));
-    let dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('服务器地址'), 'relay3.example.com');
-    await user.type(within(dialog).getByLabelText('建房密钥'), VALID_HOST_KEY.replace('n', 'd'));
-    await user.type(within(dialog).getByLabelText(/备注名称/), '待验证节点');
-    await user.click(within(dialog).getByRole('button', { name: '保存服务器' }));
+    // 直接选择“最小化到托盘”
+    await user.click(screen.getByRole('radio', { name: /^最小化到托盘/ }));
+    expect(await screen.findByText(/关闭主窗口时：最小化到托盘（已保存到本机偏好）/)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /^最小化到托盘/ })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: /预览关闭询问弹窗/ }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(await screen.findByText(/已按偏好最小化到托盘/)).toBeInTheDocument();
+
+    // 改回“每次询问”，再通过弹窗勾选“不再询问”并选择“最小化到托盘”→ 偏好变为 tray
+    await user.click(screen.getByRole('radio', { name: /^每次询问/ }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^每次询问/ })).toBeChecked());
+    await user.click(screen.getByRole('button', { name: /预览关闭询问弹窗/ }));
+    const dlg = await screen.findByRole('alertdialog');
+    // 每次打开弹窗复选框都重置为未勾选
+    const remember = within(dlg).getByRole('checkbox', { name: /不再询问/ });
+    expect(remember).not.toBeChecked();
+    const minButton = within(dlg).getByRole('button', { name: '最小化到托盘' });
+    expect(minButton).toHaveFocus();
+    await user.click(remember);
+    await user.click(minButton);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(await screen.findByText(/已最小化到托盘，并记住选择：以后关闭主窗口直接最小化到托盘/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^最小化到托盘/ })).toBeChecked());
+    // 再次 X → 不再弹窗，直接最小化到托盘
+    await user.click(screen.getByRole('button', { name: /预览关闭询问弹窗/ }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  }, 30000);
+
+  it('托盘菜单状态：初始显示“关闭所有隧道”；批量停用后变为“开启所有隧道”；执行后再次恢复“关闭所有隧道”', async () => {
+    const user = await renderApp();
+    await goSettings(user);
+    const preview = screen.getByTestId('tray-menu-preview');
+    expect(within(preview).getByTestId('tray-menu-show')).toHaveTextContent('显示主窗口');
+    expect(within(preview).getByTestId('tray-menu-exit')).toHaveTextContent('退出 Game Link');
+    let toggleItem = within(preview).getByTestId('tray-menu-toggle');
+    expect(toggleItem).toHaveTextContent('关闭所有隧道');
+    expect(toggleItem).toHaveAttribute('data-disabled', 'false');
+    expect(within(preview).getByRole('button', { name: '模拟点击：关闭所有隧道' })).toBeEnabled();
+
+    await user.click(within(preview).getByRole('button', { name: '模拟点击：关闭所有隧道' }));
+    expect(await screen.findByText(/已关闭所有隧道：停用 4 条自有隧道，跳过 2 条/)).toBeInTheDocument();
+    await waitFor(() => expect(within(preview).getByTestId('tray-menu-toggle')).toHaveTextContent('开启所有隧道'));
+    toggleItem = within(preview).getByTestId('tray-menu-toggle');
+    expect(toggleItem).toHaveAttribute('data-disabled', 'false');
+    expect(within(preview).getByRole('button', { name: '模拟点击：开启所有隧道' })).toBeEnabled();
+
+    await user.click(within(preview).getByRole('button', { name: '模拟点击：开启所有隧道' }));
+    expect(await screen.findByText(/已开启所有隧道：启用 6 条/)).toBeInTheDocument();
+    await waitFor(() => expect(within(preview).getByTestId('tray-menu-toggle')).toHaveTextContent('关闭所有隧道'));
+
+    // 状态变化同步反映到网络卡片：所有自有非保留隧道恢复启用；访客保留隧道仍停用
+    await goNetworks(user);
+    expect(within(card(HOST_NET)).getByRole('switch', { name: '启用或停用隧道「基岩版 · 联机大厅」' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(card(ADMIN_NET)).getByRole('switch', { name: '启用或停用隧道「本地联机测试」' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(card(PLAYER_NET)).getByRole('switch', { name: '启用或停用隧道「我的世界小服」' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(card(GUEST_NET)).getByText('访客保留')).toBeInTheDocument();
+    expect(within(tunnelRow(card(GUEST_NET), '我曾经的小屋')).queryByRole('switch')).toBeNull();
+  }, 30000);
+});
+
+describe('创建网络与导入邀请码（GLI2 / 旧版拒绝 / 加入为访客）', () => {
+  it('导入演示邀请码：新成员一律为访客并展示对应角色与可用操作；旧版 GLI1 被明确拒绝', async () => {
+    const user = await renderApp();
+    await user.click(screen.getByRole('button', { name: '导入邀请码' }));
+    let dlg = screen.getByRole('dialog');
+    const box = within(dlg).getByLabelText(/邀请码（GLI2/);
+    await user.type(box, 'GLI1-abcdefghijk');
+    await user.click(within(dlg).getByRole('button', { name: '加入网络' }));
+    expect(await within(dlg).findByText(/旧版邀请码（GLI1）不兼容 v0\.2\.0/)).toBeInTheDocument();
+    expect(dlg.textContent).toContain('加入一律为访客');
+
+    await user.clear(box);
+    await user.click(within(dlg).getByRole('button', { name: /填入演示邀请码/ }));
+    expect((box as HTMLTextAreaElement).value).toBe('GLI2-demo-wanglao-forest-0001');
+    await user.click(within(dlg).getByRole('button', { name: '加入网络' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByTestId('server-row-relay3.example.com:443')).toHaveTextContent('尚未固定指纹');
+    expect(await screen.findByText(/已加入「老王的森林小屋」，你的身份为访客/)).toBeInTheDocument();
+    const joined = card('老王的森林小屋');
+    expect(joined).toHaveAttribute('data-role', '4');
+    expect(within(joined).getByText('我的角色：访客')).toBeInTheDocument();
+    // 新加入网络：访客无邀请码入口、无添加隧道入口
+    await openTab(user, joined, /邀请码/);
+    expect(within(joined).getByTestId('guest-no-invite')).toBeInTheDocument();
+    await openTab(user, joined, /隧道/);
+    expect(within(joined).getByTestId('guest-no-tunnel')).toBeInTheDocument();
+  }, 25000);
 
-    // 创建网络时选择该服务器：出现安全提示，提交被阻止并给出内联错误。
-    await user.click(within(nav()).getByRole('button', { name: /网络 \/ 隧道/ }));
-    await screen.findByRole('heading', { name: '网络与隧道', level: 1 });
+  it('创建网络：选择中继服务器与首枚邀请码时长（1/3/7 日/长期），创建后显示为房主网络', async () => {
+    const user = await renderApp();
     await user.click(screen.getByRole('button', { name: '创建网络' }));
-    dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('网络名称'), '待验证服务器网络');
-    await user.selectOptions(
-      within(dialog).getByLabelText('中继服务器'),
-      within(dialog).getByRole('option', { name: /relay3\.example\.com/ }),
-    );
-    expect(within(dialog).getByText('该服务器尚未固定证书指纹')).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '创建网络' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(
-      '该服务器的证书指纹尚未确认，请先在「设置」中验证并固定服务器指纹。',
-    );
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
-
-    // 按提示跳到设置，探测并确认指纹。
-    await user.click(within(dialog).getByRole('button', { name: '前往设置验证指纹' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await screen.findByRole('heading', { name: '设置', level: 1 });
-    const row = screen.getByTestId('server-row-relay3.example.com:443');
-    await user.click(within(row).getByRole('button', { name: '验证服务器 relay3.example.com:443 的证书指纹' }));
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByTestId('fingerprint-value').textContent).toMatch(/^([0-9a-f]{2}:){31}[0-9a-f]{2}$/);
-    await user.click(within(dialog).getByRole('button', { name: '确认并固定指纹' }));
+    const dlg = screen.getByRole('dialog');
+    expect(within(dlg).getByRole('heading', { name: '创建网络' })).toBeInTheDocument();
+    await user.type(within(dlg).getByLabelText('网络名称'), '周日联机室');
+    const ttlGroup = within(dlg).getByRole('radiogroup', { name: '首枚邀请码时长' });
+    expect(within(ttlGroup).getAllByRole('radio').map((r) => r.textContent)).toEqual(['1 日', '3 日', '7 日', '长期']);
+    await user.click(within(ttlGroup).getByRole('radio', { name: '3 日' }));
+    await user.click(within(dlg).getByRole('button', { name: '创建网络' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByTestId('server-row-relay3.example.com:443')).toHaveTextContent('已固定指纹');
-
-    // 再次创建网络：安全提示消失，成功创建并生成邀请码。
-    await user.click(within(nav()).getByRole('button', { name: /网络 \/ 隧道/ }));
-    await screen.findByRole('heading', { name: '网络与隧道', level: 1 });
-    await user.click(screen.getByRole('button', { name: '创建网络' }));
-    dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('网络名称'), '待验证服务器网络');
-    await user.selectOptions(
-      within(dialog).getByLabelText('中继服务器'),
-      within(dialog).getByRole('option', { name: /relay3\.example\.com/ }),
-    );
-    expect(within(dialog).queryByText('该服务器尚未固定证书指纹')).not.toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '创建网络' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    const heading = await screen.findByRole('heading', { name: '待验证服务器网络', level: 3 });
-    const created = heading.closest('article')!;
-    expect(within(created).getByText('待验证节点')).toBeInTheDocument();
-    expect(within(created).getByText('第 1 版')).toBeInTheDocument();
-    expect(within(created).getByTestId('invite-code').textContent).toMatch(/^GLI1-/);
-    expect(lastToast()).toHaveTextContent('网络「待验证服务器网络」已创建并开启，邀请码已生成');
-  });
-
-  it('日志：按级别/范围/关键词筛选、复制当前视图与清空日志', async () => {
-    const user = await renderApp();
-    await user.click(within(nav()).getByRole('button', { name: /日志/ }));
-    await screen.findByRole('heading', { name: '运行日志', level: 1 });
-    expect(document.querySelectorAll('.log-row')).toHaveLength(12);
-
-    await user.click(screen.getByRole('button', { name: /^警告/ }));
-    expect(document.querySelectorAll('.log-row')).toHaveLength(1);
-    expect(document.querySelector('.log-row')).toHaveAttribute('data-level', 'warn');
-    expect(screen.getByText('显示 1 条 · 共 12 条')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: /^全部/ }));
-    await user.selectOptions(screen.getByLabelText('按网络范围筛选日志'), '系统');
-    expect(document.querySelectorAll('.log-row')).toHaveLength(2);
-    expect([...document.querySelectorAll('.log-scope')].every((el) => el.textContent === '系统')).toBe(true);
-
-    await user.selectOptions(screen.getByLabelText('按网络范围筛选日志'), 'all');
-    await user.type(screen.getByLabelText('搜索日志'), '邀请码');
-    expect(document.querySelectorAll('.log-row')).toHaveLength(1);
-    expect(screen.getByText(/正在使用邀请码加入网络/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '清空搜索关键词' }));
-
-    // 无结果时展示空状态并可一键清除筛选。
-    await user.type(screen.getByLabelText('搜索日志'), '不存在的关键词');
-    expect(document.querySelectorAll('.log-row')).toHaveLength(0);
-    expect(screen.getByText('没有符合条件的日志')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '清除筛选条件' }));
-    expect(document.querySelectorAll('.log-row')).toHaveLength(12);
-    expect(screen.getByLabelText('搜索日志')).toHaveValue('');
-
-    // 复制当前日志（按时间升序、含级别与网络名）。
-    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
-    await user.click(screen.getByRole('button', { name: '复制当前日志' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    const copied = writeText.mock.calls[0]![0] as string;
-    const lines = copied.split('\r\n');
-    expect(lines).toHaveLength(12);
-    expect(lines[0]).toMatch(/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] \[信息] \[阿哲的泰拉瑞亚小屋] 正在使用邀请码加入网络/);
-    expect(lines[lines.length - 1]).toContain('[信息] [系统] 已载入 3 个网络档案与 2 个中继服务器配置');
-    expect(lastToast()).toHaveTextContent('已复制 12 条日志到剪贴板');
-
-    // 清空日志需要确认。
-    await user.click(screen.getByRole('button', { name: '清空日志' }));
-    let dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByRole('heading', { name: '清空全部日志？' })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '取消' }));
-    expect(document.querySelectorAll('.log-row')).toHaveLength(12);
-
-    await user.click(screen.getByRole('button', { name: '清空日志' }));
-    dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('button', { name: '清空日志' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(document.querySelectorAll('.log-row')).toHaveLength(0);
-    expect(screen.getByText('还没有日志')).toBeInTheDocument();
-    expect(screen.getByText('共 0 条 · 最新在前')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '清空日志' })).toBeDisabled();
-    expect(lastToast()).toHaveTextContent('日志已清空');
-  });
+    expect(await screen.findByText(/网络「周日联机室」已创建并持久保存在中继/)).toBeInTheDocument();
+    const created = card('周日联机室');
+    expect(created).toHaveAttribute('data-role', '1');
+    expect(within(created).getByText('我的角色：房主')).toBeInTheDocument();
+    await openTab(user, created, /邀请码/);
+    expect(within(created).getByTestId('own-invite-code').textContent).toMatch(/^GLI2-demo-/);
+    expect(within(created).getByTestId('own-invite-expiry').textContent).toContain('时长 3 日');
+  }, 25000);
 });

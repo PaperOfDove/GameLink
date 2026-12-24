@@ -11,8 +11,11 @@ import (
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// TestDeployExampleConfigIsUsableAfterRealKey 校验 deploy/server.example.json：
-// 占位符本身不是合法的 host_public_key（防止直接拿示例配置上线），替换为真实公钥后可通过严格校验。
+// TestDeployExampleConfigIsUsableAfterRealKey 校验 deploy/server.example.json（v0.2 / gamelink/2）：
+//   - 示例必须是 version=2 占位示例，字段名/默认值与 pkg/config 的 ServerConfig/Limits/RateLimits 完全一致；
+//   - 占位 host_public_key 不是合法的 64 位 hex 公钥：直接 LoadServer/Validate 必须被拒绝（防止直接拿示例上线）；
+//   - 仅把 host_public_key 替换为 init 生成的真实 v2 派生公钥后，config.LoadServer / Validate 必须通过，
+//     且其余字段等于默认值（systemd 原生默认 443、/etc/gamelink、/var/lib/gamelink）。
 func TestDeployExampleConfigIsValidAfterReplacingHostKey(t *testing.T) {
 	path := filepath.Join("..", "deploy", "server.example.json")
 	data, err := os.ReadFile(path)
@@ -20,6 +23,9 @@ func TestDeployExampleConfigIsValidAfterReplacingHostKey(t *testing.T) {
 		t.Fatalf("read example config: %v", err)
 	}
 	// 原始示例必须无法直接加载为合法配置（占位 host_public_key 不是 64 位 hex）。
+	if _, err := config.LoadServer(path); err == nil {
+		t.Fatal("example config with placeholder host_public_key must be rejected by config.LoadServer")
+	}
 	var cfg config.ServerConfig
 	if err := json.Unmarshal(data, &cfg); err == nil {
 		if aerr := cfg.ApplyDefaults(); aerr == nil {
@@ -28,20 +34,44 @@ func TestDeployExampleConfigIsValidAfterReplacingHostKey(t *testing.T) {
 			}
 		}
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("example config is not a JSON object: %v", err)
+	}
+	// 示例必须是 v0.2（version=2），并保留明显非法的占位公钥（不得误填为合法密钥或建房密钥明文）。
+	var version int
+	if err := json.Unmarshal(fields["version"], &version); err != nil || version != config.ConfigVersion {
+		t.Fatalf("example config version = %d (err=%v), want %d (v0.2 / gamelink/2)", version, err, config.ConfigVersion)
+	}
+	var placeholderKey protocol.PublicKey
+	if err := json.Unmarshal(fields["host_public_key"], &placeholderKey); err == nil {
+		t.Fatal("example host_public_key placeholder must not be a valid 64-hex public key")
+	}
+	if strings.Contains(string(data), "glhost_") {
+		t.Fatal("example config must never contain a host key")
+	}
 	// 仅替换 host_public_key 为 init 生成的真实公钥后，其余字段应完全合法且等于默认值。
 	raw, err := protocol.ParseHostKey(mustHostKeyForTest(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, pub := protocol.DeriveHostKeyPair(raw)
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		t.Fatalf("example config is not a JSON object: %v", err)
-	}
 	fields["host_public_key"], _ = json.Marshal(protocol.PublicKeyFromEd25519(pub))
 	patched, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 用真实 LoadServer 走一遍补丁后的完整配置（临时文件放在测试目录）。
+	patchedPath := filepath.Join(t.TempDir(), "server.patched.json")
+	if err := os.WriteFile(patchedPath, patched, 0o600); err != nil {
+		t.Fatalf("write patched example: %v", err)
+	}
+	loaded, err := config.LoadServer(patchedPath)
+	if err != nil {
+		t.Fatalf("LoadServer on example after replacing host_public_key: %v", err)
+	}
+	if loaded.HostPublicKey != protocol.PublicKeyFromEd25519(pub) {
+		t.Fatalf("patched example host_public_key not loaded: %s", loaded.HostPublicKey)
 	}
 	cfg = config.ServerConfig{}
 	if err := json.Unmarshal(patched, &cfg); err != nil {
@@ -62,8 +92,12 @@ func TestDeployExampleConfigIsValidAfterReplacingHostKey(t *testing.T) {
 	if cfg.Limits != protocol.DefaultLimits() || cfg.RateLimits != config.DefaultRateLimits() {
 		t.Fatalf("example config limits/rates differ from defaults")
 	}
-	if strings.Contains(string(data), "glhost_") {
-		t.Fatal("example config must never contain a host key")
+	// 示例注释必须提示 v0.2/gamelink/2、旧 v0.1 不兼容（旧状态需全新 init）与 Docker 默认 8443 不变。
+	comment := string(fields["_comment"])
+	for _, want := range []string{"v0.2", "gamelink/2", "不兼容", "state_file", "init", "8443"} {
+		if !strings.Contains(comment, want) {
+			t.Errorf("example _comment missing %q", want)
+		}
 	}
 }
 
@@ -93,7 +127,7 @@ func TestDeployArtifactsContainHardeningDirectives(t *testing.T) {
 		"FROM gcr.io/distroless/static-debian12:nonroot",
 		"USER 65532:65532",
 		"WORKDIR /var/lib/gamelink",
-		"ARG VERSION=0.1.1",
+		"ARG VERSION=0.2.0",
 		"EXPOSE 8443/udp",
 		`ENTRYPOINT ["/usr/local/bin/gamelink-server"]`,
 		`CMD ["run"]`,

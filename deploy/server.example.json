@@ -1,22 +1,22 @@
 {
-  "_comment": "Game Link 服务端 systemd 部署示例配置（占位符）。请勿直接使用：先按 deploy/gamelink-server.service 头部步骤运行 gamelink-server init 生成真实配置（会写入真实 host_public_key 与证书路径）。本文件仅用于说明字段与路径布局。",
-  "version": 1,
+  "_comment": "Game Link v0.2（gamelink/2）服务端 systemd 部署示例配置（占位符，version=2）。请勿直接使用：先按 deploy/gamelink-server.service 头部步骤运行 v0.2 的 gamelink-server init 生成真实配置（写入真实 host_public_key、证书/私钥路径与默认 limits/rate_limits）。本文件仅用于说明 v0.2 字段与路径布局。v0.2 与 v0.1.x 不兼容：旧 version=1 配置与旧 version=1 state_file（含 rooms 字段）均被明确拒绝且不迁移；升级时请停旧服务、归档并清空旧服务器配置/旧 state_file/旧证书（旧状态需全新 init，不沿用旧成员/隧道/邀请），让客户端重新导入新邀请码。本 systemd 原生示例监听 UDP 443（必需 capability 见 unit 文件）；Docker 部署默认仍为 UDP 8443（由 compose 中 init --listen 0.0.0.0:8443 写入配置，run 与 healthcheck 读取同一配置），端口方案保持不变。",
+  "version": 2,
   "listen": "0.0.0.0:443",
   "server_name": "Game Link Relay",
   "cert_file": "/etc/gamelink/certs/server.crt.pem",
   "key_file": "/etc/gamelink/certs/server.key.pem",
-  "host_public_key": "<由 gamelink-server init 写入的 64 位 hex 房主公钥；绝不要在此填建房密钥明文>",
+  "host_public_key": "<由 v0.2 gamelink-server init 写入的 64 位 hex 房主派生公钥（Ed25519）；绝不要在此填建房密钥明文，占位符不是合法配置>",
   "state_file": "/var/lib/gamelink/state.json",
   "max_connections": 256,
   "limits": {
-    "max_rooms": 16,
-    "max_services_per_room": 32,
-    "max_members_per_room": 32,
+    "max_networks": 16,
+    "max_tunnels_per_network": 32,
+    "max_members_per_network": 32,
     "max_relay_streams_per_conn": 128,
-    "max_relay_streams_per_host": 1024,
+    "max_relay_streams_per_owner": 1024,
     "max_udp_flows_per_conn": 64,
-    "max_udp_routes_per_host": 2048,
-    "max_control_payload": 65536,
+    "max_udp_routes_per_owner": 2048,
+    "max_control_payload": 131072,
     "max_datagram_size": 1200,
     "udp_flow_idle_seconds": 60
   },
@@ -28,8 +28,8 @@
     "control_requests_per_second_per_conn": 50,
     "relay_opens_per_second_per_conn": 50,
     "datagrams_per_second_per_conn": 1000,
-    "datagrams_per_second_per_room": 5000,
-    "relay_bytes_per_second_per_room": 33554432
+    "datagrams_per_second_per_network": 5000,
+    "relay_bytes_per_second_per_network": 33554432
   },
   "log_level": "info"
 }

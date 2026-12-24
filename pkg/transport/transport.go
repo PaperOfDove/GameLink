@@ -153,7 +153,7 @@ func LoadServerCertificate(certPEM, keyPEM []byte) (tls.Certificate, protocol.Fi
 	return cert, protocol.FingerprintFromCertDER(leaf.Raw), nil
 }
 
-// ServerTLSConfig 构造服务端 TLS 1.3 配置（单 ALPN gamelink/1，不要求客户端证书）。
+// ServerTLSConfig 构造服务端 TLS 1.3 配置（单 ALPN gamelink/2，不要求客户端证书）。
 func ServerTLSConfig(cert tls.Certificate) *tls.Config {
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS13,
@@ -217,7 +217,8 @@ func TOFUTLSConfig(onPresent func(protocol.Fingerprint)) (*tls.Config, error) {
 // ServerQUICConfig 返回服务端 QUIC 配置：
 //   - 启用 QUIC DATAGRAM（UDP 中继必需）；
 //   - 不允许单向流；
-//   - 允许的对端双向流数 = 成员中继流上限 + 4（控制流占 1 条）。
+//   - 允许的对端（客户端作为请求者）打开的双向流数 = limits.max_relay_streams_per_conn + 4（控制流占 1 条）。
+//     gamelink/2 中房主连接与成员连接同一规则：任一连接都可作为请求者访问其他所有者的隧道。
 func ServerQUICConfig(limits protocol.Limits) *quic.Config {
 	lim, err := limits.Normalize()
 	if err != nil {
@@ -236,15 +237,15 @@ func ServerQUICConfig(limits protocol.Limits) *quic.Config {
 // ClientQUICConfig 返回客户端（房主/成员通用）QUIC 配置：
 //   - 启用 QUIC DATAGRAM；
 //   - 不允许单向流；
-//   - 允许的服务端发起双向流数 = HardMaxRelayStreamsPerHost + 4，供房主接收服务端发起的中继流，
-//     实际并发额度仍以服务端通告的 limits.max_relay_streams_per_host 为准。
+//   - 允许的服务端发起双向流数 = HardMaxRelayStreamsPerOwner + 4，供任一作为隧道所有者的连接
+//     （房主或成员）接收服务端发起的中继流；实际并发额度仍以服务端通告的 limits.max_relay_streams_per_owner 为准。
 func ClientQUICConfig() *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout:  HandshakeIdleTimeout,
 		MaxIdleTimeout:        MaxIdleTimeout,
 		KeepAlivePeriod:       KeepAlivePeriod,
 		EnableDatagrams:       true,
-		MaxIncomingStreams:    int64(protocol.HardMaxRelayStreamsPerHost) + serverStreamHeadroom,
+		MaxIncomingStreams:    int64(protocol.HardMaxRelayStreamsPerOwner) + serverStreamHeadroom,
 		MaxIncomingUniStreams: -1,
 	}
 }

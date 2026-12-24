@@ -82,9 +82,9 @@ func TestHostKeyDerivationAndAuth(t *testing.T) {
 	if bytes.Equal(pub, otherPub) {
 		t.Fatalf("distinct host keys derived same public key")
 	}
-	// 域分离：派生种子 = SHA-256("gamelink/v1/host-key-derive" || raw)。
+	// 域分离：派生种子 = SHA-256("gamelink/v2/host-key-derive" || raw)。
 	h := sha256.New()
-	h.Write([]byte("gamelink/v1/host-key-derive"))
+	h.Write([]byte("gamelink/v2/host-key-derive"))
 	h.Write(raw[:])
 	seed := h.Sum(nil)
 	wantPriv := ed25519.NewKeyFromSeed(seed)
@@ -123,7 +123,7 @@ func TestHostKeyDerivationAndAuth(t *testing.T) {
 
 	// 签名输入布局：ASCII 域标签 || nonce。
 	input := HostAuthSigningInput(nonce)
-	wantInput := append([]byte("gamelink/v1/host-auth\n"), nonce[:]...)
+	wantInput := append([]byte("gamelink/v2/host-auth\n"), nonce[:]...)
 	if !bytes.Equal(input, wantInput) {
 		t.Fatalf("HostAuthSigningInput layout mismatch")
 	}
@@ -139,7 +139,7 @@ func TestHostKeyDerivationAndAuth(t *testing.T) {
 		t.Fatalf("HostKeyID not hex: %v", err)
 	}
 	hID := sha256.New()
-	hID.Write([]byte("gamelink/v1/host-key-id"))
+	hID.Write([]byte("gamelink/v2/host-key-id"))
 	hID.Write(pub)
 	if want := hex.EncodeToString(hID.Sum(nil)[:8]); id != want {
 		t.Fatalf("HostKeyID = %s, want %s", id, want)
@@ -191,7 +191,7 @@ func TestDeviceIdentityAndResume(t *testing.T) {
 	}
 	// 房主签名与成员恢复签名即使输入拼接相同也不能互相冒充：域标签不同。
 	input := MemberResumeSigningInput(nonce, netID, memberID)
-	want := append([]byte("gamelink/v1/member-resume\n"), nonce[:]...)
+	want := append([]byte("gamelink/v2/member-resume\n"), nonce[:]...)
 	want = append(want, netID[:]...)
 	want = append(want, memberID[:]...)
 	if !bytes.Equal(input, want) {
@@ -231,9 +231,9 @@ func TestInviteKeyHash(t *testing.T) {
 		t.Fatalf("zero invite key generated")
 	}
 	h := key.Hash()
-	// 文档公式：SHA-256("gamelink/v1/invite-key" || key32)。
+	// 文档公式：SHA-256("gamelink/v2/invite-key" || key32)。
 	sum := sha256.New()
-	sum.Write([]byte("gamelink/v1/invite-key"))
+	sum.Write([]byte("gamelink/v2/invite-key"))
 	sum.Write(key[:])
 	var want InviteKeyHash
 	copy(want[:], sum.Sum(nil))
@@ -256,6 +256,15 @@ func TestInviteKeyHash(t *testing.T) {
 	if h == InviteKeyHash(bare) {
 		t.Fatalf("invite key hash equals raw SHA-256(key); domain separation missing")
 	}
+	// 合成已知向量：key = 0x40..0x5f（见协议文档）。
+	var vectorKey InviteKey
+	for i := range vectorKey {
+		vectorKey[i] = byte(0x40 + i)
+	}
+	const wantVector = "c469ab7de8d6d72caf8250d830f554d2ec5ec6b495be04e0169628331eb6986f"
+	if got := vectorKey.Hash().String(); got != wantVector {
+		t.Fatalf("InviteKey.Hash vector = %s, want %s", got, wantVector)
+	}
 }
 
 func TestSigningInputDomainSeparation(t *testing.T) {
@@ -267,7 +276,7 @@ func TestSigningInputDomainSeparation(t *testing.T) {
 	if bytes.HasPrefix(resumeIn, hostIn) {
 		t.Fatalf("resume signing input must not share host-auth prefix")
 	}
-	if !bytes.HasPrefix(resumeIn, []byte("gamelink/v1/member-resume\n")) {
+	if !bytes.HasPrefix(resumeIn, []byte("gamelink/v2/member-resume\n")) {
 		t.Fatalf("resume domain prefix wrong")
 	}
 }
@@ -282,5 +291,57 @@ func TestFingerprint(t *testing.T) {
 	parsed, err := ParseFingerprint(fp.String())
 	if err != nil || parsed != fp {
 		t.Fatalf("ParseFingerprint round trip failed: %v", err)
+	}
+}
+
+func TestHashDeviceFingerprint(t *testing.T) {
+	parts := []string{"gamelink-test/machine-guid", "00112233-4455-6677-8899-aabbccddeeff"}
+	h := HashDeviceFingerprint(parts[0], parts[1])
+	if h.IsZero() {
+		t.Fatalf("fingerprint hash is zero")
+	}
+	// 文档公式：SHA-256("gamelink/v2/device-fingerprint\n" || len32("a")||a || len32("b")||b)。
+	h2 := sha256.New()
+	h2.Write([]byte("gamelink/v2/device-fingerprint\n"))
+	var lb [4]byte
+	for _, p := range parts {
+		lb[0], lb[1], lb[2], lb[3] = 0, 0, byte(len(p)>>8), byte(len(p))
+		h2.Write(lb[:])
+		h2.Write([]byte(p))
+	}
+	var want DeviceFingerprintHash
+	copy(want[:], h2.Sum(nil))
+	if h != want {
+		t.Fatalf("HashDeviceFingerprint mismatch with documented formula")
+	}
+	// 长度前缀避免拼接歧义：("ab","c") != ("a","bc")。
+	if HashDeviceFingerprint("ab", "c") == HashDeviceFingerprint("a", "bc") {
+		t.Fatalf("part boundary ambiguity: concatenated parts hashed identically")
+	}
+	// 确定性 + 与普通 SHA-256 不同（域分离）。
+	if HashDeviceFingerprint(parts...) != h {
+		t.Fatalf("HashDeviceFingerprint not deterministic")
+	}
+	// 合成已知向量（协议文档 §10.6；实现与文档保持同步）。
+	const wantVector = "1751e6f2e5229e3c77600d9231b81f1b44375bd3bf9cec78519d47396ebff5db"
+	if h.String() != wantVector {
+		t.Fatalf("HashDeviceFingerprint vector = %s, want %s", h, wantVector)
+	}
+	bare := sha256.Sum256([]byte(parts[0] + parts[1]))
+	if h == DeviceFingerprintHash(bare) {
+		t.Fatalf("device fingerprint hash equals bare SHA-256; domain separation missing")
+	}
+	if got := h.String(); len(got) != 64 || got != strings.ToLower(got) {
+		t.Fatalf("fingerprint hash text %q is not 64 lowercase hex", got)
+	}
+	parsed, err := ParseDeviceFingerprintHash(h.String())
+	if err != nil || parsed != h {
+		t.Fatalf("ParseDeviceFingerprintHash round trip failed: %v", err)
+	}
+	if _, err := ParseDeviceFingerprintHash("abcd"); !errors.Is(err, ErrInvalidID) {
+		t.Fatalf("short fingerprint hash accepted")
+	}
+	if !h.Equal(HashDeviceFingerprint(parts...)) || h.Equal(DeviceFingerprintHash{}) {
+		t.Fatalf("DeviceFingerprintHash.Equal wrong")
 	}
 }

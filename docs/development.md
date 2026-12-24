@@ -1,18 +1,19 @@
 # Game Link（鸽链）开发与测试指南
 
-> 面向贡献者与想从源码构建、运行测试的人。用户使用说明见 [README.md](../README.md)，协议契约见 [protocol.md](protocol.md)。
-> 本文所有命令都在仓库根目录执行；示例只使用占位符，不包含任何真实的服务器地址、域名、密钥或个人路径。
+> 适用于 **v0.2.0（协议 `gamelink/2`）**。面向贡献者与想从源码构建、运行测试的人。用户使用说明见 [README.md](../README.md)，协议契约见 [protocol.md](protocol.md)，客户端核心 API 见 [client-v2-api.md](client-v2-api.md)，实现要点见 [protocol-v2-notes.md](protocol-v2-notes.md)，发布与验证边界见 [release.md](release.md)。
+> 本文所有命令都在仓库根目录执行；示例只使用占位符、回环地址与合成数据，不包含任何真实的服务器地址、域名、密钥或个人路径。
 
 ## 1. 环境要求
 
 | 用途 | 要求 |
 |---|---|
-| 根模块（服务端、客户端核心、共享包） | Go **1.27.5**（版本固定在 `go.mod` 与 `scripts/bootstrap-go.ps1`）；Windows 下可用 PowerShell 7（`pwsh`）与自带解压能力 |
-| Windows 图形客户端（`desktop/`） | 见 `desktop/` 内的 README/脚本或下文「图形客户端」小节；需要 Node.js 与 Wails v2 工具链，具体版本以 `desktop/` 内声明为准 |
-| 服务端容器镜像（可选） | Docker 20.10+ 与 Compose v2（仅部署/构建镜像时需要） |
-| 运行测试 | 不需要外网或真实服务器：单元测试使用回环地址与合成测试向量 |
+| 根模块（服务端、客户端核心、共享包、QA 测试） | Go **1.27.5**（版本固定在 `go.mod` 与 `scripts/bootstrap-go.ps1`）；Windows 下可用 PowerShell 7（`pwsh`）与自带解压能力；`tests/` 的独立 QA 测试也在根模块 |
+| Windows 图形客户端（`desktop/`） | 独立 module `desktop/go.mod`；Go 1.27.5、Node.js 22+ 与 npm、Wails CLI `v2.17.4`（构建脚本自动安装到 `.tools/bin`）；真实运行需 WebView2 Runtime 与 Windows 10 2004+/11 x64 |
+| 服务端容器镜像（可选） | Docker Engine 20.10+ 与 Compose v2（仅部署/构建镜像时需要；本仓库 Windows 开发机没有 Docker CLI，未本地实跑） |
+| 竞态检测（可选） | `go test -race` 需要 CGO 与 C 编译器（gcc/clang）；Windows 开发机没有可用 C 工具链，`-race` 未在本地运行 |
+| 运行测试 | 不需要外网或真实服务器：单元/集成/QA 测试使用回环地址（`127.0.0.1`、`127.77.x.y`）与合成测试向量 |
 
-模块路径：`github.com/game-link/game-link`；协议版本 `1`，ALPN `gamelink/1`；固定依赖 `github.com/quic-go/quic-go v0.67.0`。**不要擅自升级 quic-go 或 Go 版本**，除非全队协调并重跑传输实测。
+模块路径：`github.com/game-link/game-link`；协议版本 `2`，ALPN `gamelink/2`；固定依赖 `github.com/quic-go/quic-go v0.67.0`；`golang.org/x/sys` 由间接依赖改为直接依赖（版本未变）。**不要擅自升级 quic-go、Go 或 x/sys 版本**，除非全队协调并重跑传输/指纹/DPAPI 实测。`desktop/` 额外直接依赖 `github.com/energye/systray v1.0.3`（纯 Go Win32 通知区实现）。
 
 ## 2. 工具链与包装脚本（Windows）
 
@@ -22,7 +23,7 @@
 |---|---|
 | `scripts/bootstrap-go.ps1` | 下载 `go1.27.5.windows-amd64.zip`，校验官方 SHA-256 后解压到 `.tools/go`；幂等，`-Force` 强制重装 |
 | `scripts/go.ps1 <args>` | 用 `.tools/go` 执行任意 `go` 命令；设置 `GOROOT`、`GOTOOLCHAIN=local`、`GOPATH=.tools/gopath`、`GOCACHE=.tools/gocache`、`GOTMPDIR=.tools/tmp`、`GOTELEMETRY=off`、`GOSUMDB=sum.golang.google.cn`（若环境已有 `GOSUMDB` 则尊重之） |
-| `scripts/check.ps1` | 本地质量门：`gofmt -l`（仅根模块包目录）+ `go vet ./...` + `go test ./...` + `go build ./...` |
+| `scripts/check.ps1` | 根模块本地质量门：`gofmt -l`（仅根模块包目录）+ `go vet ./...` + `go test ./...` + `go build ./...` |
 
 首次准备（或 `.tools/` 被清理后）：
 
@@ -34,7 +35,7 @@ pwsh -NoProfile -File scripts/go.ps1 version      # 期望输出 go version go1.
 日常命令：
 
 ```powershell
-pwsh -NoProfile -File scripts/go.ps1 test ./...                 # 根模块全部测试
+pwsh -NoProfile -File scripts/go.ps1 test ./...                 # 根模块全部测试（pkg/server/client/cmd/tests）
 pwsh -NoProfile -File scripts/go.ps1 test -count=1 ./pkg/...    # 跳过测试缓存重跑共享包
 pwsh -NoProfile -File scripts/go.ps1 vet ./...                  # 静态检查
 pwsh -NoProfile -File scripts/go.ps1 build ./...                # 构建根模块全部包与命令
@@ -46,9 +47,9 @@ pwsh -NoProfile -File scripts/check.ps1                         # 一键质量�
 说明：
 
 - `scripts/go.ps1` 可在任意当前目录调用（例如在 `desktop/` 内调用 `../scripts/go.ps1`），脚本内部会定位仓库根。
-- `.tools/` 永远不提交；二进制产物请输出到被忽略的目录（如 `.tools/bin/`、`bin/`、`dist/`），不要提交带本机路径的构建产物。
+- `.tools/` 永远不提交；二进制产物请输出到被忽略的目录（如 `.tools/bin/`、`bin/`、`dist/`），不要提交带本机路径的构建产物，也不要遗留在仓库根（例如 `.tools/tmp/` 下用完即清理）。本机若历史遗留了未跟踪的根目录 `*.exe`，发布前应删除，不要带入归档。
 - `GOSUMDB=sum.golang.google.cn` 是官方校验和数据库镜像（`sum.golang.org` 在部分网络不可达）。如你的网络访问不了它，可在当前 shell 设置 `$env:GOSUMDB = 'sum.golang.org'`、`$env:GOPROXY = '<你的模块代理>'` 后重新运行 `go.ps1`；脚本不会覆盖已设置的 `GOSUMDB`。
-- **对外分发/发布构建一律加 `-trimpath`**（服务端、客户端 CLI 与桌面 Wails 构建统一使用；CI 同样如此），避免把构建机绝对路径、用户目录或模块缓存路径等字符串写进二进制。本地临时构建产物也只放到被忽略的目录（如 `.tools/bin/`、`bin/`、`dist/`），**不要落在仓库根目录**；发布包只收录发布清单明确列出的交付物，不打包被忽略的临时二进制、缓存或工具链。
+- **对外分发/发布构建一律加 `-trimpath`**（服务端、客户端 CLI 与桌面 Wails 构建统一使用；CI 同样如此），避免把构建机绝对路径、用户目录或模块缓存路径写进二进制。发布包只收录发布清单明确列出的交付物，不打包被忽略的临时二进制、缓存或工具链。
 
 ## 3. Linux / macOS / CI
 
@@ -56,88 +57,102 @@ pwsh -NoProfile -File scripts/check.ps1                         # 一键质量�
 
 ```bash
 go version
-go test ./...
+go test -count=1 ./...
+go test -race -count=1 ./...          # 需要 CGO 与 C 编译器
 go vet ./...
 go build ./...
 go build -trimpath -ldflags "-s -w" -o bin/gamelink-server ./cmd/gamelink-server
 go build -trimpath -ldflags "-s -w" -o bin/gamelink-client ./cmd/gamelink-client
+./bin/gamelink-server version         # gamelink-server 0.2.0 (protocol v2)
+./bin/gamelink-client --version       # gamelink-client 2.0.0 (gamelink/2, ALPN gamelink/2)
 ```
+
+服务端版本可由 `-X main.version=...` 覆盖；默认 `0.2.0`。Linux 上 `client/fingerprint_other.go` 提供仅测试用的确定性合成指纹（平台 + 主机名），`client/secret_other.go` 的 `secrets.json`（0600、`GLFILE1`）仅为测试回退；Linux 构建可运行 `client`/`cmd/gamelink-client` 做协议与功能测试，但不是正式图形产品，也不具备 Windows DPAPI/硬件指纹语义。`server/init_owner_unix_test.go` 的属主保留测试只在 Unix 编译运行；Windows 上以平台无关测试覆盖决策/失败原子性。
 
 GitHub Actions 工作流位于 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，包含四个作业：
 
 | 作业 | 运行器 | 内容 |
 |---|---|---|
 | `go` | `ubuntu-latest` | `actions/setup-go`（`go-version-file: go.mod`）→ `gofmt -l`（根模块全部包目录）→ `go vet ./...` → `go test -count=1 ./...` → 以 `-trimpath -ldflags "-s -w"` 构建 `bin/gamelink-server` 与 `bin/gamelink-client` 并打印版本 |
-| `race` | `ubuntu-latest` | `go test -race -count=1 ./...`（Linux 具备 C 工具链；补足本机 Windows 无法运行竞态检测的缺口） |
+| `race` | `ubuntu-latest` | `go test -race -count=1 ./...`（补足 Windows 开发机无法运行竞态检测的缺口） |
 | `desktop` | `windows-latest` | Node 22 + Go（`desktop/go.mod`）→ `go install .../wails@v2.17.4` → 前端 `npm ci`/`npm test`/`npm run build` → 桌面 `gofmt`/`go vet`/`go test` → `wails build -clean -platform windows/amd64 -o GameLink.exe -s -skipbindings -trimpath -v 1` → 复制到 `dist/GameLink.exe` 并上传未签名 CI 产物（保留 7 天） |
-| `docker` | `ubuntu-latest` | `docker build --build-arg VERSION=0.1.1 -f deploy/Dockerfile -t gamelink-server:ci .` 并 `docker run --rm gamelink-server:ci version`（期望 `gamelink-server 0.1.1 (protocol v1)`；只构建验证，不推送。Dockerfile 默认 `ARG VERSION=0.1.1`，模板默认监听 `8443/udp`，见 [`deploy-docker.md`](deploy-docker.md)） |
+| `docker` | `ubuntu-latest` | `docker build --build-arg VERSION=0.2.0 -f deploy/Dockerfile -t gamelink-server:ci .` 并 `docker run --rm gamelink-server:ci version`（期望 `gamelink-server 0.2.0 (protocol v2)`；只构建验证，不推送。Dockerfile 默认 `ARG VERSION=0.2.0`，模板默认监听 `8443/udp`，见 [`deploy-docker.md`](deploy-docker.md)） |
 
-工作流文件已在本地做 YAML 解析检查；**本机无法运行 GitHub Actions，首次实际运行结果以 GitHub Actions 为准**。Linux 作业同时会编译并运行仅 Unix 的属主保留测试（`server/init_owner_unix_test.go`）；`desktop/` 是独立 module，根模块的 `go test ./...`、`go build ./...` 不覆盖它。
+工作流文件仅在本地做 YAML/静态检查；**本机无法运行 GitHub Actions，首次实际运行结果以 GitHub Actions 为准**。`desktop/` 是独立 module，根模块的 `go test ./...`、`go build ./...` 不覆盖它。
 
 ## 4. 仓库结构与职责边界
 
 ```text
 .
-├── go.mod / go.sum                 根模块（基础架构师维护，依赖变更需协调）
-├── README.md                       中文总览
-├── docs/                           中文文档（protocol.md 为协议契约，其余由文档与发布工程师维护）
-│   ├── protocol.md                 协议与共享基础规范 v1（权威）
-│   ├── architecture.md             架构说明
-│   ├── deploy-docker.md            Docker / Compose 部署（当前默认 8443/udp，无 cap_add）
-│   ├── deploy-systemd.md           systemd 部署（原生仍默认 443/udp）
-│   ├── security.md                 安全说明与加固清单
+├── go.mod / go.sum                 根模块（基础架构师维护，依赖变更需协调；quic-go 固定，x/sys 直接依赖）
+├── README.md                       中文总览（v0.2.0）
+├── docs/                           中文文档
+│   ├── protocol.md                 gamelink/2 协议与共享基础规范 v0.2（权威契约，architect 维护）
+│   ├── protocol-v2-notes.md        契约冻结点与实现要点速查
+│   ├── client-v2-api.md            客户端核心 v2 稳定 API 契约（client-dev 维护）
+│   ├── architecture.md             架构说明（本版重写：持久化网络/角色/邀请/指纹/锁配额/多所有者）
+│   ├── deploy-docker.md            Docker / Compose 部署（默认 8443/udp，无 cap_add；含 v0.1.x→v0.2.0 升级）
+│   ├── deploy-systemd.md           systemd 部署（默认 443/udp；含 v0.1.x→v0.2.0 升级）
+│   ├── security.md                 安全说明、指纹隐私/可伪造边界与加固清单
 │   ├── development.md              本文件
-│   ├── release.md                  发布清单与发布说明（当前 v0.1.1：版本、产物、校验值、验证边界）
-│   ├── release-v0.1.1.md           v0.1.1 简版发布说明
+│   ├── faq.md                      常见问题（v0.2.0 语义与错误码）
+│   ├── release.md                  发布清单与发布说明（当前 v0.2.0）
+│   ├── release-v0.2.0.md           v0.2.0 简版发布说明与升级指南
+│   ├── release-v0.1.1.md           v0.1.1 简版发布说明（历史存档）
+│   ├── release-v0.1.1-checklist.md v0.1.1 完整发布清单原文（历史存档）
 │   ├── release-v0.1.0.md           v0.1.0 发布清单与说明（历史存档）
-│   ├── final-acceptance.md         v0.1.0 最终集成验收报告（历史记录，不适用于 v0.1.1）
-│   ├── final-acceptance-v0.1.1.md  v0.1.1 最终集成验收报告（当前；提交/验证/发布交接）
-│   ├── server-test-agent-brief.md  v0.1.0 Linux 实机测试任务书（历史；顶部指向 v0.1.1 复测任务书）
-│   ├── server-retest-v0.1.1.md     v0.1.1 Linux 聚焦复测任务书（A1/A2、D3、D4、B1–B8 默认 8443、C/E）
-│   └── faq.md                      常见问题
+│   ├── final-acceptance-v0.2.0.md  v0.2.0 最终集成验收报告（release-v2）
+│   ├── final-acceptance.md         v0.1.0 最终集成验收报告（历史）
+│   ├── final-acceptance-v0.1.1.md  v0.1.1 最终集成验收报告（历史）
+│   ├── server-test-agent-brief.md  v0.1.0 Linux 实机测试任务书（历史）
+│   ├── server-retest-v0.1.1.md     v0.1.1 Linux 聚焦复测任务书（历史）
+│   └── server-retest-v0.2.0.md     v0.2.0 Linux 复测任务书（当前：Docker 8443/systemd 443/新语义/Windows 人工清单）
 ├── pkg/
 │   ├── zbase32/                    z-base-32 编解码
-│   ├── protocol/                   帧、消息、ID、错误码、密钥签名、限额、数据报与重组器
-│   ├── invite/                     邀请码编解码、校验和、有效期
-│   ├── config/                     ServerConfig、ClientConfig、ClientSecrets、RateLimits
-│   └── transport/                  自签证书、固定指纹 TLS、TOFU、QUIC 参数
-├── server/                         服务端实现包
-├── cmd/gamelink-server/            服务端入口（init / run 等子命令）
-├── client/                         客户端核心实现包（CLI 与 GUI 共用）
-├── cmd/gamelink-client/            客户端核心测试 CLI
+│   ├── protocol/                   帧、消息、ID、错误码、角色权限辅助（roles.go）、昵称宽度（nickname.go）、密钥签名/指纹哈希、限额、数据报与重组器
+│   ├── invite/                     GLI2 邀请码编解码、校验和、有效期（GLI1 → ErrUnsupportedVersion）
+│   ├── config/                     ServerConfig v2、ClientConfig v2、ClientSecrets、RateLimits、ServerState v2（state.go）与原子读写
+│   └── transport/                  自签证书、固定指纹 TLS、TOFU、QUIC 参数（ALPN gamelink/2）
+├── server/                         服务端实现（conn/init/invite/limits/member/model/network/owner_*/relay/server/state/tunnel/udp 等）
+├── cmd/gamelink-server/            服务端入口（init / run / healthcheck / version）
+├── client/                         客户端核心 v2（client/fingerprint*/host/manager*/member/relay*/secret*/session/status*/store）
+├── cmd/gamelink-client/            客户端核心测试 CLI（2.0.0）
 ├── desktop/                        Windows 图形客户端（Wails v2.17.4，独立 Go module desktop/go.mod；前端在 desktop/frontend）
-├── deploy/                         Dockerfile、Dockerfile.dockerignore、docker-compose.yml、gamelink-server.service、server.example.json、data/（运行期卷，忽略生成物）
-├── tests/                          端到端 / 安全测试（QA）与 QA-REPORT.md
+├── deploy/                         Dockerfile（ARG VERSION=0.2.0）、Dockerfile.dockerignore、docker-compose.yml、gamelink-server.service、server.example.json（v2 占位）、data/（运行期卷，忽略生成物）
+├── tests/                          v0.2.0 独立 QA 测试与报告：qa_harness_test.go、qa_permissions_test.go、qa_invites_test.go、qa_fingerprint_test.go、qa_persistence_test.go、qa_relay_test.go、qa_locks_quota_test.go、qa_profile_tray_test.go、qa_general_test.go、qa_repo_review_test.go、QA-REPORT.md（QA-REPORT-v0.1.1.md 归档）
 ├── scripts/                        bootstrap-go.ps1、go.ps1、check.ps1
-├── .github/workflows/ci.yml        CI（Linux Go 测试/构建/race、Windows 桌面构建、Docker 镜像构建）
-├── LICENSE / SECURITY.md           MIT 许可证与安全披露策略
+├── .github/workflows/ci.yml        四个作业（Linux go / race、Windows desktop、Docker build VERSION=0.2.0）
+├── LICENSE / SECURITY.md           MIT 许可证与安全披露策略（0.2.x 支持线）
 ├── .tools/                         本地工具链与缓存（被忽略，不提交）
 └── .agent-teams/                   协作状态（被忽略，不提交）
 ```
 
 只修改自己负责的目录：
 
-- `pkg/*` 是共享契约，导出 API 变更必须向后兼容并同步 `docs/protocol.md` 与测试；需要新增导出能力时先与维护者协调。
-- 服务端实现（`server/`、`cmd/gamelink-server/`、`deploy/`）与客户端核心（`client/`、`cmd/gamelink-client/`）分离；GUI 只调用客户端核心，不复制协议逻辑。
-- 行为、状态机、错误语义以 [`protocol.md`](protocol.md) 为准；发现实现与协议不一致时报告并修复对应测试，不各自私改共享包。
-- 文档中的命令必须能在当前仓库复现；无法实跑验证的内容（例如本机没有 Docker）要明确标注「未实跑」。
+- `pkg/*` 是共享契约；本轮 v2 的冻结约定见 [`protocol-v2-notes.md`](protocol-v2-notes.md)。导出 API/字段/默认值/错误码/权限辅助变更必须同步 `docs/protocol.md`、`pkg` 测试与下游（server/client/desktop/tests），不要各自私改。
+- 服务端实现（`server/`、`cmd/gamelink-server/`、`deploy/`）与客户端核心（`client/`、`cmd/gamelink-client/`）分离；GUI 只调用客户端核心，不复制协议逻辑（界面预检与 `pkg/protocol` 对齐）。
+- 行为、状态机、错误语义以 [`protocol.md`](protocol.md) 为准；发现实现与协议不一致时报告并修复对应测试。
+- 文档中的命令必须能在当前仓库复现；无法实跑验证的内容（例如本机没有 Docker、没有 gcc）要明确标注「未实跑」。
 
 ## 5. 测试
 
 ### 5.1 测试分层
 
-| 层 | 位置 | 覆盖 |
+| 层 | 位置 | 覆盖（v0.2.0） |
 |---|---|---|
-| 共享包单元测试 | `pkg/*` | z-base-32、帧编码/上限、消息 JSON、密钥派生与签名向量、邀请码已知答案向量与校验和、配置默认值/校验、证书指纹固定与 TOFU、回环 QUIC 控制流与数据报 |
-| 服务端测试 | `server/*_test.go` | 认证、房间/服务/邀请码/成员/踢人状态机、权限矩阵、TCP/UDP 中继、限流、恶意输入不崩溃、状态持久化与恢复 |
-| 客户端核心测试 | `client/*_test.go` | 配置与密钥存储、邀请码导入、回环监听边界、多网络隔离、TCP/UDP 本地转发、重连与房主离线 |
-| 端到端 / 安全测试 | `tests/`、各包集成测试 | 未授权建房、错误/过期/已更换邀请码、成员越权、跨房间、同机多网络同端口并行、踢人/吊销、重启恢复、资源上限；模拟游戏回显 |
-| 桌面端 | `desktop/` | 前端构建、绑定层、单 exe 启动；详见 `desktop/` 内说明 |
+| 共享包单元测试 | `pkg/*` | z-base-32；帧编码/上限（控制帧默认 131072、硬上限 1 MiB）；消息 JSON golden；v2 域分离的密钥派生/签名与指纹哈希向量；`GLI2` 已知答案、GLI1 拒绝、TTL 策略；角色枚举/权限矩阵全组合；昵称宽度（CJK/全角/emoji/ZWJ/VS16/组合/控制字符/字节上限）；配置默认值/校验与 v1 拒绝；`ServerState` v2 校验/排序/拒绝/原子读写/配额不变量；证书指纹固定与 TOFU；回环 QUIC ALPN `gamelink/2` 与错误 ALPN 拒绝 |
+| 服务端测试 | `server/*_test.go` | 72 个测试函数（t2 交付）：持久化网络/房主离线/接管/显式删除；state v2 重启恢复、v1/损坏拒绝且不覆盖；四级角色权限矩阵与校验顺序；每成员邀请生命周期/TTL/可见性/历史 128/明文边界；指纹绑定/唯一/永久拉黑/踢人；访客保留；管理员/房主锁与解锁；玩家配额降级与恢复；多所有者 TCP/UDP 中继（route/flow 改写与隔离、重置码、限流/限额/空闲回收）；事件广播/过滤；资源上限；部署静态断言（`deploy_test.go`） |
+| 客户端核心测试 | `client/*_test.go` | 配置/DPAPI v2 与旧版拒绝；设备指纹绑定/变化作废/拉黑终态；昵称/设备名；角色/成员/权限辅助；邀请生成/刷新/撤销/失效/明文清理；自建隧道 CRUD/启停/锁/配额/保留；多所有者 TCP/UDP 回环映射与错误码；房主离线成员隧道；托盘 `TunnelSwitchState`/`ToggleAllTunnels`；真实退出/重启恢复；真实 server v2 联调 |
+| 客户端 CLI 测试 | `cmd/gamelink-client/*_test.go` | 命令/帮助/`--json`/退出码、TOFU 退出码 3、真实 server E2E（真实二进制流程亦可按 `server-retest-v0.2.0.md` 手工复跑） |
+| 服务端入口测试 | `cmd/gamelink-server/*_test.go` | 版本输出、init/run/healthcheck/rotate 行为与 v1 拒绝 |
+| 独立 QA | `tests/`（`qa_*_test.go`） | **33 个顶层测试**：原始协议客户端 + 真实 `client.Manager` 双驱动 + 仓库/部署静态审查。验收域：权限矩阵、邀请码、指纹、持久化/房主离线/接管、多所有者中继 TCP/UDP、锁/配额/访客保留、昵称/设备名、托盘/关闭后端、旧版不兼容/畸形/上限限流/无 `.git` 副本/敏感扫描、QA10 部署静态审查。详见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) |
+| 桌面端 | `desktop/` | 前端 vitest 7 文件 67 用例（昵称/校验/权限/托盘/Mock 桥/Wails 桥/界面）；Go `desktop/shell`（关闭状态机、托盘菜单模型、偏好读写）与 `desktop`（托盘/App 桥/关闭偏好/自动连接、**2 个真实 server v2 子进程 + 真实 client v2 集成测试**）；详见 `desktop/README.md` |
 
-运行全部根模块测试并禁用测试缓存：
+运行全部根模块测试（含 QA）并禁用测试缓存：
 
 ```powershell
 pwsh -NoProfile -File scripts/go.ps1 test -count=1 ./...
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=2 -shuffle=on   # QA 推荐：两轮随机顺序
 ```
 
 只跑某包或某测试（示例）：
@@ -145,64 +160,114 @@ pwsh -NoProfile -File scripts/go.ps1 test -count=1 ./...
 ```powershell
 pwsh -NoProfile -File scripts/go.ps1 test ./pkg/invite/... -v
 pwsh -NoProfile -File scripts/go.ps1 test ./server/... -run TestName -v
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA03_' -count=1 -v   # 按验收域（见 QA 报告 §7）
 ```
+
+QA 测试使用 `t.TempDir()` 生成合成证书/密钥/配置/状态，不读写真实用户数据目录、不使用真实凭据；同机多客户端实例用 `client.Options.LoopbackBase` 分配独立 `127.77.<n>.0/24` 段；`TestQA09_SourceCopyWithoutGit` 会复制候选源文件到临时目录并运行 `pkg/server/client/cmd` 测试（约 25–35 秒，无 `.tools/go` 时跳过）；`TestQA09_RuntimeArtifactsContainNoKeys` 在 Windows 上断言 DPAPI `GLDPAPI2`；`TestQA09_RepositoryHygieneAndSecretScan` 只精确放行协议文档/测试中的合成向量（详见 QA 报告 §3.9）。
 
 ### 5.2 命令行速查与本地联调
 
-> 下表是两个可执行文件的**命令面约定**（由服务端/客户端核心实现提供）。发布审计阶段会用实际二进制逐一核对 `--help` 与行为并补全示例输出；若与你的构建不一致，以 `--help` 为准并反馈文档问题。服务端生产部署请使用 [deploy-systemd.md](deploy-systemd.md) 或 [deploy-docker.md](deploy-docker.md)。
+> 下表已按当前二进制 `--help` 与源码核对；若与你的构建不一致，以 `--help` 为准并反馈文档问题。服务端生产部署请使用 [deploy-systemd.md](deploy-systemd.md) 或 [deploy-docker.md](deploy-docker.md)。
 
 **`gamelink-server`**（子命令：`init`、`run`、`healthcheck`、`version`、`help`）
 
 | 子命令 | 主要旗标 | 说明 |
 |---|---|---|
-| `init` | `--config`（默认 `server.json`）、`--cert`（`certs/server.crt.pem`）、`--key`（`certs/server.key.pem`）、`--state`（`data/state.json`）、`--no-state`、`--listen`（二进制默认 `0.0.0.0:443`；Docker 流程必须显式 `--listen 0.0.0.0:8443`，见 [`deploy-docker.md`](deploy-docker.md)）、`--server-name`（`Game Link Relay`）、`--force`、`--rotate-host-key` | 生成建房密钥、派生公钥、自签 Ed25519 证书与配置；stdout 打印指纹、`host_key_id` 与建房密钥（仅此一次），不落盘建房密钥；首次 `init` 写出配置 `0644`、证书 `0644`、私钥 `0600`，自动创建 `certs/` 目录，不写状态文件；新建文件属主/属组为执行者。路径相对进程工作目录（可用绝对路径）。目标已存在时默认拒绝：`--force` 重写配置/证书/私钥（不动状态文件，自定义 limits/rate_limits 重置）；`--rotate-host-key --config <配置>` 只更新 `host_public_key`（不动证书/私钥/状态）。覆盖写已有文件时**保留原权限位**（读不到时回退 `0644`）；Unix 上若能保留属主（root，或执行者为原文件属主并可保留原属组）则一并保留原属主/属组，否则 **fail-closed：报错退出（退出码 1）、清理临时文件且不替换原文件**（`--rotate-host-key` 前缀 `init: rotate-host-key: update config:`；`--force` 逐文件原子，配置步失败时证书/私钥可能已先被替换）；Windows 不保留 POSIX 属主。`--force` 的证书/私钥按 `0644`/`0600` 重写（属主可保留时保持原样）。`--rotate-host-key` 与 `--force` 及其他显式旗标互斥（用法错误退出码 2）。`--no-state` 为纯内存模式 |
-| `run` | `--config`（默认 `server.json`）、`--listen`、`--log-level`（`debug`/`info`/`warn`/`error`） | 前台运行服务端；`SIGINT`/`SIGTERM` 优雅停机（通知已认证会话、落盘状态后退出码 0）。日志走 stderr |
-| `healthcheck` | `--config`、`--addr`（默认由 `listen` 推导回环地址+同端口）、`--timeout`（默认 `5s`） | 用配置证书指纹固定 TLS 连本机 QUIC 做 `HELLO`+`PING`，成功退出 0，否则 1；供容器 `HEALTHCHECK` 与运维使用 |
-| `version` | — | 输出版本 |
+| `init` | `--config`（默认 `server.json`）、`--cert`（`certs/server.crt.pem`）、`--key`（`certs/server.key.pem`）、`--state`（`data/state.json`）、`--no-state`、`--listen`（二进制默认 `0.0.0.0:443`；Docker 流程必须显式 `--listen 0.0.0.0:8443`）、`--server-name`（`Game Link Relay`）、`--force`、`--rotate-host-key` | 生成建房密钥、v2 派生公钥、自签 Ed25519 证书与 **`version: 2`** 配置；stdout 打印指纹、`host_key_id` 与建房密钥（仅此一次），不落盘建房密钥；首次 `init` 写出配置 `0644`、证书 `0644`、私钥 `0600`，自动创建 `certs/` 目录，不写状态文件；新建文件属主/属组为执行者。路径相对进程工作目录（可用绝对路径）。目标已存在时默认拒绝：`--force` 重写配置/证书/私钥（**不动状态文件**，自定义 limits/rate_limits 重置）；`--rotate-host-key --config <配置>` 只更新 `host_public_key`（不动证书/私钥/状态；与 `--force` 及其他显式旗标互斥；现有配置必须是合法 v2，v1 会被拒绝）。覆盖写已有文件时**保留原权限位**（读不到时回退 `0644`）；Unix 上若能保留属主/属组则保留，否则 **fail-closed：报错退出（退出码 1）、清理临时文件且不替换原文件**；Windows 不保留 POSIX 属主。`--no-state` 为纯内存模式（v0.2 下重启丢全部网络/成员/邀请/封禁，仅测试/临时用途） |
+| `run` | `--config`（默认 `server.json`）、`--listen`、`--log-level`（`debug`/`info`/`warn`/`error`） | 前台运行服务端；加载 v2 配置与 `state_file`（v1/损坏明确拒绝启动且不覆盖）；`SIGINT`/`SIGTERM` 优雅停机（通知已认证会话 `EVENT_GOING_AWAY{reason:"server shutdown"}`、落盘 v2 状态后退出码 0）。日志走 stderr |
+| `healthcheck` | `--config`、`--addr`（默认由 `listen` 推导回环地址+同端口）、`--timeout`（默认 `5s`） | 用配置证书指纹固定 TLS 连本机 QUIC 做 `HELLO(protocol=2)`+`PING`，成功退出 0，否则非 0；供容器 `HEALTHCHECK` 与运维使用 |
+| `version` | — | 输出 `gamelink-server 0.2.0 (protocol v2)`（`-X main.version` 可覆盖前半版本） |
 
-**`gamelink-client`**（以下按当前二进制帮助输出核对；全局旗标 `--data-dir DIR` 必须写在子命令前，`--json` 输出机器可读结果；退出码：`0` 成功、`1` 失败、`2` 用法错误、`3` 指纹待确认）
+**`gamelink-client` 2.0.0**（全局旗标 `--data-dir DIR`、`--json`、`--timeout 秒` 必须写在子命令前；退出码：`0` 成功、`1` 失败、`2` 用法错误、`3` 指纹待确认。完整帮助以 `gamelink-client --help` 为准）
 
-| 子命令 | 用法（约定） | 说明 |
-|---|---|---|
-| `version` | `gamelink-client version` | 输出版本 |
-| `host add` | `host add --server ADDR --host-key glhost_... [--fingerprint <64hex> \| --yes]` | 登记服务器与建房密钥（存入 DPAPI）；首次连接只取指纹，不发凭据；`--fingerprint` 必须与实测一致才固定，`--yes` 为交互确认；未确认时退出码 3 并打印待确认指纹 |
-| `host trust` | `host trust --server ADDR [--fingerprint <64hex> \| --yes]` | 核对并固定首次指纹 |
-| `host create` | `host create --server ADDR --name NAME` | 新建房主网络（随机 `network_id`、分配 `127.77.x.y`） |
-| `service add` / `service rm` | `service add --network ID --name NAME --protocol tcp\|udp --local-port P --external-port P [--service-id ID]`；`service rm --network ID --service-id ID` | 添加/更新或删除服务声明；房主离线时仅改本地，连接后对账 |
-| `invite new` / `invite show` | `invite new --network ID --ttl 1d\|3d\|7d\|never`；`invite show --network ID` | 生成/更换邀请码并登记哈希与有效期，打印 `GLI1-...`；`invite show` 重新编码当前邀请码并提示是否过期 |
-| `members list` / `member kick` | `members list --network ID`；`member kick --network ID --member-id ID` | 列出成员 / 踢出成员（输出包含「踢人只吊销该设备，不吊销邀请码；如需阻断旧邀请码请尽快更换邀请码」提示） |
-| `room close` | `room close --network ID` | 删除服务端房间，作废当前邀请码与墓碑；本地档案保留，重新 `run` 会重建房间，但需重新 `invite new` |
-| `network rm` | `network rm --network ID` | 停止并删除本地网络档案与对应密钥（不影响服务端房间本身；房主侧删除服务端房间用 `room close`） |
-| `member import` | `member import --device-name NAME [--network-name NAME] --code CODE`，或把邀请码作为位置参数直接给出 | 解码→预检（过期仅提示）→固定指纹拨号→成员加入/恢复→保存→在 `127.77.x.y` 建立回环监听；失败不改本地 |
-| `run` | `run [--network ID ...] [--timeout 15s]` | 前台运行映射：缺省运行全部 `enabled` 且未被本地标记失效（被踢/需新邀请码/房间关闭）的网络；`--network` 可重复，只运行指定网络。保持端口映射并打印状态/事件（房主离线、被踢等）；`Ctrl+C` 退出并释放监听。加 `--json` 时先输出一行启动摘要 JSON，随后按行输出事件（NDJSON） |
-| `status` | `status`（可配 `--json`） | **离线**查看本地保存的服务器、网络、回环 IP 与失效标志（不发连接，也不代表当前在线/监听状态；确认在线或监听情况请用 `run` 输出或 API `Status`）。`--json` 输出 `{data_dir, secret_store, hosts[], networks[]}` |
+| 命令 | 用法与要点 |
+|---|---|
+| `version` / `help` | `gamelink-client --version` → `gamelink-client 2.0.0 (gamelink/2, ALPN gamelink/2)` |
+| `profile show` / `profile nickname` | 查看全局昵称、只读设备名、当前设备指纹哈希（仅哈希）；`profile nickname <昵称>` 设置并同步所有在线身份，`--clear` 清空 |
+| `host list` / `host rename` / `host rm` | 列出服务器概览（固定状态、掩码、关联网络）；`--server ADDR --name 备注`；`--server ADDR` 移除未被房主网络引用的服务器 |
+| `host add` | `host add --server ADDR --host-key <建房密钥>`：添加/更新服务器与建房密钥（仅加密保存、仅显示掩码；**不接受 `--fingerprint`**）；返回后若未固定会提示执行 `host trust` |
+| `host trust` | `host trust --server ADDR [--fingerprint <64hex>] [--yes]`：TOFU。无 `--yes` 只探测并打印观察到的指纹、退出码 3；带 `--fingerprint` 与 `--yes` 时要求观察值等于期望值才固定；不带 `--fingerprint` 而带 `--yes` 会固定探测到的值（仅限你已通过其它可信渠道核对） |
+| `host create` / `host networks` | `host create --server ADDR --name 网络名`：`NETWORK_CREATE` 并上线，输出新建网络（含 `network_id`、`loopback_ip`、快照等）；命令退出后房主离线、网络持久保留。`host networks --server ADDR` 列出该服务器房主网络 |
+| `network list` / `network show` | 列出全部网络状态（`--json` 输出数组；离线状态 `state: stopped` 或终态 `state: error`）；`network show --network ID` 显示单个网络详情（离线查询不带实时快照） |
+| `network start` / `stop` / `enable` / `disable` | `start`：清除终态、启用并连接/等待上线（`--json` 输出状态）；`stop`：仅停止本地连接（`Enabled=false`，不删远端）；`enable`/`disable`：仅改本机启用意图 |
+| `network refresh` | `network refresh --network ID`：主动 `NETWORK_GET` + `INVITE_LIST` 刷新快照与可见邀请列表 |
+| `network delete` / `network remove` | `delete`：仅房主，显式永久删除服务端网络（`NETWORK_DELETE`；成员/邀请/隧道/封禁清除，在线成员终态）；`remove`：仅从本机移除档案与本地密钥（成员“忘记网络”；不向服务端发送删除） |
+| `member list` / `member role` / `member kick` | `member list --network ID`（成员数组：`member_id/role/device_name/nickname/online/joined_at/last_seen_at`）；`member role --network ID --member ID --role admin\|player\|guest`；`member kick --network ID --member ID`（拉黑指纹、删隧道、作废邀请、断开） |
+| `invite new` / `invite refresh` / `invite show` / `invite list` / `invite revoke` | `invite new --network ID [--ttl 1d\|3d\|7d\|never\|600\|600s]`（房主/管理员 1d/3d/7d/never；玩家只能 600；`--json` 返回 `code`/`invite_id`/`ttl_seconds`/`inviter_role`/`expires_at` 等；`code` 为仅自己的完整 `GLI2-...`）；`invite refresh --network ID`（玩家固定 600；房主/管理员沿用当前 TTL，默认 1d）；`invite show --network ID` 显示自己当前可分享的明文；`invite list --network ID` 列出可见记录元数据；`invite revoke --network ID --invite ID` |
+| `tunnel list` / `tunnel create` / `tunnel update` | `tunnel list --network ID`；`tunnel create --network ID --name N --protocol tcp\|udp --local-port P --external-port P [--service-id ID]`；`tunnel update --network ID --service ID --name N --protocol tcp\|udp --local-port P --external-port P` |
+| `tunnel enable` / `disable` / `delete` / `lock` / `unlock` | `--network ID --service ID`：所有者启停/删除自己的；`lock`/`unlock` 按角色与锁级别（管理员仅锁玩家 `admin` 级/仅解 `admin` 级；房主可锁管理员/玩家为 `host` 级、可解任意级别） |
+| `tunnel toggle` / `tunnel check-port` | `tunnel toggle`：托盘语义跨所有在线网络切换自有非保留隧道，逐项打印 ok/skipped/failed；`tunnel check-port --network ID --protocol tcp\|udp --external-port P [--exclude-service ID]` 预检端口占用 |
+| `preview <GLI2>` / `import <GLI2> [--name 显示名]` | `preview` 解码预览（不触网，旧码/畸形报错）；`import` 导入并加入（首次恒为访客；成功后等待在线并输出状态；旧 `GLI1` 拒绝；已有有效本地身份则恢复）；`--name` 仅本机显示名 |
+| `run [--network ID] [--seconds N]` | 前台事件循环：缺省启动全部 `Enabled` 且非终态网络（`StartEnabled`）；`--network` 只启动/连接该网络；打印状态/事件/托盘摘要；`Ctrl+C`/`SIGTERM`/到时正常退出（真实 `Close`，不删除远端）。`--json` 时输出事件行 |
 
-客户端数据目录（`--data-dir`）默认值：Windows `%APPDATA%\GameLink`；Linux `$XDG_CONFIG_HOME/game-link`（未设置时为 `~/.config/game-link`）。目录内：`config.json`（非敏感 `ClientConfig`）、`secrets.dat`（Windows 下经 DPAPI 加密的 `ClientSecrets`，实测密文以 `GLDPAPI1` 开头、不含明文密钥；非 Windows 仅测试回退为 0600 的 `secrets.json`）、`state.json`（客户端本地标志：被移出/需新邀请码/房间关闭，非敏感）。文档不给出任何真实用户路径。
+客户端数据目录（`--data-dir` 或 `GAMELINK_DATA_DIR`；默认 Windows `%APPDATA%\GameLink`，非 Windows 测试回退为 `~/.config/game-link`）内的 `config.json`（v2 非敏感档案，含指纹哈希）、`secrets.dat`（Windows DPAPI `GLDPAPI2` 密文，无明文；非 Windows 仅测试回退 `secrets.json` 0600/`GLFILE1`）、`state.json`（v2 客户端私有终态与回退设备名）、桌面另有 `desktop.json`。旧 v1 `config.json` 被 `NewManager` 拒绝并提示不兼容。
+
+**一个数据目录同一时刻只能有一个活动客户端进程（非常重要）**：后台运行 `gamelink-client --data-dir D run ...` 时，若再用同一 `D` 执行其它一次性命令（如 `invite new`、`member role`、`tunnel create`、`member list`、房主下的 `network show` 等），新会话会以同一身份接管，让正在运行的 `run` 收到 `REPLACED` 并把终态写入 `D/state.json`；之后一次性命令也可能读到该终态而报 `REPLACED`。正确做法：**先正常停止 `run`（Ctrl+C 或 `--seconds`）→ 执行一次性管理命令 → 再重新 `run`**；若已误操作出现 `REPLACED`，先结束该目录的所有进程，再 `network start --network ID`（或重新打开客户端）清除终态。不同成员/管理员/房主各自使用独立 `--data-dir`，它们之间的会话互不干扰（管理员一次性操作不会顶掉房主或玩家的 `run`）。
 
 **客户端核心 Go API（供 GUI 与自动化调用，CLI 与桌面绑定层共用同一 `Manager`）**
 
-- 构造与生命周期：`client.NewManager(client.Options{DataDir: ...}) (*Manager, error)`；`Options` 还支持 `InviteInvalidGrace`（默认 15 秒；显式负值禁用）与测试用 `Now` 时钟注入——仅当**已有历史成员身份**的自动恢复中 `MEMBER_RESUME` 未命中并回退 `MEMBER_JOIN` 得到 `INVITE_INVALID` 时，在该宽限内按可重试瞬态继续重试，宽限耗尽后的下一次 `INVITE_INVALID` 才进入终态；首次导入/首次加入仍立即终态（详见 [architecture.md](architecture.md) 第 5.3 节）。还有 `Close()`、`DataDir()`、`SecretStoreName()`。
-- 服务器档案（房主视角）：`AddHostServer(rawAddress, hostKey)`、`RenameHostServer(rawAddress, remarkName)`、`RemoveHostServer(rawAddress)`（仅未被任何房主网络引用；被引用返回 `HOST_IN_USE`，不存在 `HOST_NOT_FOUND`；同时清除加密存储中的建房密钥与待确认指纹）、`ChangeHostServerAddress(oldRaw, newRaw)`（仅未被引用；迁移已固定指纹、备注名与建房密钥，旧待确认指纹作废、需重新核对；错误码 `HOST_IN_USE` / `HOST_EXISTS` / `HOST_NOT_FOUND` / `INVALID_ARGUMENT`）、`HostInfo(rawAddress)` / `HostInfos()`、`ProbeHostFingerprint` / `PendingHostFingerprint` / `ConfirmHostFingerprint`。相关常量 `client.ErrCodeHostInUse = "HOST_IN_USE"`、`client.ErrCodeHostExists = "HOST_EXISTS"`。
-- 网络与服务：`CreateHostNetwork`、`SetService`、`DeleteService`、`RemoveNetwork`、`StartNetwork`、`ConnectNetwork`、`WaitReady`、`StopNetwork`、`StartEnabled`。
-- 邀请与成员：`GenerateInvite`、`CurrentInvite`、`PreviewInvite`、`ImportInvite`、`Members`、`KickMember`、`RefreshRoom`、`CloseRoom`。
-- 状态与订阅：`Status(networkID)`、`Statuses()`、`Subscribe()`、`Unsubscribe(ch)`。
+稳定 API 以 [`client-v2-api.md`](client-v2-api.md) 为准，摘要：
 
-> 房主管理命令（`host`/`service`/`invite`/`member`/`members`/`room`）是「一次性连接—执行—退出」。当某个网络的房主 `run` 正在运行时，不要对同一服务器再执行其他房主管理命令，否则新会话会按协议接管并顶掉正在运行的房主会话。
+- 构造/生命周期：`client.NewManager(client.Options{DataDir, AutoStart, ...}) (*Manager, error)`；`Close()`（真实退出、幂等并发安全、不删远端）、`DataDir()`、`SecretStoreName()`、`StartEnabled()`、`WaitReady(ctx,id)`、`StartNetwork/StopNetwork/ConnectNetwork/RemoveNetwork/RefreshNetwork/SetNetworkEnabled`。测试可注入 `Options.FingerprintFunc/DeviceNameFunc/LoopbackBase`（合成指纹/设备名/回环段）与 `Now` 等；正式单实例多网络自动分配唯一回环地址。
+- 服务器档案（房主）：`AddHostServer`、`RenameHostServer`、`RemoveHostServer`、`ChangeHostServerAddress`、`HostInfo/HostInfos`、`ProbeHostFingerprint`、`PendingHostFingerprint`、`ConfirmHostFingerprint`、`CreateHostNetwork`、`DeleteHostNetwork`。
+- 资料/指纹：`DeviceName()`、`Nickname()`、`SetNickname(raw)`、`FingerprintHash()`。
+- 成员/角色/邀请：`Members`、`SetMemberRole`、`KickMember`、`GenerateInvite`、`RefreshInvite`、`CurrentInvite`、`Invites`、`RevokeInvite`、`PreviewInvite`、`ImportInvite`。
+- 自建隧道：`Tunnels/OwnTunnels`、`CreateTunnel/UpdateTunnel/SetTunnelEnabled/DeleteTunnel`、`LockTunnel/UnlockTunnel`、`CheckExternalPort`。
+- 托盘/状态/事件：`Status(id)`、`Statuses()`、`TunnelSwitchState()`、`ToggleAllTunnels(ctx)`、`Subscribe()/Unsubscribe(ch)`。
 
-**本地联调示例（思路；临时数据只放在被忽略的目录，密钥用完即弃）**
+**本地联调示例（思路；临时数据只放在被忽略的 `.tools/tmp/`，密钥用完即弃；所有命令在仓库根执行）**
 
-1. 构建两个二进制到 `.tools/bin/`（见第 2 节命令）；准备两个临时客户端数据目录（例如 `.tools/tmp/host-data` 与 `.tools/tmp/member-data`）和一个临时服务端目录 `.tools/tmp/relay`。
-2. 在 `.tools/tmp/relay` 中执行 `gamelink-server init --listen 127.0.0.1:18443 --state state.json`（高位临时端口，避免 443 特权与端口冲突），记下 stdout 的建房密钥与指纹；启动 `gamelink-server run --config server.json`。
-3. 房主侧：`gamelink-client --data-dir .tools/tmp/host-data host add --server 127.0.0.1:18443 --host-key <建房密钥> --fingerprint <init 输出的指纹>` → `host create --server 127.0.0.1:18443 --name 测试网络` → 记下网络 ID → `service add --network <网络ID> --name EchoTCP --protocol tcp --local-port <本机测试回声端口> --external-port 25565`（UDP 同理再加一条）→ `invite new --network <网络ID> --ttl 1d`，记下 `GLI1-...`。
-4. 成员侧：`gamelink-client --data-dir .tools/tmp/member-data member import --device-name 测试成员 --code "<邀请码>"`；双方 `run` 后连接 `127.77.x.y:25565` 验证 TCP/UDP 回显（回环地址以 `status` 或导入输出为准；`status` 只读本地档案，在线/监听情况看 `run` 输出）。
-5. 测试结束停止进程并删除 `.tools/tmp/` 下的临时数据；不要把临时密钥、配置或日志留在被追踪的文件里。
+1. 构建两个二进制到 `.tools/tmp/`（或 `.tools/bin/`）：
+   ```powershell
+   pwsh -NoProfile -File scripts/go.ps1 build -o .tools/tmp/gamelink-server.exe ./cmd/gamelink-server
+   pwsh -NoProfile -File scripts/go.ps1 build -o .tools/tmp/gamelink-client.exe ./cmd/gamelink-client
+   ```
+2. 新建 `.tools/tmp/relay`，初始化并启动服务端（高位临时端口，避免 443 特权/冲突）：
+   ```powershell
+   .tools/tmp/gamelink-server.exe init --config .tools/tmp/relay/server.json --cert .tools/tmp/relay/certs/server.crt.pem --key .tools/tmp/relay/certs/server.key.pem --state .tools/tmp/relay/state.json --listen 127.0.0.1:18443 --server-name "Game Link Relay"
+   # 记下 stdout 的 <建房密钥>（glhost_...）与 <证书指纹>（64 hex）；启动（另开终端或后台）：
+   .tools/tmp/gamelink-server.exe run --config .tools/tmp/relay/server.json
+   ```
+3. 准备房主数据目录 `.tools/tmp/host-data` 并固定指纹（先 add，再显式 trust）：
+   ```powershell
+   $C = '.tools/tmp/gamelink-client.exe'
+   & $C --data-dir .tools/tmp/host-data host add --server 127.0.0.1:18443 --host-key '<建房密钥>'
+   & $C --data-dir .tools/tmp/host-data host trust --server 127.0.0.1:18443 --fingerprint '<证书指纹>' --yes
+   & $C --data-dir .tools/tmp/host-data --json host create --server 127.0.0.1:18443 --name '本地测试网络'
+   # 从上一条 JSON 记下 network_id（<NID>）。此时房主命令已退出：网络已持久化、房主离线。
+   & $C --data-dir .tools/tmp/host-data --json invite new --network '<NID>' --ttl 1d
+   # 从上条 JSON 的 code 字段记下 <邀请码>（GLI2-...，仅本地输出，用完即弃）；不要留在仓库文件里。
+   ```
+4. 成员数据目录 `.tools/tmp/member-data` 导入（加入为访客并等待在线；命令退出后成员离线但身份已保存）：
+   ```powershell
+   & $C --data-dir .tools/tmp/member-data --json import '<邀请码>'
+   # 输出中的 my_member_id 即 <成员ID>、my_role=4、loopback_ip=127.77.0.1
+   ```
+5. 在启动任何后台 `run` **之前**完成需要一次性命令的管理操作（角色/邀请/隧道）。例如把成员升为玩家、让玩家建一条自有隧道并生成 600 秒邀请码；同时让**房主**建一条自有隧道用于单成员回显验证：
+   ```powershell
+   & $C --data-dir .tools/tmp/host-data member role --network '<NID>' --member '<成员ID>' --role player
+   & $C --data-dir .tools/tmp/member-data tunnel create --network '<NID>' --name PlayerTCP --protocol tcp --local-port 25565 --external-port 25565
+   & $C --data-dir .tools/tmp/member-data invite new --network '<NID>' --ttl 600   # 玩家固定 600 秒
+   & $C --data-dir .tools/tmp/host-data tunnel create --network '<NID>' --name HostEcho --protocol tcp --local-port 25566 --external-port 25566
+   ```
+   > 自有隧道不会在该客户端本机映射给自己：`PlayerTCP` 只能被**另一位**成员客户端映射（需要第二个不同指纹的成员，见下方注意事项），`HostEcho` 会被成员客户端（请求者）映射。单成员 CLI 联调请用 `HostEcho` 做回显；多所有者数据面（玩家/管理员所有者隧道被其他成员请求）由 `tests/`、`client/` 与 `desktop/integration_v2_test.go` 用合成指纹 + `LoopbackBase` 自动验证。
+6. 启动参与者（各自独立进程、独立数据目录；**先停再改**：启动后不要再对同一数据目录执行一次性命令）：
+   ```powershell
+   # 后台或另开终端：成员 run 保持在线（成员作请求者映射房主及其他成员的非自有在线隧道）：
+   & $C --data-dir .tools/tmp/member-data run --network '<NID>'
+   # 房主上线（宿主在线后 HostEcho 才可路由；成员已有在线会话无需重启）：
+   & $C --data-dir .tools/tmp/host-data run --network '<NID>'
+   ```
+7. 启动任意 TCP 回显后端监听 `127.0.0.1:25566`（所有者的 `local_port`，本机联调就是本机回环）。成员客户端是请求者，会在自己的回环地址（配置/输出中的 `loopback_ip`，首个网络通常 `127.77.0.1`）的 `25566` 上监听；用 `Test-NetConnection`/任意 TCP 客户端连接 `127.77.0.1:25566` 并收发数据应得到回显（例如 `nc 127.77.0.1 25566`，Windows 可用 PowerShell `TcpClient` 或 `.tools` 中的测试 CLI 配套工具）。停止房主 `run`（Ctrl+C/关闭其窗口）后成员仍在线，但 `127.77.0.1:25566` 的连接失败（房主自有隧道离线，映射撤销）；重新启动房主 `run --network '<NID>'` 后回显恢复、成员无需重新加入。服务端重启（停 `gamelink-server run` 再启动，同一 `state.json`）后两端自动重连恢复。玩家自有隧道 `PlayerTCP` 在单成员场景下不会出现在该成员自己的映射里（正确行为）；真实多台设备上由另一成员客户端映射。
+8. 需要再做房主一次性操作（例如 `tunnel lock`、`member kick`、`invite new`）时：**先停止** `.tools/tmp/host-data` 的 `run`（Ctrl+C/关闭窗口），执行命令后再启动 `run`；成员的一次性操作同理先停该成员目录的 `run`。管理员的一次性操作（如 `tunnel lock` 玩家隧道）用管理员自己的数据目录即可，不会顶掉正在运行的房主/玩家会话（但若管理员自己也在该目录后台 `run`，仍需先停）。测试结束停止全部进程并删除 `.tools/tmp/` 下临时数据；不要在仓库留下临时密钥、配置或日志。
 
 **同机模拟「多网络 / 多成员」的注意事项**：
 
 - 要模拟「同一个成员加入两个网络」，请把两张邀请码都导入**同一个 `--data-dir`**（同一个 Manager）：客户端会为两个网络分别分配 `127.77.0.1`、`127.77.0.2`，相同对外端口可在不同回环 IP 上并行监听（这正是同机多网络同端口隔离的场景）。
-- 若改用第三个数据目录，它会被视为**另一台设备**，同样默认取 `127.77.0.1`；若它与第一个成员在同一对外端口上监听，会发生端口冲突：客户端不会因此离线，但该服务的 `listen_errors` 会显示端口占用、`Listening=false`，本机无法同时监听同一回环 IP 的同一端口。用第三个数据目录模拟「第二个新成员」时，请让它加入使用**不同对外端口**的网络/服务，或先停掉第一个成员的 `run`。真实的不同电脑之间（各自 `127.77.0.1` 在不同主机上）不存在此限制。
+- 若改用另一个数据目录，它会被视为**另一台设备**：Linux/Windows 命令行在同一主机上的合成/真实指纹相同，因此**同一网络**内用第二个数据目录导入会被 `FINGERPRINT_IN_USE` 拒绝；要模拟不同成员，请使用不同的真实设备/虚拟机（不同硬件指纹），或在 Go 测试中通过 `Options.FingerprintFunc` 注入合成指纹；同一网络内每个成员可拥有不同的 `external_port`，但在同一主机上不同数据目录的客户端默认都取 `127.77.0.1`，不同成员映射同一 `external_port` 时会本机回环端口冲突（真实不同主机无此问题）。同机多成员联调优先使用 Go 测试的 `LoopbackBase` 机制（见 `desktop/integration_v2_test.go`、`tests/qa_harness_test.go`）。
+- 同机「多网络同端口」与「多成员」是两件事：前者同一数据目录会自动分配不同回环 IP；后者需要不同设备/合成指纹与不冲突的端口。
 
-自动化集成测试不依赖手工步骤：它们用 `pkg/transport` 与 `client`/`server` 包在回环地址上直接拉起服务端与客户端，利用系统分配的临时端口避免冲突。
+自动化集成测试不依赖手工步骤：`tests/`、`client/`、`desktop/integration_v2_test.go` 用回环地址、临时端口与合成证书/密钥/指纹直接拉起服务端与客户端。
 
 ### 5.3 复现质量门
 
@@ -212,28 +277,28 @@ pwsh -NoProfile -File scripts/go.ps1 test ./server/... -run TestName -v
 pwsh -NoProfile -File scripts/check.ps1
 ```
 
-`check.ps1` 只覆盖根模块（`gofmt`、`go vet`、`go test`、`go build`）。若修改了 `desktop/`，还需按其说明单独构建与测试。CI 会运行同样的检查。
+`check.ps1` 只覆盖根模块（`gofmt`、`go vet`、`go test ./...`、`go build ./...`），其中 `go test ./...` 包含 `tests/` 的独立 QA 套件（较慢，Windows 约 60–130 秒）。若修改了 `desktop/`，还需单独运行 `desktop/scripts/check.ps1`。CI 会运行同样的检查（根模块在 Linux，桌面在 Windows）。
 
-**当前验证边界（v0.1.1，如实披露）**：
+**当前验证边界（v0.2.0，如实披露）**：
 
-- `deploy/` 下的 Dockerfile、`docker-compose.yml` 与 systemd unit 是在 Windows 开发环境中编写的部署模板。v0.1.0 的真实 Linux 实机测试暴露了 **D1**：Docker 在非 root + host 网络下用 `cap_add: [NET_BIND_SERVICE]` 无法绑定 443/udp。**v0.1.1 的 Docker 默认模板已改为 `8443/udp`、移除 `cap_add`、由 `init --listen 0.0.0.0:8443` 写入配置**；该修订在 Windows 上通过 `gofmt`/`vet`、`./cmd/gamelink-server/... ./server/...` 测试、QA10/负向变异与 PyYAML 静态断言，但**尚未在真实 Linux Docker 主机上构建/启动实跑**（本机无 Docker CLI/WSL 发行版）。systemd unit 与二进制 `init` 默认 `0.0.0.0:443` 未变，也未在本机真实 systemd 实跑。Linux 测试机按 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md) 复测 B1–B8（默认 8443）与 C 抽检；首次部署请按部署文档逐项验证。
-- 覆盖写文件的属主保留逻辑：平台无关的决策与失败原子性测试（`server/owner_test.go`）已在 Windows 通过；仅 Unix 的真实文件系统属主测试（`server/init_owner_unix_test.go`：root 分支、普通用户分支、失败中止）v0.1.1 未改动，当前 Windows 开发环境不编译/不执行，只做了 Linux 交叉编译与 `go vet`；由复测任务书 A5 建议回归（`go test ./server/ -run 'TestInit|TestPreserveOwner' -count=1`，root 与普通用户各一次）。
-- `go test -race` 需要 CGO/GCC，当前 Windows 开发环境没有可用的 C 工具链（`CGO_ENABLED=0` 时 `go: -race requires cgo`），**未运行竞态检测**；v0.1.1 在无 `-race` 条件下修复了 D4 的测试同步竞态，并在 Windows 上以 `-count=20` 多轮通过两个重连测试；Linux 上的 `go test -race -count=1 ./...` 与 D4 多轮仍由复测任务书 A2/A4 执行。
-- 客户端核心的非 Windows 密钥存储回退（`file-test-fallback` 的 `secrets.json`，0600、`GLFILE1` 魔数）只用于自动化测试，不提供 DPAPI 保护。v0.1.1 的 D3 测试修复按平台区分：Windows 继续严格断言 DPAPI 的 `secrets.dat`；Linux 分支（测试回退 `secrets.json`）在 Windows 无法运行，只做了 Linux 交叉编译/vet/文件集检查，需 Linux 复测 A3 实际通过。
-- 桌面端（v0.1.1）：自动化证据为真实 `server` 进程 + 真实 `client.Manager` 经 `App` 绑定方法的 Go 集成测试（v0.1.0 建立），以及 exe 重建后的版本资源（`0.1.1` / `0.1.1.0`）、图标、大小与 SHA-256 核对；`desktop/scripts/check.ps1` 与 `-SkipInstall` 重建 exit 0。**真实 WebView2 桌面窗口的自动启动与点击流程仍未完成验证**（未绕过 SmartScreen），需人工复核。`desktop/screenshots/mock-preview/` 是浏览器 TS Mock 预览，不是真实运行截图。
-- CI 工作流（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）：本地仅做 YAML/静态检查，**未实际运行 GitHub Actions**；其中的 `go test -race`、Linux 属主断言、Docker 镜像构建（`--build-arg VERSION=0.1.1`）与 Windows 桌面 CI 打包均为首次推送后由 GitHub 运行。
-- **v0.1.1 最终独立回归与集成**由 QA 的 `verify-v011` 与集成阶段在最终代码上执行并分别记录于 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12 与 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)；本文件只记录各修复任务在 Windows 开发机已实际执行的证据。
+- **已在 Windows 开发机实际执行**：根 `scripts/check.ps1` 通过（gofmt/vet/test/build；各包含 `tests`）；`tests/ -count=2 -shuffle=on` 通过（33 个顶层测试，约 126 秒）；`desktop/scripts/check.ps1` 通过（typecheck、vitest 7 文件 67 用例、vite 生产构建、Go gofmt/vet/test，含 2 个真实集成测试）；`dist/GameLink.exe` 发布候选 15,782,400 字节 / SHA-256 `ab228e5b…da6a2`、PE `0.2.0`/`0.2.0.0` 核对；`server` 包覆盖率约 84.1%（t2 交付记录）。最终数字与命令证据见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §4、[`release.md`](release.md) 与 [`release-v0.2.0.md`](release-v0.2.0.md)。
+- **未在真实 Linux 上执行（需外部按 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md) 复测）**：Docker 8443/udp 的镜像构建、`init --listen 0.0.0.0:8443`、`up -d`、`healthy`、只读根文件系统、`host` 网络、`ss -lunp` 8443、优雅停机/重启恢复/持久化 E2E、备份恢复；systemd 443/udp 非 root + `CAP_NET_BIND_SERVICE` 实机启动、`healthcheck`、`ProtectSystem=strict`、SIGTERM、重启恢复；Linux 上 `go test -race -count=1 ./...`；Linux 专属 `server/init_owner_unix_test.go` 属主保留测试；非 Windows `secrets.json`/合成指纹测试分支实际运行；Docker/系统单元静态审查与 `QA10` 在 Windows 通过，**不等于** Linux 实机通过。
+- **其它未实跑**：`go test -race` 在 Windows 开发机无 gcc/cgo 未运行；真实硬件（`MachineGuid`+SMBIOS UUID）指纹采集与“换硬件后变化”未在真实硬件上验证（测试经 `Options.FingerprintFunc` 注入合成哈希）；真实公网/WAN、跨 NAT、路径 MTU；真实 Windows 通知区托盘点击/动态菜单刷新、WebView2 窗口隐藏/恢复、关闭询问弹窗、`WM_QUERYENDSESSION` 关机放行、任务栏最小化与托盘隐藏差异（需交互式桌面人工按 `desktop/README.md` 第 7 节复核；t5/QA 的 CUA 探测 `systemInput=false`，未启动 release exe）；独立 OS 进程的 `gamelink-server` 重启由桌面集成的子进程与 QA 同进程 `Shutdown→New` 覆盖；`wails build` 重新打包由 release 流程执行；GitHub Actions 实际运行、代码签名、第三方供应链审计未做。
+- 根模块与桌面模块的既有 v1 测试已按 v2 语义重写；旧报告 [`tests/QA-REPORT-v0.1.1.md`](../tests/QA-REPORT-v0.1.1.md) 仅作历史。
 
 ## 6. 图形客户端（`desktop/`）
 
-`desktop/` 是独立的 Wails v2.17.4 工程（独立 Go module `github.com/game-link/game-link/desktop`，通过 `replace github.com/game-link/game-link => ../` 引用根模块的 `client` 包；`desktop/wails.json` 的 `name`/`outputfilename` 为 `GameLink`；前端位于 `desktop/frontend`，Vite + React），负责：
+`desktop/` 是独立的 Wails v2.17.4 工程（独立 Go module `github.com/game-link/game-link/desktop`，通过 `replace github.com/game-link/game-link => ../` 引用根模块的 `client` 包；`desktop/wails.json` 的 `name`/`outputfilename` 为 `GameLink`，`productVersion=0.2.0`；前端位于 `desktop/frontend`，Vite + React 19），负责：
 
 > 界面功能、命令、截图与真实模式细节以 [`desktop/README.md`](../desktop/README.md) 为准；本节为开发文档视角的摘要。
 
-- 暗色中文界面：侧边栏「网络 / 隧道、日志、设置、关于」；网络页右上角「导入邀请码」「创建网络」；网络卡片内的状态开关、「添加服务」、邀请码有效期「1 日 / 3 日 / 7 日 / 长期」、「复制邀请码」「更换」、成员列表「移出」及踢人提示、可点击复制的回环连接地址（`127.77.x.y:对外端口`）。
-- 设置页分区：「中继服务器与建房密钥」（添加/编辑/删除服务器，`glhost_••••<末4位>` 掩码；未固定指纹的服务器有「验证指纹」→「确认服务器指纹」对话框展示完整 SHA-256 →「确认并固定指纹」；被房主网络引用的服务器不可改址/删除）、「本机与启动」（设备名称、启动时自动连接已启用的网络、回环映射网段 `127.77.0.0/16`）、「数据与安全」（凭据存储/日志/回环/版本说明；真实模式无「重置演示数据」）。日志页：级别/范围/关键词筛选、复制当前视图、清空（二次确认）。关于页：版本/运行时/存储说明、「复制诊断信息」。
-- 真实后端：`desktop/live_backend.go` 直接调用 `client.Manager` 与真实 `server` 的 QUIC/TLS 会话；原 Go Mock 后端已删除，exe 运行路径没有演示数据、演示横幅或「重置演示数据」。敏感字段交给 Windows DPAPI（`secrets.dat`）。浏览器 `npm run dev` 仍回退前端 TS Mock，仅作界面设计预览（带「演示模式」字样），不代表真实核心行为。
-- 构建产物：Wails 原始输出 `desktop/build/bin/GameLink.exe`，构建脚本复制到仓库根 `dist/GameLink.exe`。当前 **v0.1.1**：15,242,752 字节 / 约 14.54 MB，SHA-256 `a456476fbd2caee7b140c0f94535b51de4435c1d9bd81e1ab1032e79662bb748`（版本资源升级为 `0.1.1` 后由桌面工程师以 `desktop/scripts/build.ps1 -SkipInstall` 重建，`dist` 与 `desktop/build/bin` 两处实测字节一致；最终发布校验值以 Release 附件 `SHA256SUMS` 为准），版本资源 `ProductName=Game Link（鸽链）`、`ProductVersion=0.1.1`（固定版本 `0.1.1.0`）；单文件内嵌前端与图标，无安装器。v0.1.0 历史最终产物同为 15,242,752 字节、SHA-256 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`（提交 `4f7a922` 的干净工作区两次重建一致），仅作历史记录，见 [`release-v0.1.0.md`](release-v0.1.0.md) 与 [`final-acceptance.md`](final-acceptance.md)。`desktop/screenshots/mock-preview/` 的 6 张图是浏览器 TS Mock 界面设计预览（带演示模式字样与虚构数据），不是真实 exe 运行截图。
+- **界面**：暗色中文，侧边栏「网络 / 隧道、日志、设置、关于」；网络页筛选「我创建的 / 我加入的」、右上角「导入邀请码」「创建网络」；网络卡片含状态开关、**隧道面板**（添加隧道/编辑/启停/锁定/解锁/删除，所有者双层显示、角色徽标、状态标签与锁定者说明、上限/配额提示）、**成员面板**（角色徽标、昵称/设备名双层显示、在线/离线、加入时间、最近在线、角色调整/移出）、**邀请码面板**（「我的邀请码」生成/更换/撤销/复制、时长选项：房主/管理员 1 日/3 日/7 日/长期、玩家固定 600 秒无时长控件；可见记录表与撤销）；「删除网络」为房主显式永久删除。
+- **设置页**：「个人资料」（全局昵称 + 只读设备名）；「启动时自动连接已启用的网络」；「关闭主窗口时」（每次询问/最小化到托盘/直接退出）；「中继服务器与建房密钥」（添加/编辑/删除，掩码 `glhost_••••<末4位>`；未固定指纹的服务器有「验证指纹」→「确认服务器指纹」对话框展示完整 SHA-256 →「确认并固定指纹」；被房主网络引用的服务器不可改址/删除）；「数据与安全」（凭据存储 DPAPI `secrets.dat`、内存日志、回环、版本说明）。日志页：级别/范围/关键词筛选、复制、清空（二次确认）。关于页：版本/运行时/存储说明、「复制诊断信息」。
+- **真实后端**：`desktop/live_backend.go` 把 `Backend` 接口映射到真实 `client.Manager` v2（`Statuses/Status` → DTO，`CreateHostNetwork+GenerateInvite`、`DeleteHostNetwork`、`ImportInvite`、`SetMemberRole/KickMember`、`GenerateInvite/RevokeInvite`、隧道 CRUD/启停/锁/解锁、`ToggleAllTunnels`、`HostInfo*/Add/Rename/Remove/ChangeAddress/Probe/Confirm`、`Close`、`Subscribe` 事件循环）；`App` 维护关闭状态机、托盘控制器（`TunnelSwitchState` 驱动菜单）、`autoConnect` 与 `desktop.json` 偏好叠加、`gamelink:event` 事件桥（`state-changed`/`toast`/`close-requested`）。错误经 `*client.Error.Message` 本地化为中文。原 Go Mock 后端已删除；生产前端构建（`__GAMELINK_ALLOW_MOCK__=false`）裁剪 TS Mock 与演示种子，exe 内不含演示存储键/邀请码/演示设备名；浏览器 `npm run dev` 与 vitest 仍用 Mock/测试夹具，仅供界面预览与前端测试，不代表真实核心（缺失 Wails 绑定的生产 dist 会明确报错而不是回退演示）。
+- **托盘**：`desktop/tray.go`/`tray_windows.go`（`github.com/energye/systray v1.0.3`，纯 Go Win32 通知区，无 cgo、无额外运行时；应用图标内嵌）；`desktop/shell/tray.go` 为平台无关菜单状态模型（文案/置灰/动态更新）。左键单击/双击显示窗口；右键「显示主窗口 / 动态 开启或关闭所有隧道 / 退出 Game Link」；退出直退。隐藏窗口不调用任何 `Manager` 方法。
+- **关闭偏好**：`desktop/shell/close.go` 三态 `ask/tray/quit`（未知/空归一为 `ask`）；`OnBeforeClose` 对 Ask 阻止关闭并发 `close-requested`（前端 `CloseBehaviorDialog`：默认焦点「最小化到托盘」、Esc=最小化、未勾选不保存、勾选才记住），对 Tray 仅 `runtime.WindowHide` 并阻止关闭，对 Quit/显式退出放行；`OnShutdown` 才停止托盘/关机监听并 `backend.Close()`（`Manager.Close` 幂等并发安全）；`shutdown_windows.go` 监听 `WM_QUERYENDSESSION`/`WM_ENDSESSION` 后一律放行。`desktop.json` 原子写入（`version`、`closeBehavior`、可选 `autoConnect`；0600；兼容读取旧版 v1 文件）。
+- **真实集成测试**：`desktop/integration_v2_test.go` 自构建并启动真实 `gamelink-server` v2 子进程（合成证书/密钥/`127.0.0.1` 临时端口）+ 真实 `client.Manager` v2，经 App 绑定层覆盖服务器 TOFU/编辑、建房/邀请替换撤销、访客入网/GLI1 拒绝、昵称双向同步、访客→玩家→管理员及越权拒绝、玩家配额/端口冲突/管理员锁/房主锁升级/解锁/删除恢复、房主与管理员的隧道边界、托盘 toggle（房主关闭/开启；锁定管理员置灰不绕过；玩家启用 1 跳过 1 摘要）、踢出（终态 `KICKED`/拉黑/日志）、删除网络（`NETWORK_DELETED`）、真实退出释放（房主离线成员与成员隧道仍在线）、幂等 `Close`、同数据目录重启恢复与 `StartAutoConnect` 自动上线。
+- **构建产物**：Wails 原始输出 `desktop/build/bin/GameLink.exe`，`desktop/scripts/build.ps1` 复制到仓库根 `dist/GameLink.exe`。**v0.2.0 发布候选**：15,782,400 字节 / 约 15.05 MB，SHA-256 `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`（`dist` 与 `desktop/build/bin` 同一文件；最终以 Release 附件 `SHA256SUMS` 为准，若 release 阶段重建则由 release 流程更新实际值），PE `FileVersion`/`ProductVersion=0.2.0`（固定版本 `0.2.0.0`）、`FileDescription=Game Link（鸽链）桌面客户端`、`ProductName=Game Link（鸽链）`；单文件内嵌前端与图标，无安装器。历史 v0.1.1 产物（15,242,752 字节 / `a456476f…2bb748`）与 v0.1.0（`e7cef248…ebdf90`）仅作历史记录，见归档的 [`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.0.md`](release-v0.1.0.md)。`desktop/screenshots/mock-preview/` 若存在，是浏览器 TS Mock 界面设计预览（带演示模式字样与虚构数据），不是真实 exe 运行截图。
 
 **构建与运行要求**
 
@@ -250,44 +315,40 @@ pwsh -NoProfile -File desktop/scripts/build.ps1                 # 可选：-Skip
 ```powershell
 cd desktop/frontend
 npm ci
-npm run build      # tsc --noEmit && vite build
-npm run dev        # http://127.0.0.1:5173，浏览器预览自动使用 TS Mock 数据
-npm test           # vitest run（6 个文件 50 项：单元 + 界面交互 + live 分支渲染）
+npm run build      # tsc --noEmit && vite build（生产构建，__GAMELINK_ALLOW_MOCK__=false，裁剪 Mock 与演示种子）
+npm run dev        # http://127.0.0.1:5173，仅开发预览使用 TS Mock 数据
+npm test           # vitest run：7 个文件 67 项（nickname/validators/permissions/tray/mock bridge/wails bridge/app UI）
 ```
 
 - 桌面开发热重载：`pwsh -NoProfile -File desktop/scripts/dev.ps1`（`wails dev`，需要可用的桌面会话）。
-- 桌面质量门：`pwsh -NoProfile -File desktop/scripts/check.ps1`（前端 typecheck + test + build；Go `gofmt` + `vet` + `test`），与根模块的 `scripts/check.ps1` 相互独立。
+- 桌面质量门：`pwsh -NoProfile -File desktop/scripts/check.ps1`（前端 typecheck + test + build；Go `gofmt` + `vet` + `test`，含真实集成），与根模块的 `scripts/check.ps1` 相互独立。仅 Go：`cd desktop; pwsh -NoProfile -File ..\scripts\go.ps1 test ./... -count=1`。
 - 运行要求：Windows 10 2004 (19041) 及以上或 Windows 11 x64；需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带）；普通用户权限即可，无需管理员。exe 未做代码签名，首次运行可能触发 Windows SmartScreen「未知发布者」提示，不要承诺无警告。
-- **数据目录与文件（t5 完成后已确定）**：默认 `%APPDATA%\GameLink`（`client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（隔离测试/便携运行；指向不受信任目录时请自行确保权限，核心以 `0700` 创建）。目录内：`secrets.dat`（建房密钥/邀请密钥/设备种子；`GLDPAPI1` 前缀 + DPAPI `CryptProtectData` 当前用户作用域 + 应用固定 entropy 的密文，无明文）、`config.json`（非敏感档案：服务器地址、已固定指纹、备注、网络/服务、邀请摘要、成员记录等）、`state.json`（本地运行标志）、`desktop.json`（界面偏好：`deviceName`、`autoConnect`、邀请码档位/版次）。桌面日志仅在内存环形缓冲（最多 500 条，重启清空，不落盘、不上传）；桌面后端不读写明文密钥，只显示核心返回的掩码。Go 集成测试断言 `secrets.dat` 以 `GLDPAPI1` 开头且不含 `glhost_` 明文，`config.json`/`desktop.json`/快照同样不含明文，并在同一数据目录重开后成功解密取回同一邀请码。
-- **当前验证状态（v0.1.1）**：`desktop/scripts/check.ps1` exit 0（前端 typecheck + 6 个文件 50 项 vitest + vite build；Go gofmt + vet + test）；`desktop/scripts/build.ps1 -SkipInstall` 重建成功，版本资源/大小/SHA-256 已核对（见上条）。`desktop/live_backend_test.go` 以真实 `server` 进程 + 真实 `client.Manager` 经 App 绑定方法走通 TOFU 探测/确认、创建网络、TCP/UDP 映射、邀请码轮换、第二客户端导入、经 `127.77.x.y` 的真实 TCP 回显中继（约 24 KB）、踢人、DPAPI 重启恢复与自动连接（v0.1.0 建立，v0.1.1 未改运行时逻辑）。**真实 WebView2 桌面窗口的启动、渲染与鼠标点击流程未完成自动化验证**（未绕过 SmartScreen）；请在有桌面交互的环境人工启动 `dist\GameLink.exe` 复核，详见 `desktop/README.md` 第 5 节。若后续变更构建脚本、产物路径或界面入口，发布审计阶段同步更新 README 与本文件。
+- **数据目录与文件（v0.2.0）**：默认 `%APPDATA%\GameLink`（`client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（隔离测试/便携运行；核心以 `0700` 创建）。目录内：`secrets.dat`（建房密钥/自己的邀请密钥明文/设备种子；`GLDPAPI2` 前缀 + DPAPI `CryptProtectData` 当前用户作用域 + v2 entropy 的密文，无明文；旧 `GLDPAPI1` 不兼容）、`config.json`（`version: 2` 非敏感档案：全局昵称、服务器、网络档案含成员 ID/当前角色/指纹哈希/设备名/自建隧道登记/自己的邀请摘要）、`state.json`（v2 客户端终态/回退设备名）、`desktop.json`（`closeBehavior`、`autoConnect`）。桌面日志仅在内存环形缓冲（最多 500 条，重启清空，不落盘、不上传）；桌面后端不读写明文密钥，只显示核心返回的掩码。集成/QA 断言 `secrets.dat` 以 `GLDPAPI2` 开头且不含 `glhost_`/`GLI2-`/邀请哈希/载荷明文；`config.json`/`state.json`/`desktop.json`/日志同样不含明文密钥，重启同目录后成功解密取回同一邀请码。
+- **旧版数据不兼容**：v0.2.0 的 `client.NewManager` 遇到 v1 `config.json` 返回明确版本错误（启动页/CLI 显示）；需清空旧数据目录或改用新目录，重新配置服务器/建房密钥（来自 v0.2.0 `init`）并导入新的 `GLI2` 邀请码。
+- **注意事项**：不要在 `desktop/` 源码、前端资源或截图中写入真实服务器地址、建房密钥、邀请码、真实指纹或本机用户名/路径；测试只注入合成指纹/设备名。前端构建产物（`desktop/frontend/dist/`）、`node_modules/`、`dist/`、`build/bin/`、`*.exe` 等都在 `.gitignore` 中，不要提交；`desktop/build/` 下需跟踪的图标/manifest/版本资源不忽略，发布/归档以当前仓库实际文件为准。根模块的 `scripts/check.ps1` 不覆盖 `desktop/`；改动绑定层时请同时运行 `desktop/` 自己的检查与根模块检查。
 
-`desktop/` 是独立 module，根模块的 `go build ./...`、`go test ./...` 与 `scripts/check.ps1` **不覆盖**桌面端，必须在 `desktop/` 内单独构建与测试；桌面端的 Go 文件也需保持 `gofmt` 合规。
-
-注意事项：
-
-- 不要在 `desktop/` 源码、前端资源或截图中写入真实服务器地址、建房密钥、邀请码或本机用户名/路径。
-- 前端构建产物（`desktop/frontend/dist/`）、`node_modules/`、`dist/`、`build/bin/`、`*.exe` 等都在 `.gitignore` 中，不要提交；`desktop/.gitignore` 另忽略 Wails 生成的 `frontend/wailsjs/`、`frontend/package.json.md5` 与 `*.syso`。根 `.gitignore` 的 `build/` 规则会误忽略 `desktop/build/` 下需要跟踪的图标/manifest 资源，发布阶段（t8）将把根规则收紧为 `/build/`、`/dist/` 或保留强制跟踪。
-- 根模块的 `scripts/check.ps1` 不覆盖 `desktop/`；改动绑定层时请同时运行 `desktop/` 自己的构建与根模块检查。
-
-## 7. 编码约定
+## 7. 编码约定（v0.2.0）
 
 - **格式**：`gofmt` 必须无差异；导出标识符写清文档注释（中文即可，与现有代码风格一致）。
-- **错误语义**：控制响应只依赖 `error.code`（`protocol.Code*`），不要依赖 `message` 文本；连接关闭用 `protocol.ConnErr*`；中继流用 `protocol.RelayErr*`。新增错误码先改协议文档与 `pkg/protocol`。
-- **并发写**：同一控制流上的并发写入必须经 `protocol.FrameWriter` 串行化；每个连接/协程要有 recover 或等价边界，写操作有截止时间。
-- **长度上限**：读帧前不得按未校验的 `length` 预分配；数据报/前导/控制帧都按上下文上限校验。
-- **日志**：禁止输出建房密钥、邀请密钥/邀请码、签名、设备种子、中继负载、完整数据报；只记录错误码、计数、截断 ID 等。客户端日志同样脱敏。
+- **错误语义**：控制响应只依赖 `error.code`（`protocol.Code*`），不要依赖 `message` 文本；连接关闭用 `protocol.ConnErr*`（含 `ConnErrNetworkDeleted`）；中继流用 `protocol.RelayErr*`（`0x2001–0x200C`，含 `OWNER_OFFLINE/TUNNEL_DISABLED/TUNNEL_LOCKED/QUOTA_DISABLED/GUEST_RETAINED`）。客户端自有错误码见 `client.ErrCode*` 与 [client-v2-api.md](client-v2-api.md) §2。新增/修改错误码先改协议文档与 `pkg/protocol`。
+- **角色与权限**：角色是 `uint8` 枚举 1..4，JSON 中为整数；服务端每次请求读成员当前角色并用 `pkg/protocol/roles.go` 的 `Can*` 辅助强制；客户端/界面用同一套规则预检，不复制出第二套矩阵。任何权限检查都以服务端为准。
+- **指纹与隐私**：原始硬件标识只允许出现在平台采集函数局部变量；跨函数/跨层只传 `protocol.DeviceFingerprintHash`。日志、错误信息、`message`、事件、快照、`state_file` 元数据中**禁止**出现原始分量、邀请密钥明文、建房密钥、设备种子、签名、中继负载；`state_file` 仅保存哈希与元数据。非 Windows 的合成指纹/文件密钥存储必须保持“仅测试”语义，不放宽 Windows 断言。
+- **状态/持久化**：v2 状态变更遵循协议不变量（锁 actor 约定、玩家配额/访客保留标记、active 邀请唯一/角色一致/邀请者有效、`key_hash` 全记录唯一、`expires_at=created_at+ttl`、历史上限 128、隧道 `online` 不持久化）。每次成功变更先原子落盘再回成功；失败不得半应用。启动拒绝 v1/损坏状态且不覆盖旧文件。`ServerState.Validate` 过严先报告 architect，不要绕过。
+- **并发写**：同一控制流上的并发写入必须经 `protocol.FrameWriter` 串行化；每个连接/协程要有 recover 或等价边界，写操作有截止时间。客户端本地快照与邀请事件应用已有串行化保护（`applyMu`/`inviteMu`），新增并发路径需说明锁顺序；`Manager.Close` 幂等/并发安全，重新退出需等待清理完成。
+- **长度上限**：读帧前不得按未校验的 `length` 预分配；控制帧按通告的 `max_control_payload`（默认 128 KiB、硬上限 1 MiB），认证前 ≤4096，流前导 ≤1024，数据报按协商/配置上限。
 - **随机数**：密钥、nonce、ID、令牌只用 `crypto/rand`；不要用 `math/rand`。
-- **时限与清理**：断线、退出、被踢、房间关闭、服务变更时关闭本地套接字/流/路由并释放计数，避免 goroutine 泄漏。
-- **依赖**：根模块只保留 `quic-go` 与间接依赖；引入新第三方依赖需先评估并协调，`go.sum` 一并提交。
-- **兼容性**：协议变更遵循 [`protocol.md`](protocol.md) 第 14 节；新增可选 JSON 字段属于兼容变更，破坏性变更必须升版本并通知全队。
+- **时限与清理**：断线、退出、被移出、角色变更、锁定、隧道删除、网络删除、服务端停机时关闭本地套接字/流/路由并释放计数，避免 goroutine 泄漏或跨测试端口残留。`LoopbackBase` 仅供测试注入独立回环段，正式客户端自动唯一分配。
+- **依赖**：根模块只保留 `quic-go` 与必要的 `golang.org/x/sys`（直接依赖，用于 Windows 注册表/系统 API）；`desktop/` 新增 `energye/systray v1.0.3`；引入其它第三方依赖需先评估并协调，`go.sum` 一并提交。
+- **兼容性**：协议变更遵循 [`protocol.md`](protocol.md)；v2 的固定标签（`gamelink/v2/*`）、角色整数、TTL、错误码、状态版本不可静默改动。破坏性变更必须升协议版本并通知全队；v0.1.x 数据不迁移是 v0.2.0 的明确决定。
 
 ## 8. 安全开发规则
 
-1. 测试与文档只用**占位符或合成数据**：文档域名用 `example.com` / `relay.example.com`，IP 用文档保留段或占位符 `<YOUR_SERVER_IP>`；密钥、ID、签名只用测试夹具中的合成字节或 `crypto/rand` 现场生成。
-2. 不把真实服务器地址、真实域名、真实 IP、真实证书/私钥、真实建房密钥/邀请码、设备种子、抓包、日志或本机绝对路径写进源码、测试夹具、注释、文档、截图或提交信息。
-3. 不提交 `.tools/`、`dist/`、`node_modules/`、二进制产物、真实配置（`server.json`、`*.local.json` 等）、`certs/`、`data/`、`*.pem`、`*.key`、`*.log`。`.gitignore` 已覆盖这些路径；如发现遗漏请补规则而不是提交文件。
-4. 测试只能在回环地址上启动监听（`127.0.0.1`、`127.77.0.0/16`），不得绑定公网接口或向外部主机发起真实连接。
-5. 复现问题时对日志脱敏：替换真实地址、成员名、邀请码与密钥；优先用合成环境复现。
+1. 测试与文档只用**占位符或合成数据**：文档域名用 `example.com` / `relay.example.com`，IP 用回环/文档保留段/私有段或 `<YOUR_SERVER_IP>`；密钥、邀请码、ID、签名只用测试夹具中的合成字节或 `crypto/rand` 现场生成；真实格式的 `glhost_` 密钥/`GLI2-` 明文码/证书/DPAPI 密文不得写入文档或测试向量以外的文件。
+2. 不把真实服务器地址、真实域名、真实公网 IP、真实证书/私钥、真实建房密钥/邀请码、设备种子、原始设备指纹标识、抓包、日志或本机绝对路径写进源码、测试夹具、注释、文档、截图或提交信息。文档中的 Windows 路径用 `%APPDATA%\GameLink` 等环境占位符，不写用户名。
+3. 不提交 `.tools/`、`dist/`、`node_modules/`、二进制产物、真实配置（`server.json`、`*.local.json` 等）、`certs/`、`data/`、`*.pem`、`*.key`、`*.log`、`secrets.dat`。`.gitignore` 已覆盖这些路径；如发现遗漏请补规则而不是提交文件。
+4. 测试只能在回环地址上启动监听（`127.0.0.1`、`127.77.0.0/16`），不得绑定公网接口或向外部主机发起真实连接。指纹测试只用合成分量或 `Options.FingerprintFunc`，不读取真实 `MachineGuid`/SMBIOS 写进夹具。
+5. 复现问题时对日志脱敏：替换真实地址、成员名、设备名、指纹哈希、邀请码与密钥；优先用合成环境复现。不要对真实 `%APPDATA%\GameLink` 跑本地联调（CLI 默认会读它；始终显式 `--data-dir` 指向隔离临时目录）。
+6. 真实密钥一旦曾进入 git 历史或公开渠道，仅删除文件不够：必须轮换该密钥/证书/邀请码，并评估是否重写历史。
 
 ### 提交前自查
 
@@ -295,20 +356,22 @@ npm test           # vitest run（6 个文件 50 项：单元 + 界面交互 + l
 git status --short                       # 确认没有误加证书、配置、状态、日志、工具链、产物
 git status --ignored --short             # 复核被忽略文件：仓库根不应遗留 *.exe 等临时构建产物
 git diff --cached --stat                 # 复核将提交的文件清单
-git grep -nI -e '-----BEGIN' -- ':!docs' # 仓库中不应出现任何真实 PEM 私钥/证书块（文档仅以文字描述格式）
+git diff --check                         # 空白/冲突标记
+git grep -nI -e '-----BEGIN' -- ':!docs' -- ':!tests/QA-REPORT*'   # 仓库中不应出现真实 PEM 私钥/证书块
 ```
 
-另外请人工检查所有包含 `glhost_`、`GLI1-`、`127.77.` 以外真实地址的命中：格式说明与已知答案向量可以保留（合成数据），任何看起来像真实凭据或真实主机的内容都必须移除并视为已泄露、尽快轮换。发现真实密钥曾进入 git 历史时，仅删除文件不够——必须轮换该密钥/证书/邀请码，并评估是否重写历史。被 `.gitignore` 忽略的二进制（如误落在仓库根的 `gamelink-client.exe`）不会出现在 `git status` 常规输出中，发布前请结合 `git status --ignored` 与目录清单确认它们已被删除，且从未被打进发布压缩包；对已分发过的未 `-trimpath` 构建，应使用 `-trimpath` 重新构建后再发布。
+另外请人工检查所有包含 `glhost_`、`GLI1-`、`GLI2-` 的命中：协议文档与测试中的**合成已知答案向量**可以保留（独立 QA 的扫描器只精确放行这些向量），任何看起来像真实凭据或真实主机的内容都必须移除并视为已泄露、尽快轮换。文档中的邀请码一律写 `GLI2-...`/`GLI2-…` 占位；完整 216 字符的合成向量只允许出现在 `docs/protocol.md`、`pkg/invite/invite_test.go` 与 QA 测试的精确放行处。被 `.gitignore` 忽略的二进制（如误落在仓库根的 `gamelink-client.exe`）不会出现在 `git status` 常规输出中，发布前请结合 `git status --ignored` 与目录清单确认它们已被删除，且从未被打进发布压缩包或源码归档。独立 QA 的 `TestQA09_RepositoryHygieneAndSecretScan` 会扫描候选文本/图像并精确计数合成向量命中；文档/配置改动后请重跑它。
 
 ## 9. 文档约定
 
-- 语言：简体中文；术语与 [`protocol.md`](protocol.md) 一致（中继服务端、房主、成员、房间/网络、服务、建房密钥、设备身份、邀请码、映射回环地址）。
-- 占位符：`<YOUR_SERVER_IP>`、`relay.example.com`、`/opt/gamelink`、`<建房密钥>`、`<邀请码>` 等；绝不放真实值。
-- 命令：以实际二进制 `--help` 与脚本为准；每处改动后运行文档中可执行的检查。无法在当前环境执行的（如无 Docker 守护进程）要明确标注「未实跑」，不得宣称已验证。
-- 链接：文档间使用相对链接；提及仓库文件时链接到对应路径。
-- 安全措辞：如实说明「服务端可见明文」「踢人不重置邀请码」「过期不撤销既有成员」「无 `state_file` 时重启丢失墓碑」「无 2FA/多房主」等限制，不做过度承诺。
+- 语言：简体中文；术语与 [`protocol.md`](protocol.md) 一致：**网络**（不再用“房间”指代持久化 Network；历史文档保留原词）、房主、管理员、玩家、访客、成员、隧道（不再用“服务”指代端口映射；历史归档保留原词）、所有者、请求者、建房密钥、设备指纹哈希、邀请码、回环映射、`state_file`。
+- 版本标注：当前文档统一写 **v0.2.0 / 协议 `gamelink/2`**；v0.1.0/v0.1.1 文档只作历史存档并在顶部注明不适用 v0.2.0；不要在新文档中保留 `gamelink/1`、`GLI1`（旧码被拒绝的说明除外）、`ROOM_*`、`DEVICE_REVOKED`、`ROOM_CLOSED`、`InviteInvalidGrace`、`GLDPAPI1`（作为 v1 旧格式说明除外）作为当前行为。
+- 占位符：`<YOUR_SERVER_IP>`、`relay.example.com`、`/var/lib/gamelink`、`/etc/gamelink`、`<建房密钥>`、`<邀请码>`、`<64hex>`、`<BACKUP_DIR>`、`%APPDATA%\GameLink` 等；绝不放真实值或本机用户名/绝对路径。
+- 命令：以实际二进制 `--help` 与脚本为准；每处改动后可运行文档中可执行的检查（链接/围栏/表格/敏感扫描/QA09/QA10）。无法在当前环境执行的（Docker、systemd、真实桌面托盘、`-race` 等）要明确标注「未实跑」，不得宣称已验证。归档校验值以随交付的 `SHA256SUMS` 为准，不把归档自身哈希写进会被打进同一归档的文档。
+- 链接：文档间使用相对链接；提及仓库文件时链接到对应路径（根 README 指向 `docs/...`，`docs/` 内指向同目录或 `../tests/QA-REPORT.md`）。归档文件的链接语义已在顶部注明。
+- 安全措辞：如实说明「服务端可见明文」「邀请码是持有即凭证但仅访客」「管理员不是房主/不能管理管理员或房主」「被移出是每网络指纹永久拉黑、换码不解除、换设备可重新加入」「指纹是客户端自算可伪造，不是硬件认证」「纯内存模式重启丢全部状态」「v0.2.0 与 v0.1.x 不兼容、不迁移」等限制，不做过度承诺。
 
-文档索引：[README](../README.md) · [architecture.md](architecture.md) · [protocol.md](protocol.md) · [security.md](security.md) · [deploy-docker.md](deploy-docker.md) · [deploy-systemd.md](deploy-systemd.md) · [faq.md](faq.md) · [release.md](release.md) · [release-v0.1.1.md](release-v0.1.1.md) · [release-v0.1.0.md](release-v0.1.0.md) · [final-acceptance-v0.1.1.md](final-acceptance-v0.1.1.md) · [server-retest-v0.1.1.md](server-retest-v0.1.1.md) · [server-test-agent-brief.md](server-test-agent-brief.md) · [SECURITY.md](../SECURITY.md) · [LICENSE](../LICENSE) · [tests/QA-REPORT.md](../tests/QA-REPORT.md)
+文档索引：[README](../README.md) · [architecture.md](architecture.md) · [protocol.md](protocol.md) · [protocol-v2-notes.md](protocol-v2-notes.md) · [client-v2-api.md](client-v2-api.md) · [security.md](security.md) · [deploy-docker.md](deploy-docker.md) · [deploy-systemd.md](deploy-systemd.md) · [faq.md](faq.md) · [release.md](release.md) · [release-v0.2.0.md](release-v0.2.0.md) · [server-retest-v0.2.0.md](server-retest-v0.2.0.md) · [release-v0.1.1.md](release-v0.1.1.md) · [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md) · [release-v0.1.0.md](release-v0.1.0.md) · [final-acceptance-v0.1.1.md](final-acceptance-v0.1.1.md) · [server-retest-v0.1.1.md](server-retest-v0.1.1.md) · [server-test-agent-brief.md](server-test-agent-brief.md) · [SECURITY.md](../SECURITY.md) · [LICENSE](../LICENSE) · [tests/QA-REPORT.md](../tests/QA-REPORT.md)
 
 ## 10. 常见开发问题
 
@@ -317,16 +380,21 @@ git grep -nI -e '-----BEGIN' -- ':!docs' # 仓库中不应出现任何真实 PEM
 | `go.ps1` 报「未找到 `.tools/go`」 | 先运行 `pwsh -NoProfile -File scripts/bootstrap-go.ps1` |
 | `bootstrap-go.ps1` 下载慢或超时 | 检查网络/代理；脚本用 `curl.exe` 支持重试；下载的压缩包会做 SHA-256 校验，失败会删除重下。不要绕过校验使用来源不明的 Go 包 |
 | 依赖校验超时（`sum.golang.google.cn` 不可达） | 在 shell 设置 `$env:GOSUMDB = 'sum.golang.org'` 或你的环境可用的校验和数据库/代理后重跑 `go.ps1` |
-| 想彻底重来 | 删除 `.tools/`（被忽略的本地目录）后重新 bootstrap；不会影响源码与已提交内容 |
-| 测试偶发失败或缓存干扰 | 使用 `test -count=1 ./...`；涉及端口/时序的测试确保使用临时端口与足够超时 |
+| `go test` 报 `unsupported client config version 1` 或服务端报配置/状态版本错误 | 客户端目录/服务端目录残留了 v0.1.x 的 `config.json`/`server.json`/`state.json`。v0.2.0 不迁移：给 CLI 显式 `--data-dir` 指向新临时目录（不要对真实 `%APPDATA%\GameLink` 跑联调）；服务端备份归档旧文件后按部署文档全新 `init` 与空状态 |
+| CLI 联调中后台 `run` 突然报 `REPLACED`，之后同一目录的命令也报 `REPLACED` | 同一 `--data-dir` 同时运行了 `run` 与另一条一次性命令（或另一个进程）。结束该目录全部进程；一次性命令要等 `run` 停止后再执行；必要时 `network start --network ID` 清除终态后再 `run`。详见 5.2「一个数据目录同一时刻只能有一个活动客户端进程」 |
+| 成员导入返回 `FINGERPRINT_IN_USE` | 同网络已有成员绑定该设备指纹（含离线记录）：同一设备用原数据目录恢复，不要用新数据目录重复加入。模拟多成员请用合成指纹/不同设备 |
+| 同机多成员端口冲突 / `PORT_CONFLICT` | `PORT_CONFLICT` 是网络内 `(协议, external_port)` 跨所有者全局唯一；同机不同数据目录默认都监听 `127.77.0.1`，不同成员的 `external_port` 不能相同，或使用测试 `LoopbackBase`/不同主机 |
+| 测试偶发失败或缓存干扰 | 使用 `test -count=1 ./...` 或 QA 的 `-count=2 -shuffle=on`；涉及端口/时序的测试确保使用临时端口与足够超时；真实 MS 服务端重启后的自动重连可能需要数秒（重连退避），测试应等待状态而不是固定 sleep 过短 |
 | `gofmt` 报告差异 | 用 `.tools/go/bin/gofmt.exe -w 文件路径` 或在配置好 Go 的环境中 `gofmt -w 文件路径` 格式化后重跑 `check.ps1` |
+| `-race` 报 requires cgo / 找不到 gcc | 本机无 C 工具链；竞态检测由 Linux 复测/CI 补跑（见 5.3 边界）。不要为绕过而改测试逻辑 |
 | 文档与实际命令不一致 | 以二进制 `--help` 与实现为准，更新文档并在提交说明中注明 |
-| 在 Linux 上跑 Windows 专用代码 | DPAPI 密钥存储仅在 Windows 可用；非 Windows 的文件回退仅用于自动化测试 |
+| 在 Linux 上跑 Windows 专用代码 | DPAPI 密钥存储/真实设备指纹仅在 Windows 可用；非 Windows 的文件回退与合成指纹仅用于自动化测试；Linux 复测以协议/CLI/服务端行为为准，不验证 Windows 桌面功能 |
+| `TestQA09_RepositoryHygieneAndSecretScan` 失败 | 新文档/测试可能含真实格式的密钥/邀请码/DPAPI 密文、禁用 JSON/可执行文件、本机路径或公网 IP。按报告移除或改用占位符；合成向量只能保留在精确放行处，不要扩大白名单 |
 
 ## 11. 发布流程（贡献者视角）
 
-1. 功能分支完成实现与测试，`scripts/check.ps1` 通过；若改动桌面端，同时完成桌面端构建。
-2. 更新相关文档（命令、配置、默认值、已知限制），新增错误码/字段同步 `protocol.md`。
+1. 功能分支完成实现与测试，`scripts/check.ps1` 与（如改动桌面）`desktop/scripts/check.ps1` 通过；协议/字段/错误码/默认值变更同步 `docs/protocol.md`、`pkg` 与下游实现。
+2. 更新相关文档（命令、配置、默认值、升级/兼容性、已知限制、验证边界），保持当前文档为 v0.2.0 口径、旧版本只留在归档。
 3. 提交前按第 8 节自查；提交信息使用中性身份，不包含个人路径或真实服务器信息。
-4. 发布审计（`release-audit`）核对 README/文档与实现一致、敏感信息扫描通过、LICENSE/SECURITY/CI 就绪，并在 [`release.md`](release.md) 汇总源码、二进制位置、校验值、验证边界与已知限制（v0.1.1 另有简版 [`release-v0.1.1.md`](release-v0.1.1.md)；Linux 实机结论以外部测试报告为准，不预填）。
-5. QA 的端到端/安全报告（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md)）与最终集成验收通过后发布；未解决缺陷与未实跑项列为已知限制/验证边界，不隐瞒。
+4. 文档与发布审计（`docs-v2`/`release-v2`）核对 README/文档与实现一致、敏感信息扫描通过、LICENSE/SECURITY/CI 就绪，并在 [`release.md`](release.md) 汇总源码、二进制位置、校验值、验证边界与已知限制（v0.2.0 另有 [`release-v0.2.0.md`](release-v0.2.0.md) 与 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)；Linux 实机结论以外部测试报告为准，不预填）。
+5. 独立 QA（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md)）与最终集成/发布候选通过后发布；未解决缺陷与未实跑项列为已知限制/验证边界，不隐瞒。归档使用最终提交的 `git archive`（不含 `.git/`、`.tools/`、`node_modules/`、产物/缓存/真实数据/协作状态），把核对过 SHA-256 的 `dist/GameLink.exe` 作为 Release 附件单独上传并随附 `SHA256SUMS`；不把归档自身哈希写进会被打进同一归档的文档。构建机重建 exe 后应把实际大小/SHA-256 同步到 [`release.md`](release.md)、[`release-v0.2.0.md`](release-v0.2.0.md)、[README](../README.md) 与 `desktop/README.md`（由桌面维护者/发布流程协调）。

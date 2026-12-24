@@ -1,263 +1,171 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/game-link/game-link/pkg/config"
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// stateVersion 是 state_file 的格式版本（与协议版本独立演进，目前为 1）。
-const stateVersion = 1
+// 状态持久化：直接使用共享包 pkg/config 的 state_file v2 模型与严格校验/原子写：
+//   - LoadServerState：文件不存在 → 空状态；v1/损坏/非法 → 明确错误（拒绝启动，绝不覆盖旧文件）；
+//   - SaveServerState：每次成功变更在响应前原子落盘（同目录临时文件 + Sync + rename，0600），
+//     写出前清在线字段（Tunnel.Online=false）并校验全部不变量；失败返回错误（调用方回 INTERNAL）。
+//
+// 状态文件只含 §5.8.3 允许的元数据：网络、宿主资料、成员（设备公钥/指纹哈希）、邀请记录（key_hash）、
+// 隧道声明/状态/锁/配额/保留标记、封禁指纹与时间戳；绝不含建房密钥、邀请密钥明文、设备种子、私钥或负载。
 
-// persistedState 是 state_file 的顶层结构。只包含 §5.8 允许的元数据：
-// 房间、服务、邀请哈希与有效期、成员（设备公钥）、吊销墓碑与时间戳；
-// 绝不包含建房密钥、邀请密钥明文、设备种子、签名或任何中继负载。
-type persistedState struct {
-	Version int             `json:"version"`
-	SavedAt int64           `json:"saved_at"`
-	Rooms   []persistedRoom `json:"rooms"`
-}
-
-type persistedRoom struct {
-	NetworkID string               `json:"network_id"`
-	Name      string               `json:"name"`
-	Revision  uint64               `json:"revision"`
-	CreatedAt int64                `json:"created_at"`
-	UpdatedAt int64                `json:"updated_at"`
-	Services  []protocol.Service   `json:"services"`
-	Members   []persistedMember    `json:"members"`
-	Revoked   []persistedTombstone `json:"revoked"`
-	Invite    persistedInvite      `json:"invite"`
-}
-
-type persistedMember struct {
-	MemberID        protocol.MemberID  `json:"member_id"`
-	DevicePublicKey protocol.PublicKey `json:"device_public_key"`
-	DeviceName      string             `json:"device_name"`
-	JoinedAt        int64              `json:"joined_at"`
-	LastSeenAt      int64              `json:"last_seen_at"`
-}
-
-type persistedTombstone struct {
-	MemberID        protocol.MemberID  `json:"member_id"`
-	DevicePublicKey protocol.PublicKey `json:"device_public_key"`
-}
-
-type persistedInvite struct {
-	Configured bool                   `json:"configured"`
-	KeyHash    protocol.InviteKeyHash `json:"key_hash,omitempty"`
-	ExpiresAt  int64                  `json:"expires_at"`
-	UpdatedAt  int64                  `json:"updated_at,omitempty"`
-}
-
-// marshalStateLocked 在当前持有 s.mu 时把内存状态序列化为 JSON。
-func (s *Server) marshalStateLocked() ([]byte, error) {
-	st := persistedState{Version: stateVersion, SavedAt: s.now().Unix(), Rooms: make([]persistedRoom, 0, len(s.rooms))}
-	for _, r := range s.rooms {
-		if r.deleted {
+// buildStateLocked 把内存状态投影为 config.ServerState v2（调用方持有 Server.mu）。
+// 在线/会话/流/路由等易失状态不写入；SaveServerState 会再次清理并排序。
+func (s *Server) buildStateLocked() *config.ServerState {
+	st := &config.ServerState{
+		Version:  config.StateVersion,
+		Networks: make([]config.PersistedNetwork, 0, len(s.networks)),
+	}
+	for _, n := range s.networks {
+		if n.deleted {
 			continue
 		}
-		pr := persistedRoom{
-			NetworkID: r.id.String(),
-			Name:      r.name,
-			Revision:  r.revision,
-			CreatedAt: r.createdAt,
-			UpdatedAt: r.updatedAt,
-			Services:  make([]protocol.Service, 0, len(r.services)),
-			Members:   make([]persistedMember, 0, len(r.members)),
-			Revoked:   make([]persistedTombstone, 0, len(r.revoked)),
-			Invite: persistedInvite{
-				Configured: r.inviteConfigured,
-				ExpiresAt:  r.inviteExpiresAt,
-				UpdatedAt:  r.inviteUpdatedAt,
+		pn := config.PersistedNetwork{
+			NetworkID: n.id,
+			Name:      n.name,
+			Revision:  n.revision,
+			HostProfile: config.PersistedHostProfile{
+				DeviceName: n.hostProfile.deviceName,
+				Nickname:   n.hostProfile.nickname,
+				LastSeenAt: n.hostProfile.lastSeenAt,
 			},
+			Members:            make([]config.PersistedMember, 0, len(n.members)),
+			Tunnels:            make([]protocol.Tunnel, 0, len(n.tunnels)),
+			Invites:            append(make([]config.PersistedInviteRecord, 0, len(n.invites)), n.invites...),
+			BannedFingerprints: make([]config.PersistedBannedFingerprint, 0, len(n.banned)),
+			CreatedAt:          n.createdAt,
+			UpdatedAt:          n.updatedAt,
 		}
-		if r.inviteConfigured {
-			pr.Invite.KeyHash = r.inviteHash
-		}
-		for _, svc := range r.services {
-			pr.Services = append(pr.Services, svc)
-		}
-		sortServices(pr.Services)
-		for _, m := range r.members {
-			pr.Members = append(pr.Members, persistedMember{
+		for _, m := range n.members {
+			pn.Members = append(pn.Members, config.PersistedMember{
 				MemberID:        m.id,
+				Role:            m.role,
 				DevicePublicKey: m.pub,
-				DeviceName:      m.name,
+				FingerprintHash: m.fingerprint,
+				DeviceName:      m.deviceName,
+				Nickname:        m.nickname,
 				JoinedAt:        m.joinedAt,
 				LastSeenAt:      m.lastSeenAt,
 			})
 		}
-		sortPersistedMembers(pr.Members)
-		for id, pub := range r.revoked {
-			pr.Revoked = append(pr.Revoked, persistedTombstone{MemberID: id, DevicePublicKey: pub})
+		for _, t := range n.tunnels {
+			cp := *t
+			if cp.Lock != nil {
+				lockCopy := *cp.Lock
+				cp.Lock = &lockCopy
+			}
+			cp.Online = false // 在线状态是易失字段，不持久化
+			pn.Tunnels = append(pn.Tunnels, cp)
 		}
-		sortTombstones(pr.Revoked)
-		st.Rooms = append(st.Rooms, pr)
+		for _, b := range n.banned {
+			pn.BannedFingerprints = append(pn.BannedFingerprints, b)
+		}
+		st.Networks = append(st.Networks, pn)
 	}
-	sortPersistedRooms(st.Rooms)
-	return json.MarshalIndent(st, "", "  ")
+	return st
 }
 
-// persistLocked 在持有 s.mu 时把状态原子写入 state_file（未配置则无操作）。
-// 失败只记录错误日志（不泄露密钥/载荷），不中断服务。
-func (s *Server) persistLocked() {
-	if s.statePath == "" {
-		return
-	}
-	data, err := s.marshalStateLocked()
-	if err != nil {
-		s.logger.Error("state marshal failed", "error", err)
-		return
-	}
-	if err := writeFileAtomic(s.statePath, data, 0o600); err != nil {
-		s.logger.Error("state persist failed", "error", err)
-		return
-	}
-}
-
-// loadState 从 state_file 恢复房间/成员/墓碑/邀请哈希。文件不存在视为空状态。
-// 文件损坏或结构非法时返回错误（启动失败），不会静默丢弃吊销墓碑等安全状态。
-func (s *Server) loadState() error {
+// persistLocked 在持有 Server.mu 时把状态原子写入 state_file（未配置则无操作）。
+// 成功返回 nil；失败返回错误并记录日志（不泄露密钥/载荷），调用方必须以 INTERNAL 响应且不得确认成功。
+func (s *Server) persistLocked() error {
 	if s.statePath == "" {
 		return nil
 	}
-	data, err := os.ReadFile(s.statePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("server: read state file: %w", err)
-	}
-	var st persistedState
-	if err := json.Unmarshal(data, &st); err != nil {
-		return fmt.Errorf("server: parse state file: %w", err)
-	}
-	if st.Version != stateVersion {
-		return fmt.Errorf("server: unsupported state file version %d", st.Version)
-	}
-	for i, pr := range st.Rooms {
-		r, err := restoreRoom(pr)
-		if err != nil {
-			return fmt.Errorf("server: state file room[%d]: %w", i, err)
-		}
-		if _, dup := s.rooms[r.id]; dup {
-			return fmt.Errorf("server: state file has duplicate room %s", r.id)
-		}
-		s.initRoomBucketsLocked(r)
-		s.rooms[r.id] = r
+	if err := config.SaveServerState(s.statePath, s.buildStateLocked()); err != nil {
+		s.logger.Error("state persist failed", "error", err)
+		return err
 	}
 	return nil
 }
 
-// restoreRoom 校验并还原一个持久化房间（host=nil、成员全部离线、无中继资源）。
-func restoreRoom(pr persistedRoom) (*room, error) {
-	id, err := protocol.ParseNetworkID(pr.NetworkID)
-	if err != nil || id.IsZero() {
-		return nil, errors.New("invalid network_id")
+// loadState 从 state_file 恢复全部持久化网络。文件不存在视为空状态。
+// 旧 v1 状态、损坏或违反不变量的状态返回明确错误（启动失败），绝不覆盖旧文件。
+func (s *Server) loadState() error {
+	if s.statePath == "" {
+		return nil
 	}
-	if !protocol.ValidName(pr.Name) {
-		return nil, errors.New("invalid room name")
+	st, err := config.LoadServerState(s.statePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("server: load state_file %q: %w", s.statePath, err)
 	}
-	if pr.Revision == 0 {
-		return nil, errors.New("revision must be >= 1")
+	for i := range st.Networks {
+		n, err := restoreNetwork(st.Networks[i])
+		if err != nil {
+			return fmt.Errorf("server: state_file %q networks[%d]: %w", s.statePath, i, err)
+		}
+		if _, dup := s.networks[n.id]; dup {
+			return fmt.Errorf("server: state_file %q has duplicate network %s", s.statePath, n.id)
+		}
+		s.initNetworkBucketsLocked(n)
+		s.networks[n.id] = n
 	}
-	if pr.CreatedAt < 0 || pr.UpdatedAt < 0 {
-		return nil, errors.New("negative timestamp")
+	return nil
+}
+
+// restoreNetwork 把持久化网络还原为内存状态：全部成员/宿主离线、无会话/中继资源；
+// revision、enabled、lock、quota_disabled、guest_retained、角色/公钥/指纹哈希/邀请记录/封禁/时间戳全部恢复。
+func restoreNetwork(pn config.PersistedNetwork) (*network, error) {
+	n := &network{
+		id:        pn.NetworkID,
+		name:      pn.Name,
+		revision:  pn.Revision,
+		createdAt: pn.CreatedAt,
+		updatedAt: pn.UpdatedAt,
+		hostProfile: hostProfile{
+			deviceName: pn.HostProfile.DeviceName,
+			nickname:   pn.HostProfile.Nickname,
+			lastSeenAt: pn.HostProfile.LastSeenAt,
+		},
+		host:    nil,
+		members: make(map[protocol.MemberID]*memberRec, len(pn.Members)),
+		tunnels: make(map[protocol.ServiceID]*protocol.Tunnel, len(pn.Tunnels)),
+		invites: append(make([]config.PersistedInviteRecord, 0, len(pn.Invites)), pn.Invites...),
+		banned:  make(map[protocol.DeviceFingerprintHash]config.PersistedBannedFingerprint, len(pn.BannedFingerprints)),
+		streams: make(map[*relayStream]struct{}),
+		routes:  make(map[*route]struct{}),
 	}
-	r := &room{
-		id:        id,
-		name:      pr.Name,
-		createdAt: pr.CreatedAt,
-		updatedAt: pr.UpdatedAt,
-		revision:  pr.Revision,
-		services:  make(map[protocol.ServiceID]protocol.Service, len(pr.Services)),
-		members:   make(map[protocol.MemberID]*memberRec, len(pr.Members)),
-		revoked:   make(map[protocol.MemberID]protocol.PublicKey, len(pr.Revoked)),
-		streams:   make(map[*relayStream]struct{}),
-		routes:    make(map[*route]struct{}),
-	}
-	type protoPort struct {
-		protocol string
-		port     int
-	}
-	seenPorts := make(map[protoPort]protocol.ServiceID, len(pr.Services))
-	for _, svc := range pr.Services {
-		if err := svc.Validate(); err != nil {
-			return nil, fmt.Errorf("invalid service: %w", err)
-		}
-		if _, dup := r.services[svc.ServiceID]; dup {
-			return nil, errors.New("duplicate service_id")
-		}
-		pp := protoPort{svc.Protocol, svc.ExternalPort}
-		if _, dup := seenPorts[pp]; dup {
-			return nil, errors.New("duplicate (protocol, external_port)")
-		}
-		seenPorts[pp] = svc.ServiceID
-		r.services[svc.ServiceID] = svc
-	}
-	for _, pm := range pr.Members {
-		if pm.MemberID.IsZero() || pm.DevicePublicKey.IsZero() {
-			return nil, errors.New("invalid member record")
-		}
-		if !protocol.ValidName(pm.DeviceName) {
-			return nil, errors.New("invalid member device_name")
-		}
-		if pm.JoinedAt < 0 || pm.LastSeenAt < 0 {
-			return nil, errors.New("negative member timestamp")
-		}
-		if _, dup := r.members[pm.MemberID]; dup {
-			return nil, errors.New("duplicate member_id")
-		}
-		if _, dup := r.revoked[pm.MemberID]; dup {
-			return nil, errors.New("member is both active and revoked")
-		}
-		if pm.DevicePublicKey.IsZero() {
-			return nil, errors.New("zero device public key")
-		}
-		r.members[pm.MemberID] = &memberRec{
-			id:         pm.MemberID,
-			pub:        pm.DevicePublicKey,
-			name:       pm.DeviceName,
-			online:     false,
-			joinedAt:   pm.JoinedAt,
-			lastSeenAt: pm.LastSeenAt,
+	for _, pm := range pn.Members {
+		n.members[pm.MemberID] = &memberRec{
+			id:          pm.MemberID,
+			role:        pm.Role,
+			pub:         pm.DevicePublicKey,
+			fingerprint: pm.FingerprintHash,
+			deviceName:  pm.DeviceName,
+			nickname:    pm.Nickname,
+			joinedAt:    pm.JoinedAt,
+			lastSeenAt:  pm.LastSeenAt,
 		}
 	}
-	for _, pt := range pr.Revoked {
-		if pt.MemberID.IsZero() || pt.DevicePublicKey.IsZero() {
-			return nil, errors.New("invalid revoked tombstone")
+	for i := range pn.Tunnels {
+		t := pn.Tunnels[i]
+		t.Online = false
+		if t.Lock != nil {
+			lockCopy := *t.Lock
+			t.Lock = &lockCopy
 		}
-		if _, dup := r.revoked[pt.MemberID]; dup {
-			return nil, errors.New("duplicate revoked tombstone")
-		}
-		if _, active := r.members[pt.MemberID]; active {
-			return nil, errors.New("revoked member is still active")
-		}
-		r.revoked[pt.MemberID] = pt.DevicePublicKey
+		n.tunnels[t.ServiceID] = &t
 	}
-	r.inviteConfigured = pr.Invite.Configured
-	if r.inviteConfigured {
-		if pr.Invite.KeyHash.IsZero() {
-			return nil, errors.New("configured invite has zero key_hash")
-		}
-		r.inviteHash = pr.Invite.KeyHash
-	} else if !pr.Invite.KeyHash.IsZero() {
-		return nil, errors.New("unconfigured invite has non-zero key_hash")
+	for _, b := range pn.BannedFingerprints {
+		n.banned[b.FingerprintHash] = b
 	}
-	if pr.Invite.ExpiresAt < 0 || pr.Invite.UpdatedAt < 0 {
-		return nil, errors.New("negative invite timestamp")
-	}
-	r.inviteExpiresAt = pr.Invite.ExpiresAt
-	r.inviteUpdatedAt = pr.Invite.UpdatedAt
-	return r, nil
+	sortInvites(n.invites)
+	return n, nil
 }
 
 // writeFileAtomic 以“同目录临时文件 + fsync + rename”原子写入文件并设置权限。
+// 用于 init 写证书/私钥/配置（含 Unix 属主保留）；state_file 由 config.SaveServerState 原子写。
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -277,7 +185,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	// 覆盖已有文件时：Unix 上把临时文件属主/属组恢复为原文件（root 执行可保留
-	// root:gamelink 配置、gamelink:gamelink 私钥/state_file 等关系）；无法保留时清理临时文件
+	// root:gamelink 配置、gamelink:gamelink 私钥等关系）；无法保留时清理临时文件
 	// 并返回明确错误，原文件保持不变（不静默产出属主错误的文件）。
 	// 顺序：fchown 在 Chmod 之前 —— chown 可能清除 setuid/setgid 位，之后按最终权限位 Chmod
 	// 可保证结果权限确定（普通 0640/0600 不受影响）。Windows 上 preserveOwner 为空操作。

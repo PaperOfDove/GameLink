@@ -21,11 +21,13 @@ import (
 // controlHandlers 是控制连接读循环的事件/关闭回调。from 参数是事件来源连接，
 // 会话据此忽略来自已被替换的旧连接的回调。回调在读循环协程内同步调用，必须快速返回。
 type controlHandlers struct {
-	onRoomState  func(from *controlConn, room protocol.RoomState)
-	onKicked     func(from *controlConn, ev protocol.KickedEvent)
-	onRoomClosed func(from *controlConn, ev protocol.RoomClosedEvent)
-	onGoingAway  func(from *controlConn, ev protocol.GoingAwayEvent)
-	onClosed     func(from *controlConn, err error)
+	onNetworkState   func(from *controlConn, ev protocol.NetworkStateEvent)
+	onInviteState    func(from *controlConn, ev protocol.InviteStateEvent)
+	onKicked         func(from *controlConn, ev protocol.KickedEvent)
+	onNetworkDeleted func(from *controlConn, ev protocol.NetworkDeletedEvent)
+	onGoingAway      func(from *controlConn, ev protocol.GoingAwayEvent)
+	onHostPresence   func(from *controlConn, ev protocol.HostPresenceEvent)
+	onClosed         func(from *controlConn, err error)
 }
 
 type controlCallResult struct {
@@ -72,7 +74,6 @@ func newControlConn(qconn *quic.Conn, ctrl *quic.Stream, preAuthMax int, handler
 }
 
 // setHandlers 设置（或替换）事件回调，并回放设置之前到达、被暂存的事件。
-// 用于“先完成认证、随后才创建会话对象”的导入流程，保证不丢失认证响应与回调安装之间的事件。
 func (cc *controlConn) setHandlers(h controlHandlers) {
 	cc.handlersMu.Lock()
 	cc.handlers = h
@@ -95,7 +96,8 @@ func (cc *controlConn) currentHandlers() controlHandlers {
 }
 
 func handlersEmpty(h controlHandlers) bool {
-	return h.onRoomState == nil && h.onKicked == nil && h.onRoomClosed == nil && h.onGoingAway == nil
+	return h.onNetworkState == nil && h.onInviteState == nil && h.onKicked == nil &&
+		h.onNetworkDeleted == nil && h.onGoingAway == nil && h.onHostPresence == nil
 }
 
 // ctx 返回底层 QUIC 连接的上下文（连接关闭时取消）。
@@ -217,14 +219,20 @@ func (cc *controlConn) protocolViolation() {
 // validateEventFrame 校验已知事件帧的 JSON 载荷（畸形事件属于协议违规，即使回调尚未安装也必须拒绝）。
 func validateEventFrame(f protocol.Frame) bool {
 	switch f.Type {
-	case protocol.TypeEventRoomState:
-		var ev protocol.RoomStateEvent
+	case protocol.TypeEventNetworkState:
+		var ev protocol.NetworkStateEvent
+		return protocol.DecodePayload(f, &ev) == nil
+	case protocol.TypeEventInviteState:
+		var ev protocol.InviteStateEvent
 		return protocol.DecodePayload(f, &ev) == nil
 	case protocol.TypeEventKicked:
 		var ev protocol.KickedEvent
 		return protocol.DecodePayload(f, &ev) == nil
-	case protocol.TypeEventRoomClosed:
-		var ev protocol.RoomClosedEvent
+	case protocol.TypeEventNetworkDeleted:
+		var ev protocol.NetworkDeletedEvent
+		return protocol.DecodePayload(f, &ev) == nil
+	case protocol.TypeEventHostPresence:
+		var ev protocol.HostPresenceEvent
 		return protocol.DecodePayload(f, &ev) == nil
 	case protocol.TypeEventGoingAway:
 		var ev protocol.GoingAwayEvent
@@ -241,7 +249,7 @@ func (cc *controlConn) dispatchEvent(f protocol.Frame) bool {
 	}
 	h := cc.currentHandlers()
 	if handlersEmpty(h) {
-		// 回调尚未安装（导入流程的短暂窗口）：暂存有界数量的事件帧，安装后回放。
+		// 回调尚未安装的短暂窗口：暂存有界数量的事件帧，安装后回放。
 		cc.handlersMu.Lock()
 		if len(cc.queuedEvents) < 64 {
 			payload := append([]byte(nil), f.Payload...)
@@ -257,13 +265,21 @@ func (cc *controlConn) dispatchEventWith(h controlHandlers, f protocol.Frame) bo
 	cc.eventMu.Lock()
 	defer cc.eventMu.Unlock()
 	switch f.Type {
-	case protocol.TypeEventRoomState:
-		var ev protocol.RoomStateEvent
+	case protocol.TypeEventNetworkState:
+		var ev protocol.NetworkStateEvent
 		if err := protocol.DecodePayload(f, &ev); err != nil {
 			return false
 		}
-		if h.onRoomState != nil {
-			h.onRoomState(cc, ev.Room)
+		if h.onNetworkState != nil {
+			h.onNetworkState(cc, ev)
+		}
+	case protocol.TypeEventInviteState:
+		var ev protocol.InviteStateEvent
+		if err := protocol.DecodePayload(f, &ev); err != nil {
+			return false
+		}
+		if h.onInviteState != nil {
+			h.onInviteState(cc, ev)
 		}
 	case protocol.TypeEventKicked:
 		var ev protocol.KickedEvent
@@ -273,13 +289,13 @@ func (cc *controlConn) dispatchEventWith(h controlHandlers, f protocol.Frame) bo
 		if h.onKicked != nil {
 			h.onKicked(cc, ev)
 		}
-	case protocol.TypeEventRoomClosed:
-		var ev protocol.RoomClosedEvent
+	case protocol.TypeEventNetworkDeleted:
+		var ev protocol.NetworkDeletedEvent
 		if err := protocol.DecodePayload(f, &ev); err != nil {
 			return false
 		}
-		if h.onRoomClosed != nil {
-			h.onRoomClosed(cc, ev)
+		if h.onNetworkDeleted != nil {
+			h.onNetworkDeleted(cc, ev)
 		}
 	case protocol.TypeEventGoingAway:
 		var ev protocol.GoingAwayEvent
@@ -288,6 +304,14 @@ func (cc *controlConn) dispatchEventWith(h controlHandlers, f protocol.Frame) bo
 		}
 		if h.onGoingAway != nil {
 			h.onGoingAway(cc, ev)
+		}
+	case protocol.TypeEventHostPresence:
+		var ev protocol.HostPresenceEvent
+		if err := protocol.DecodePayload(f, &ev); err != nil {
+			return false
+		}
+		if h.onHostPresence != nil {
+			h.onHostPresence(cc, ev)
 		}
 	default:
 		// 未知事件类型：按 §3.4 忽略，保持前向兼容。
@@ -375,6 +399,7 @@ func callData[T any](cc *controlConn, ctx context.Context, reqType protocol.Mess
 // hello 发送 HELLO 并校验 SERVER_HELLO（协议版本、nonce 非零、limits 合法）。
 func (cc *controlConn) hello(ctx context.Context, role string) (protocol.ServerHelloData, error) {
 	req := &protocol.HelloRequest{
+		Protocol:      protocol.ProtocolVersion,
 		ClientName:    "gamelink-client",
 		ClientVersion: ClientVersion,
 		Platform:      runtime.GOOS,
@@ -390,7 +415,7 @@ func (cc *controlConn) hello(ctx context.Context, role string) (protocol.ServerH
 	}
 	if data.Protocol != protocol.ProtocolVersion {
 		cc.protocolViolation()
-		return data, newError(ErrCodeUnsupportedVersion, "服务端协议版本与客户端不兼容", true)
+		return data, newError(ErrCodeUnsupportedVersion, apiErrorText(ErrCodeUnsupportedVersion), true)
 	}
 	if data.Nonce.IsZero() {
 		cc.protocolViolation()
@@ -436,16 +461,16 @@ func probeTLSFingerprint(ctx context.Context, serverAddr string) (protocol.Finge
 func dialControl(ctx context.Context, serverAddr string, pinned protocol.Fingerprint, role string, handlers controlHandlers) (*controlConn, protocol.ServerHelloData, error) {
 	var sh protocol.ServerHelloData
 	if pinned.IsZero() {
-		return nil, sh, newError(ErrCodeFingerprintNotConfirmed, "尚未固定服务器证书指纹，已拒绝发送任何凭据", true)
+		return nil, sh, newError(ErrCodeFingerprintNotConfirmed, apiErrorText(ErrCodeFingerprintNotConfirmed), true)
 	}
 	tlsConf, err := transport.ClientTLSConfig(pinned)
 	if err != nil {
-		return nil, sh, wrapError(ErrCodeFingerprintNotConfirmed, "尚未固定服务器证书指纹", true, err)
+		return nil, sh, wrapError(ErrCodeFingerprintNotConfirmed, apiErrorText(ErrCodeFingerprintNotConfirmed), true, err)
 	}
 	qconn, err := quic.DialAddr(ctx, serverAddr, tlsConf, transport.ClientQUICConfig())
 	if err != nil {
 		if errors.Is(err, transport.ErrFingerprintMismatch) {
-			return nil, sh, wrapError(ErrCodeFingerprintMismatch, "服务器证书指纹与已固定值不一致，已中止连接（可能是中间人攻击或服务器重装）", true, err)
+			return nil, sh, wrapError(ErrCodeCertFingerprintMismatch, "服务器证书指纹与已固定值不一致，已中止连接（可能是中间人攻击或服务器重装），未发送任何凭据", true, err)
 		}
 		return nil, sh, err
 	}

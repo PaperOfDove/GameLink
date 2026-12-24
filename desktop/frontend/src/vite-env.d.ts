@@ -3,6 +3,10 @@
 interface WailsRuntime {
   ClipboardSetText?: (text: string) => Promise<boolean>;
   BrowserOpenURL?: (url: string) => void;
+  /** 订阅后端事件；返回取消订阅函数（或使用 EventsOff 取消）。 */
+  EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => (() => void) | void;
+  EventsOff?: (eventName: string) => void;
+  EventsEmit?: (eventName: string, ...data: unknown[]) => void;
 }
 
 interface Window {

@@ -12,7 +12,7 @@ import (
 // 线上布局（网络字节序）：
 //
 //	偏移  大小  字段
-//	0     1     version     = 0x01
+//	0     1     version     = 0x02
 //	1     1     kind        = 0x01（UDP 分片）
 //	2     1     flags       保留，必须为 0
 //	3     1     reserved    保留，必须为 0
@@ -24,15 +24,21 @@ import (
 //	24    16    network_id  原始 16 字节
 //	40    N     chunk       分片数据（N ≤ max_datagram_size - 40，且 ≤ 1160）
 //
+// gamelink/2 沿用 40 字节布局，仅 version 升至 0x02；语义推广到多所有者中继：
+// 任一已绑定会话（房主/管理员/玩家/访客）都既可作为请求者、也可作为隧道所有者。
+//
 // flow_id 语义（逐跳）：
-//   - 成员 → 服务端：成员为每个本地流（(service_id, 本地游戏源地址)）分配唯一非零 flow_id；
-//   - 服务端 → 房主：服务端把 flow_id 改写为自己分配的、在房主连接内唯一的 route_id；
-//   - 房主 → 服务端：原样回显 route_id；
-//   - 服务端 → 成员：按 route_id 查表，把 flow_id 改写回成员原始值。
+//   - 请求者 → 服务端：请求者为每个本地流（(network_id, service_id, 本地游戏源地址)）分配唯一非零 flow_id；
+//   - 服务端 → 隧道所有者：服务端把 flow_id 改写为自己分配的、在该所有者连接内唯一的 route_id；
+//   - 所有者 → 服务端：原样回显 route_id；
+//   - 服务端 → 请求者：按 route_id 查表，把 flow_id 改写回请求者原始值。
+//
+// 同一连接可同时是请求者与所有者：服务端按数据报的 (network_id, service_id) 隧道所有者是否为发送连接
+// 来区分方向（所有者回复路径 vs 请求路径）；请求者不得请求自己拥有的隧道。
 //
 // msg_id 由发送端按 flow 递增，使不同消息的分片在丢失/乱序时仍可正确重组。
 const (
-	DatagramVersion uint8 = 1
+	DatagramVersion uint8 = 2
 	DatagramKindUDP uint8 = 1
 
 	// DatagramHeaderSize 是中继数据报固定头长度。

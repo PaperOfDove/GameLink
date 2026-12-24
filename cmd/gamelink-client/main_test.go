@@ -1,165 +1,421 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
-	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/game-link/game-link/pkg/invite"
+	"github.com/game-link/game-link/client"
+	"github.com/game-link/game-link/pkg/config"
+	"github.com/game-link/game-link/pkg/protocol"
+	"github.com/game-link/game-link/pkg/transport"
+	"github.com/game-link/game-link/server"
 )
 
-// runCLI 在测试中执行 run 并捕获 stdout/stderr（run 直接写 os.Stdout/os.Stderr）。
-func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {
+func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
-	oldOut, oldErr := os.Stdout, os.Stderr
-	or, ow, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	er, ew, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout, os.Stderr = ow, ew
-	outCh := make(chan string, 1)
-	errCh := make(chan string, 1)
-	go func() { b, _ := io.ReadAll(or); outCh <- string(b) }()
-	go func() { b, _ := io.ReadAll(er); errCh <- string(b) }()
-	func() {
-		defer func() {
-			os.Stdout, os.Stderr = oldOut, oldErr
-			_ = ow.Close()
-			_ = ew.Close()
-		}()
-		code = run(args)
-	}()
-	stdout = <-outCh
-	stderr = <-errCh
-	_ = or.Close()
-	_ = er.Close()
-	return code, stdout, stderr
+	var out, errb bytes.Buffer
+	code = runWithIO(args, &out, &errb)
+	return out.String(), errb.String(), code
 }
 
-func TestCLIVersionAndUsage(t *testing.T) {
-	code, out, _ := runCLI(t, "version")
-	if code != 0 || !strings.Contains(out, "gamelink-client") || !strings.Contains(out, "1.0.0") {
-		t.Fatalf("version: code=%d out=%q", code, out)
+func runCLIDir(t *testing.T, dir string, args ...string) (string, string, int) {
+	t.Helper()
+	full := append([]string{"--data-dir", dir}, args...)
+	return runCLI(t, full...)
+}
+
+func decodeJSONOut[T any](t *testing.T, out string) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Fatalf("decode JSON output: %v\noutput: %s", err, out)
 	}
-	code, out, _ = runCLI(t, "--json", "version")
+	return v
+}
+
+func TestCLIHelpVersionUsage(t *testing.T) {
+	out, _, code := runCLI(t, "help")
 	if code != 0 {
-		t.Fatalf("--json version exit %d", code)
+		t.Fatalf("help exit = %d", code)
 	}
-	var v map[string]any
-	if err := json.Unmarshal([]byte(out), &v); err != nil || v["client_version"] != "1.0.0" {
-		t.Fatalf("json version output invalid: %q err=%v", out, err)
-	}
-	// 无参数/未知命令/未知子命令/非法旗标 → 用法错误（退出码 2）
-	for _, args := range [][]string{
-		{},
-		{"bogus"},
-		{"host", "frobnicate"},
-		{"service", "frobnicate"},
-		{"invite"},
-		{"room", "open"},
-		{"--no-such-flag", "version"},
-		{"host", "add"},
-		{"service", "add", "--network", "x"},
-		{"member", "import"},
-		{"run", "--network"},
-	} {
-		code, _, stderr := runCLI(t, args...)
-		if code != 2 {
-			t.Fatalf("args %v: want exit 2 (usage), got %d (stderr=%q)", args, code, stderr)
+	for _, want := range []string{"profile nickname", "host trust", "host create", "invite refresh", "invite revoke", "member role", "member kick", "tunnel toggle", "tunnel lock", "network delete", "network remove", "import", "GLI2", "gamelink/2"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("help output missing %q", want)
 		}
 	}
-	code, out, _ = runCLI(t, "help")
-	if code != 0 || !strings.Contains(out, "host add") || !strings.Contains(out, "member import") || !strings.Contains(out, "run") {
-		t.Fatalf("help output incomplete: code=%d", code)
+	out, _, code = runCLI(t, "version")
+	if code != 0 || !strings.Contains(out, "gamelink-client "+client.ClientVersion) || !strings.Contains(out, "gamelink/2") {
+		t.Fatalf("version output wrong: code=%d out=%q", code, out)
+	}
+	if client.ClientVersion != "2.0.0" {
+		t.Fatalf("CLI/client version = %q, want 2.0.0", client.ClientVersion)
+	}
+	out, _, code = runCLI(t, "--json", "version")
+	if code != 0 {
+		t.Fatalf("version --json exit=%d", code)
+	}
+	vj := decodeJSONOut[map[string]any](t, out)
+	if vj["version"] != "2.0.0" || vj["alpn"] != "gamelink/2" {
+		t.Fatalf("version json wrong: %v", vj)
+	}
+	_, errOut, code := runCLI(t, "does-not-exist")
+	if code != 2 || !strings.Contains(errOut, "未知命令") {
+		t.Fatalf("unknown command: code=%d err=%q", code, errOut)
+	}
+	_, _, code = runCLI(t)
+	if code != 2 {
+		t.Fatalf("no args exit=%d, want 2", code)
+	}
+	_, errOut, code = runCLIDir(t, t.TempDir(), "profile", "nickname")
+	if code != 2 || !strings.Contains(errOut, "profile nickname") {
+		t.Fatalf("profile nickname without arg: code=%d err=%q", code, errOut)
 	}
 }
 
-func TestCLIOfflineStatusEmptyAndInvalidInputs(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "data")
-	code, out, _ := runCLI(t, "--data-dir", dir, "status")
-	if code != 0 || !strings.Contains(out, "尚无任何房主服务器或网络") || !strings.Contains(out, "密钥存储") {
-		t.Fatalf("empty status: code=%d out=%q", code, out)
+func TestCLIProfileNicknameAndOfflineStatus(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr, code := runCLIDir(t, dir, "--json", "profile", "nickname", "  小明  ")
+	if code != 0 {
+		t.Fatalf("set nickname: code=%d stderr=%s", code, stderr)
 	}
-	// host add 的本地校验失败（不触网）：非法建房密钥 / 非法地址
-	code, _, stderr := runCLI(t, "--data-dir", dir, "host", "add", "--server", "127.0.0.1:9", "--host-key", "not-a-key")
-	if code != 1 || !strings.Contains(stderr, "INVALID_HOST_KEY") {
-		t.Fatalf("host add bad key: code=%d stderr=%q", code, stderr)
+	res := decodeJSONOut[map[string]any](t, stdout)
+	if res["nickname"] != "小明" {
+		t.Fatalf("normalized nickname = %v", res["nickname"])
 	}
-	code, _, stderr = runCLI(t, "--data-dir", dir, "host", "add", "--server", "bad host:xx", "--host-key", "glhost_"+strings.Repeat("y", 52))
-	if code != 1 || !strings.Contains(stderr, "INVALID_ARGUMENT") {
-		t.Fatalf("host add bad address: code=%d stderr=%q", code, stderr)
+	stdout, _, code = runCLIDir(t, dir, "--json", "profile", "show")
+	if code != 0 {
+		t.Fatalf("profile show exit=%d", code)
 	}
-	// host trust 未添加服务器但仍会探测（不可达地址 → 失败退出 1 而非固定指纹）
-	code, _, stderr = runCLI(t, "--data-dir", dir, "host", "trust", "--server", "127.0.0.1:1", "--timeout", "300ms", "--fingerprint", strings.Repeat("00", 32))
-	if code != 1 {
-		t.Fatalf("host trust unreachable: want exit 1, got %d (stderr=%q)", code, stderr)
+	show := decodeJSONOut[map[string]any](t, stdout)
+	if show["nickname"] != "小明" {
+		t.Fatalf("profile show nickname = %v", show["nickname"])
 	}
-	// 成员导入非法邀请码：解码失败，不触网、不修改本地
-	code, _, stderr = runCLI(t, "--data-dir", dir, "member", "import", "--device-name", "测试", "GLI1-not-a-valid-code")
-	if code != 1 || !strings.Contains(stderr, "INVITE_") {
-		t.Fatalf("member import malformed: code=%d stderr=%q", code, stderr)
+	if dn, _ := show["device_name"].(string); dn == "" {
+		t.Fatalf("device_name must be auto-detected read-only value")
 	}
-	// 失败后目录中不应出现任何网络档案
-	code, out, _ = runCLI(t, "--data-dir", dir, "status")
-	if code != 0 || !strings.Contains(out, "尚无任何房主服务器或网络") {
-		t.Fatalf("data dir changed after failed import: code=%d out=%q", code, out)
+	if ss, _ := show["secret_store"].(string); ss != "dpapi" && ss != "file-test-fallback" {
+		t.Fatalf("secret_store = %q", ss)
 	}
-	// invite show 对不存在的网络 → NETWORK_NOT_FOUND
-	code, _, stderr = runCLI(t, "--data-dir", dir, "invite", "show", "--network", strings.Repeat("ab", 16))
-	if code != 1 || !strings.Contains(stderr, "NETWORK_NOT_FOUND") {
-		t.Fatalf("invite show unknown: code=%d stderr=%q", code, stderr)
+	// 非法昵称：稳定错误码 + 中文说明；不改变已有昵称。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "profile", "nickname", "一二三四五六七八九")
+	if code != 1 || !strings.Contains(stderr, "INVALID_NICKNAME") {
+		t.Fatalf("invalid nickname: code=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
-	// 没有可运行网络时 run 退出 1
-	code, _, stderr = runCLI(t, "--data-dir", dir, "run")
-	if code != 1 || !strings.Contains(stderr, "没有可运行") {
-		t.Fatalf("run without networks: code=%d stderr=%q", code, stderr)
+	stdout, _, code = runCLIDir(t, dir, "--json", "profile", "show")
+	if code != 0 || decodeJSONOut[map[string]any](t, stdout)["nickname"] != "小明" {
+		t.Fatalf("invalid nickname must not overwrite saved value")
+	}
+	// 清空昵称（恢复默认展示：DeviceName）。
+	stdout, _, code = runCLIDir(t, dir, "--json", "profile", "nickname", "--clear")
+	if code != 0 || decodeJSONOut[map[string]any](t, stdout)["nickname"] != "" {
+		t.Fatalf("clear nickname failed: code=%d out=%s", code, stdout)
+	}
+	// 空数据目录：status --json 输出空网络列表 + 托盘状态；tunnel toggle 无操作。
+	dir2 := t.TempDir()
+	stdout, _, code = runCLIDir(t, dir2, "--json", "status")
+	if code != 0 {
+		t.Fatalf("status exit=%d", code)
+	}
+	st := decodeJSONOut[struct {
+		DeviceName string                  `json:"device_name"`
+		Nickname   string                  `json:"nickname"`
+		Networks   []client.NetworkStatus  `json:"networks"`
+		Tunnel     client.TunnelSwitchInfo `json:"tunnel_switch"`
+	}](t, stdout)
+	if st.DeviceName == "" || st.Networks == nil || len(st.Networks) != 0 || st.Tunnel.CanToggle {
+		t.Fatalf("empty status wrong: %+v", st)
+	}
+	stdout, _, code = runCLIDir(t, dir2, "--json", "tunnel", "toggle")
+	if code != 0 {
+		t.Fatalf("tunnel toggle empty exit=%d", code)
+	}
+	tr := decodeJSONOut[client.ToggleResult](t, stdout)
+	if tr.Action != "none" || len(tr.Items) != 0 || tr.Tray.CanToggle {
+		t.Fatalf("empty toggle result wrong: %+v", tr)
+	}
+	// 旧邀请码/预览错误分类（不触网）。
+	stdout, stderr, code = runCLIDir(t, dir2, "--json", "preview", "GLI1-abcde")
+	if code != 1 || !strings.Contains(stderr, "INVITE_VERSION_UNSUPPORTED") || !strings.Contains(stdout, "INVITE_VERSION_UNSUPPORTED") {
+		t.Fatalf("preview GLI1: code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	stdout, stderr, code = runCLIDir(t, dir2, "--json", "preview", "GLI2-not-a-valid-code")
+	if code != 1 || !strings.Contains(stderr, "INVITE_MALFORMED") && !strings.Contains(stderr, "INVITE_CHECKSUM") && !strings.Contains(stderr, "INVITE_INVALID_ADDRESS") {
+		t.Fatalf("preview malformed: code=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
 }
 
-func TestCLIMemberImportChecksumError(t *testing.T) {
-	// 合成一个结构合法但校验和错误的邀请码：先构造有效邀请码再改坏一个负载字符。
-	dir := filepath.Join(t.TempDir(), "data")
-	code, _, stderr := runCLI(t, "--data-dir", dir, "member", "import", "--code", "GLI1-"+strings.Repeat("yyyyy-", 40)+"yyyyy")
-	if code != 1 || !strings.Contains(stderr, "INVITE_MALFORMED") && !strings.Contains(stderr, "INVITE_CHECKSUM") {
-		t.Fatalf("member import bogus code: code=%d stderr=%q", code, stderr)
-	}
+// cliTestServer 是 CLI 端到端测试用的真实 server v2（合成证书/密钥，仅 127.0.0.1）。
+type cliTestServer struct {
+	srv     *server.Server
+	addr    string
+	hostKey string
+	fp      protocol.Fingerprint
 }
 
-func TestParseTTL(t *testing.T) {
-	cases := map[string]time.Duration{
-		"1d":    invite.TTL1Day,
-		"3d":    invite.TTL3Days,
-		"7d":    invite.TTL7Days,
-		"NEVER": invite.TTLNever,
-		"0":     invite.TTLNever,
-		"24h":   invite.TTL1Day,
-		"2h":    2 * time.Hour,
+func startCLITestServer(t *testing.T) *cliTestServer {
+	t.Helper()
+	dir := t.TempDir()
+	cert, err := transport.GenerateSelfSignedCert("cli-e2e", time.Now(), time.Hour)
+	if err != nil {
+		t.Fatalf("cert: %v", err)
 	}
-	for in, want := range cases {
-		got, err := parseTTL(in)
-		if err != nil || got != want {
-			t.Fatalf("parseTTL(%q) = %v, %v; want %v", in, got, err, want)
+	certPath := filepath.Join(dir, "server.crt.pem")
+	keyPath := filepath.Join(dir, "server.key.pem")
+	if err := os.WriteFile(certPath, cert.CertPEM, 0o644); err != nil {
+		t.Fatalf("write cert: %v", err)
+	}
+	if err := os.WriteFile(keyPath, cert.KeyPEM, 0o600); err != nil {
+		t.Fatalf("write key: %v", err)
+	}
+	hostKey, err := protocol.GenerateHostKey()
+	if err != nil {
+		t.Fatalf("host key: %v", err)
+	}
+	raw, _ := protocol.ParseHostKey(hostKey)
+	_, pub := protocol.DeriveHostKeyPair(raw)
+	cfg := config.DefaultServerConfig()
+	cfg.Listen = "127.0.0.1:0"
+	cfg.ServerName = "cli-e2e"
+	cfg.CertFile = certPath
+	cfg.KeyFile = keyPath
+	cfg.StateFile = filepath.Join(dir, "state.json")
+	cfg.HostPublicKey = protocol.PublicKeyFromEd25519(pub)
+	srv, err := server.New(&cfg, server.Options{FlushDelay: 5 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	addr, err := srv.Start()
+	if err != nil {
+		t.Fatalf("server.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+	return &cliTestServer{srv: srv, addr: addr.String(), hostKey: hostKey, fp: cert.Fingerprint}
+}
+
+func freeLocalPort(t *testing.T, network string) int {
+	t.Helper()
+	if network == "udp" {
+		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("free udp: %v", err)
+		}
+		p := pc.LocalAddr().(*net.UDPAddr).Port
+		_ = pc.Close()
+		return p
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("free tcp: %v", err)
+	}
+	p := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return p
+}
+
+// TestCLIEndToEndHostFlow 用真实 server v2 串联 CLI 的完整房主流程（每次调用为独立进程语义，自动连接/退出仅释放连接）：
+// host add → trust（探测/确认）→ profile nickname → host create → status --connect → invite new/show/list →
+// tunnel create/check-port/list/toggle×2 → member list → network delete → 最终空列表。
+func TestCLIEndToEndHostFlow(t *testing.T) {
+	ts := startCLITestServer(t)
+	dir := t.TempDir()
+
+	// host add：建房密钥仅加密保存，输出只有掩码提示。
+	stdout, stderr, code := runCLIDir(t, dir, "--json", "host", "add", "--server", ts.addr, "--host-key", ts.hostKey)
+	if code != 0 {
+		t.Fatalf("host add: code=%d stderr=%s", code, stderr)
+	}
+	if strings.Contains(stdout, ts.hostKey) || strings.Contains(stdout, ts.hostKey[len("glhost_"):]) {
+		t.Fatalf("host add output leaked host key plaintext")
+	}
+	hi := decodeJSONOut[client.HostInfo](t, stdout)
+	if hi.ServerAddress != ts.addr || hi.FingerprintPinned || !hi.HasHostKey || !strings.HasPrefix(hi.HostKeyHint, "glhost_••••") || hi.HostKeyID == "" {
+		t.Fatalf("host add info wrong: %+v", hi)
+	}
+
+	// host trust 无 --yes：探测指纹、不发送凭据、退出码 3。
+	stdout, _, code = runCLIDir(t, dir, "--json", "host", "trust", "--server", ts.addr)
+	if code != 3 {
+		t.Fatalf("host trust probe exit=%d, want 3", code)
+	}
+	probe := decodeJSONOut[map[string]any](t, stdout)
+	if probe["observed_fingerprint"] != ts.fp.String() || probe["confirmed"] != false {
+		t.Fatalf("trust probe output wrong: %v", probe)
+	}
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "host", "trust", "--server", ts.addr, "--fingerprint", ts.fp.String(), "--yes")
+	if code != 0 || !strings.Contains(stdout, `"confirmed": true`) {
+		t.Fatalf("host trust confirm: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+
+	// 全局昵称（离线时仅保存，重连/建网时携带）。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "profile", "nickname", "房主甲")
+	if code != 0 || !strings.Contains(stdout, `"nickname": "房主甲"`) {
+		t.Fatalf("profile nickname: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+
+	// host create：NETWORK_CREATE + 上线；宿主资料携带全局昵称与只读设备名。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "host", "create", "--server", ts.addr, "--name", "测试网络")
+	if code != 0 {
+		t.Fatalf("host create: code=%d stderr=%s", code, stderr)
+	}
+	hst := decodeJSONOut[client.NetworkStatus](t, stdout)
+	if len(hst.NetworkID) != 32 || hst.State != client.StateOnline || hst.MyRole != protocol.RoleHost || hst.Name != "测试网络" || hst.Snapshot.Host.Nickname != "房主甲" || hst.Snapshot.Host.DeviceName == "" {
+		t.Fatalf("host create status wrong: %+v", hst)
+	}
+	nid := hst.NetworkID
+
+	// status --connect：一次性 CLI 自动连接并显示在线快照。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "status", "--network", nid, "--connect")
+	if code != 0 {
+		t.Fatalf("status --connect: code=%d stderr=%s", code, stderr)
+	}
+	st := decodeJSONOut[client.NetworkStatus](t, stdout)
+	if st.State != client.StateOnline || !st.Connected || !st.HasSnapshot || st.Snapshot.Host.Nickname != "房主甲" || st.Revision == 0 {
+		t.Fatalf("status --connect wrong: state=%s connected=%v nickname=%q", st.State, st.Connected, st.Snapshot.Host.Nickname)
+	}
+
+	// invite new：房主 1 日邀请码（GLI2 文本仅本地）。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "invite", "new", "--network", nid, "--ttl", "1d")
+	if code != 0 {
+		t.Fatalf("invite new: code=%d stderr=%s", code, stderr)
+	}
+	inv := decodeJSONOut[client.InviteResult](t, stdout)
+	if !strings.HasPrefix(inv.Code, "GLI2-") || inv.TTLSeconds != 86400 || inv.InviterRole != protocol.RoleHost || inv.ExpiresAt == 0 || len(inv.InviteID) != 32 {
+		t.Fatalf("invite new result wrong: ttl=%d role=%v codePrefix=%q", inv.TTLSeconds, inv.InviterRole, inv.Code[:min(5, len(inv.Code))])
+	}
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "invite", "show", "--network", nid)
+	if code != 0 {
+		t.Fatalf("invite show: code=%d stderr=%s", code, stderr)
+	}
+	cur := decodeJSONOut[client.InviteResult](t, stdout)
+	if cur.Code != inv.Code || cur.InviteID != inv.InviteID {
+		t.Fatalf("invite show differs from generated code")
+	}
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "invite", "list", "--network", nid)
+	if code != 0 {
+		t.Fatalf("invite list: code=%d stderr=%s", code, stderr)
+	}
+	recs := decodeJSONOut[[]protocol.InviteRecord](t, stdout)
+	if len(recs) != 1 || recs[0].InviteID.String() != inv.InviteID || recs[0].Status != protocol.InviteStatusActive {
+		t.Fatalf("invite list wrong: %+v", recs)
+	}
+	// 玩家固定 600 秒：房主传 600 应报 INVITE_TTL_INVALID（不发送）。
+	_, stderr, code = runCLIDir(t, dir, "--json", "invite", "new", "--network", nid, "--ttl", "600")
+	if code != 1 || !strings.Contains(stderr, "INVITE_TTL_INVALID") {
+		t.Fatalf("host invite with 600: code=%d stderr=%q", code, stderr)
+	}
+
+	// tunnel create：自有 TCP 隧道（本地端口仅登记，无需真实服务）。
+	localPort := freeLocalPort(t, "tcp")
+	extPort := freeLocalPort(t, "tcp")
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "tunnel", "create", "--network", nid, "--name", "测试隧道", "--protocol", "tcp", "--local-port", itoaTest(localPort), "--external-port", itoaTest(extPort))
+	if code != 0 {
+		t.Fatalf("tunnel create: code=%d stderr=%s", code, stderr)
+	}
+	tst := decodeJSONOut[client.NetworkStatus](t, stdout)
+	var tun protocol.Tunnel
+	for _, tt := range tst.Snapshot.Tunnels {
+		if tt.Name == "测试隧道" {
+			tun = tt
 		}
 	}
-	for _, bad := range []string{"", "-1d", "abc", "-5h"} {
-		if _, err := parseTTL(bad); err == nil {
-			t.Fatalf("parseTTL(%q) should fail", bad)
-		}
+	if tun.ServiceID.IsZero() || tun.OwnerType != protocol.OwnerTypeHost || !tun.Enabled || !tun.Online || tun.LocalPort != localPort || tun.ExternalPort != extPort {
+		t.Fatalf("created tunnel wrong: %+v", tun)
+	}
+	sid := tun.ServiceID.String()
+	// check-port：已占用 → PORT_CONFLICT；其它协议同端口可用。
+	_, stderr, code = runCLIDir(t, dir, "--json", "tunnel", "check-port", "--network", nid, "--protocol", "tcp", "--external-port", itoaTest(extPort))
+	if code != 1 || !strings.Contains(stderr, "PORT_CONFLICT") {
+		t.Fatalf("check-port conflict: code=%d stderr=%q", code, stderr)
+	}
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "tunnel", "check-port", "--network", nid, "--protocol", "udp", "--external-port", itoaTest(extPort))
+	if code != 0 || !strings.Contains(stdout, `"available": true`) {
+		t.Fatalf("check-port other protocol: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	// tunnel list。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "tunnel", "list", "--network", nid)
+	if code != 0 {
+		t.Fatalf("tunnel list: code=%d stderr=%s", code, stderr)
+	}
+	tl := decodeJSONOut[[]protocol.Tunnel](t, stdout)
+	if len(tl) != 1 || tl[0].ServiceID.String() != sid || !tl[0].Online {
+		t.Fatalf("tunnel list wrong: %+v", tl)
+	}
+	// tunnel toggle（托盘语义）：任一启用 → 全部停用；再切换 → 全部启用。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "tunnel", "toggle")
+	if code != 0 {
+		t.Fatalf("tunnel toggle disable: code=%d stderr=%s", code, stderr)
+	}
+	tr := decodeJSONOut[client.ToggleResult](t, stdout)
+	if tr.Action != "disabled" || tr.SucceededCount != 1 || tr.FailedCount != 0 || len(tr.Items) != 1 || tr.Items[0].Outcome != "ok" || tr.Tray.WillDisable {
+		t.Fatalf("toggle disable result wrong: %+v", tr)
+	}
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "tunnel", "toggle")
+	if code != 0 {
+		t.Fatalf("tunnel toggle enable: code=%d stderr=%s", code, stderr)
+	}
+	tr = decodeJSONOut[client.ToggleResult](t, stdout)
+	if tr.Action != "enabled" || tr.SucceededCount != 1 || tr.FailedCount != 0 || len(tr.Items) != 1 || !tr.Tray.WillDisable || tr.Tray.Label != "关闭所有隧道" {
+		t.Fatalf("toggle enable result wrong: %+v", tr)
+	}
+	// member list：无成员（空数组）。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "member", "list", "--network", nid)
+	if code != 0 || strings.TrimSpace(stdout) != "[]" {
+		t.Fatalf("member list: code=%d stdout=%q stderr=%s", code, stdout, stderr)
+	}
+	// 角色/成员越权预检：member role 给自己（房主不是成员）→ MEMBER_NOT_FOUND / 无效 member。
+	_, stderr, code = runCLIDir(t, dir, "--json", "member", "role", "--network", nid, "--member", "00000000000000000000000000000001", "--role", "admin")
+	if code != 1 || !strings.Contains(stderr, "MEMBER_NOT_FOUND") {
+		t.Fatalf("member role unknown: code=%d stderr=%q", code, stderr)
+	}
+
+	// network delete：显式永久删除服务端网络（唯一会删除远端网络的 CLI 操作）。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "network", "delete", "--network", nid)
+	if code != 0 || !strings.Contains(stdout, `"deleted": true`) {
+		t.Fatalf("network delete: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	stdout, _, code = runCLIDir(t, dir, "--json", "network", "list")
+	if code != 0 || strings.TrimSpace(stdout) != "[]" {
+		t.Fatalf("network list after delete: code=%d stdout=%q", code, stdout)
+	}
+	stdout, _, code = runCLIDir(t, dir, "--json", "host", "list")
+	if code != 0 {
+		t.Fatalf("host list exit=%d", code)
+	}
+	hosts := decodeJSONOut[[]client.HostInfo](t, stdout)
+	if len(hosts) != 1 || len(hosts[0].NetworkIDs) != 0 || !hosts[0].FingerprintPinned || !hosts[0].HasHostKey {
+		t.Fatalf("host list after delete wrong: %+v", hosts)
 	}
 }
 
-func TestCLIJSONErrorsGoToStderrOnly(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "data")
-	code, out, stderr := runCLI(t, "--data-dir", dir, "--json", "host", "add", "--server", "relay.example.com", "--host-key", "bad")
-	if code != 1 || out != "" || !strings.Contains(stderr, "INVALID_HOST_KEY") {
-		t.Fatalf("json mode error: code=%d stdout=%q stderr=%q", code, out, stderr)
+func itoaTest(n int) string {
+	// 小工具：避免在测试里引入 fmt。
+	if n == 0 {
+		return "0"
 	}
+	var b [8]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

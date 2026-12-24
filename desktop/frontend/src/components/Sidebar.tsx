@@ -35,7 +35,7 @@ export interface SidebarProps {
 /** 左侧固定侧边栏：品牌、导航（网络/隧道、日志、设置、关于）与底部运行状态。 */
 export function Sidebar({ page, onNavigate }: SidebarProps) {
   const { boot } = useApp();
-  const running = boot.networks.filter((n) => n.status === 'running').length;
+  const running = boot.networks.filter((n) => n.status === 'online').length;
   const activeIssues = boot.logs.filter((l) => l.level === 'error' || l.level === 'warn').length;
 
   const badgeFor = (key: PageKey): { text: string; tone: 'pink' | 'muted' | 'warn' } | null => {

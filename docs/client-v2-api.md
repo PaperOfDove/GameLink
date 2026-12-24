@@ -1,0 +1,325 @@
+# Game Link v0.2.0 客户端核心（`client` 包）稳定 API 契约
+
+> 面向 gui-dev（桌面 v0.2）与 cmd/gamelink-client。**实现以 `client/` 代码与本文件为准**；协议语义见 `docs/protocol.md`（gamelink/2）。
+> 版本：`client.ClientVersion = "2.0.0"`（CLI 同版本；HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.0"`、`protocol=2`）。
+> 本轮只改 `client/`、`cmd/gamelink-client/`、`go.mod`（`golang.org/x/sys` 由间接依赖改为直接依赖，版本不变）与本文件；未改 `desktop/`、`server/`、`tests/`、`pkg/`。
+
+## 1. 入口与生命周期
+
+```go
+m, err := client.NewManager(client.Options{
+    DataDir:   dataDir,     // 默认 %APPDATA%\GameLink（非 Windows 测试回退为 ~/.config/game-link）
+    AutoStart: false,       // true = NewManager 立即启动 Enabled 且非终态网络
+    // 其余零值用默认：ConnectTimeout 15s、RequestTimeout 15s、ReconnectMinDelay 500ms、ReconnectMaxDelay 10s、
+    // UDPIdleGrace 15s、ListenerRetryInterval 2s、EventBuffer 128、Now time.Now
+})
+defer m.Close()
+events := m.Subscribe()     // <-chan client.Event；Unsubscribe(ch) 可取消
+```
+
+- **`Manager.Close()` = 真正退出**：停止全部会话、关闭 QUIC 连接、回环监听、TCP 桥接、UDP 套接字，等待 goroutine 退出；幂等/并发安全（后续调用等待首次清理完成）。**绝不发送 `NETWORK_DELETE`**，远端持久化网络/成员/邀请/隧道保留。
+- **仅隐藏到托盘 = 不调用任何 Manager 方法**（保持进程、连接、隧道、监听）；GUI 负责窗口隐藏。
+- `StopNetwork(id)` 仅停止该网络本地连接（`Enabled=false`、状态 `stopped`）；`RemoveNetwork(id)` 仅移除本机档案；二者与 `Close()` 都不删除远端网络。只有 `DeleteHostNetwork(id)`（房主显式删除）才发送 `NETWORK_DELETE`。
+- 数据目录三文件：`config.json`（非敏感 `config.ClientConfig` v2）、`secrets.dat`（Windows DPAPI 密文；非 Windows 测试回退 `secrets.json` 0600）、`state.json`（客户端私有终态标记/回退设备名，version 2）。旧 v1 配置被明确拒绝；旧 DPAPI 密文（v1 entropy）不兼容。
+- 只读查询（`Status/Statuses/HostInfo/HostInfos/Nickname/DeviceName/FingerprintHash/TunnelSwitchState/CurrentInvite/Invites/Members/OwnTunnels/Tunnels`）在 Close 后仍可调用；其余返回 `*Error{Code:"CLOSED"}`。
+
+## 2. 错误模型
+
+```go
+type Error struct {
+    Code string; Message string   // Message 为可直接展示的中文说明（不含密钥/签名/原始指纹）
+    RetryAfterMS int; Terminal bool
+}
+func ErrorCode(err error) string   // 稳定代码；nil→""
+func IsTerminal(err error) bool
+func ErrorText(code string) string // 代码→中文说明（未知返回 ""）
+```
+
+协议 API 错误码直接作为 `Error.Code`：`FORBIDDEN`、`BAD_REQUEST`、`UNAUTHORIZED`、`UNSUPPORTED_VERSION`、`RATE_LIMITED`、`SERVER_BUSY`、`INTERNAL`、`NETWORK_NOT_FOUND`、`NETWORK_EXISTS`、`NETWORK_LIMIT`、`MEMBER_NOT_FOUND`、`MEMBER_LIMIT`、`FINGERPRINT_IN_USE`、`FINGERPRINT_MISMATCH`、`DEVICE_BANNED`、`INVITE_INVALID`、`INVITE_EXPIRED`、`INVITE_TTL_INVALID`、`INVITE_CONFLICT`、`INVITE_NOT_FOUND`、`INVITE_NOT_ACTIVE`、`TUNNEL_NOT_FOUND`、`TUNNEL_EXISTS`、`TUNNEL_LIMIT`、`PORT_CONFLICT`、`QUOTA_EXCEEDED`、`TUNNEL_LOCKED`、`TUNNEL_NOT_LOCKED`、`TUNNEL_RETAINED`。
+
+客户端自有代码（`client.ErrCode*` 常量）：`INVALID_ARGUMENT`、`INVALID_NICKNAME`、`HOST_NOT_FOUND`、`HOST_IN_USE`、`HOST_EXISTS`、`NOT_CONNECTED`、`NOT_HOST`、`NOT_MEMBER`、`NO_INVITE`、`NEEDS_INVITE`、`ALREADY_JOINED`、`FINGERPRINT_NOT_CONFIRMED`、`CERT_FINGERPRINT_MISMATCH`（服务器证书固定指纹不符，≠设备指纹）、`FINGERPRINT_CHANGED`（本机设备指纹变化→本地旧身份已作废）、`FINGERPRINT_UNAVAILABLE`、`INVALID_HOST_KEY`、`INVITE_MALFORMED`、`INVITE_CHECKSUM`、`INVITE_VERSION_UNSUPPORTED`（旧 GLI1）、`INVITE_INVALID_ADDRESS`、`KICKED`、`NETWORK_DELETED`、`REPLACED`（被另一客户端接管）、`CONNECTION_LOST`、`SERVER_BUSY`（连接被拒/满）、`SERVER_RESTARTING`、`PROTOCOL_ERROR`、`TIMEOUT`、`CANCELED`、`NETWORK`、`CLOSED`、`INTERNAL`。
+
+所有业务方法返回 `error`，可直接断言 `*client.Error`（`errors.As`）以读取 `Code/Message`。
+
+## 3. 事件（`Subscribe() <-chan Event`）
+
+```go
+type Event struct {
+    Type EventType; NetworkID string; At int64; Message string
+    Status *NetworkStatus           // 事件发生时该网络最新状态（网络已移除时 nil）
+    Invites []protocol.InviteRecord // EventInvite 时为全量可见列表（与 Status.Invites 一致）
+    Tray *TunnelSwitchInfo          // EventTray 时为最新托盘状态
+}
+```
+
+`EventType`：`status`（连接态/角色/错误/监听失败/中继重置等运行态变化）、`network`（网络快照更新）、`invite`（可见邀请缓存或自己邀请码变化；全量替换）、`profile`（全局昵称变化）、`tray`（托盘开关状态变化）、`kicked`（成员被踢终态）、`network_deleted`（成员所在网络被删终态 / 房主显式删除成功）、`network_removed`（仅本机移除档案）、`host_presence`（房主上下线提示）、`notice`（如房主对账无法恢复本地隧道登记）。
+
+通道缓冲 `Options.EventBuffer`；满时丢弃最旧事件以保留最新（状态可随时 `Status/Statuses` 取权威值）。GUI 建议订阅 + 轮询 `Statuses()` 双保险。
+
+## 4. 网络状态（`Status(id) (NetworkStatus, bool)` / `Statuses() []NetworkStatus`）
+
+```go
+type NetworkStatus struct {
+    NetworkID, Name string
+    Role       string        // 本地身份类型 "host" | "member"（config.role）
+    MyRole     protocol.Role // 当前协议角色 1 房主 / 2 管理员 / 3 玩家 / 4 访客；0=无有效成员身份
+    MyMemberID string
+    ServerID, ServerAddress, ServerName string // ServerID=规范化地址（与 HostInfo.ServerAddress 一致）
+    ServerFingerprint string // 已固定时 64 位 hex；FingerprintPinned bool
+    LoopbackIP string
+    Enabled    bool          // 档案期望启用（StartNetwork=true / StopNetwork=false；终态时可能仍为 true 但不会自动连）
+    State      NetworkState  // "stopped" | "connecting" | "online" | "reconnecting" | "error"
+    Connected  bool          // 当前已认证并绑定
+    HostOnline bool          // 成员网络：Connected && 快照 host.online（房主离线时成员仍 online，HostOnline=false）
+    Terminal   bool          // 终态错误：不会自动重连，需用户处理（重新导入/重试/移除）
+    ErrorCode, ErrorMessage, StatusMessage string // StatusMessage：人类可读当前状态/错误
+    DeviceName string        // 自动采集的只读设备名（当前值；非用户可编辑）
+    HasSnapshot bool; Snapshot protocol.NetworkState // 最近应用快照（按 revision 幂等；离线时保留最后快照）
+    Revision uint64          // = Snapshot.Revision（无快照 0）
+    Invites []protocol.InviteRecord // 当前角色可见邀请元数据全量（永不含密钥/哈希；已派生过期状态）
+    OwnInvite *OwnInviteInfo // 仅当本地持有自己 active 邀请密钥、服务端确认记录 active 且未过期时非 nil
+    Permissions Permissions  // 见 §5
+    LastConnectedAt, UpdatedAt int64
+    ListenErrors []ListenError   // {Protocol, ExternalPort, Address, Error}：为他人在线隧道建回环监听失败（后台重试）
+    RelayErrors []RelayErrorInfo // {ServiceID, Protocol, Code uint64, Text, Message, At}：最近一次中继流重置/本地连接失败
+}
+```
+
+`State` 语义：`stopped`（未启动/用户停止/停止的网络=offline 展示）、`connecting`（首次连接/认证/打开网络）、`online`（已认证；房主网络已打开、成员已恢复且回环监听已同步）、`reconnecting`（普通断开/首次失败，按指数退避自动重连）、`error`（终态；`Terminal=true` 或非终态 error；以 `Terminal/ErrorCode` 区分）。
+
+终态 `ErrorCode`：`KICKED`（被踢，同时本地身份/种子/邀请/隧道登记作废）、`DEVICE_BANNED`、`FINGERPRINT_CHANGED`（本机设备指纹变化：本地旧凭据作废；旧服务端记录留待管理员/房主踢出；需要新邀请码）、`FINGERPRINT_MISMATCH`、`MEMBER_NOT_FOUND`、`NETWORK_NOT_FOUND`、`NETWORK_DELETED`（网络被房主删除：本地凭据作废）、`UNAUTHORIZED`、`NEEDS_INVITE`、`REPLACED`（身份被另一客户端接管；保留凭据但不自动重连）、`CERT_FINGERPRINT_MISMATCH`、`UNSUPPORTED_VERSION`、`PROTOCOL_ERROR` 等；终态持久化于 `state.json`，重启后仍显示且 `StartEnabled` 不再自动连接，直到显式 `StartNetwork`（清除终态并重试；无效身份返回 `NEEDS_INVITE`）或重新 `ImportInvite`/`RemoveNetwork`。
+
+`OwnInviteInfo`：`{InviteID, Code（完整 GLI2 文本，仅本地/仅自己）, TTLSeconds, ExpiresAt, CreatedAt, NeverExpires, Expired}`。自己的邀请码明文只在本地密钥存储；替换/撤销/过期/角色变更/降权访客/被踢/网络删除即清除（`OwnInvite=nil`、`CurrentInvite` false）。
+
+### 4.1 `NetworkStatus` 上的便捷判断（与服务端同一套 `protocol` 权限辅助）
+
+```go
+st.IsHost() bool; st.ActorRole() protocol.Role; st.ActorMemberID() protocol.MemberID
+st.MemberByID(id) (protocol.Member, bool); st.FindMember(raw) (protocol.Member, bool); st.FindTunnel(raw) (protocol.Tunnel, bool)
+st.OwnsTunnel(t) bool              // host：owner_type=="host"；member：owner_type=="member" 且 owner_id==自己
+st.TunnelOwnerRole(t) protocol.Role
+st.InviterExistsRole(rec) (exists bool, role protocol.Role)
+st.InviterProfile(rec) (deviceName, nickname string, exists bool) // 邀请者当前资料（房主用快照 Host）
+st.CanManageMember(target protocol.Member, newRole protocol.Role) bool // 房主任意→2/3/4；管理员仅玩家↔访客
+st.CanKickMember(target protocol.Member) bool       // 房主任意；管理员仅玩家/访客
+st.CanEditTunnel(t) bool; st.CanDeleteTunnel(t) bool; st.CanLockTunnel(t) bool; st.CanUnlockTunnel(t) bool
+st.CanSetTunnelEnabled(t, enabled bool) bool       // 预检：停用=自有非保留；启用还须无锁且非配额禁用、角色允许
+st.CanRevokeInvite(rec) bool                       // 可见范围 且 status=="active"
+```
+
+展示规则（协议 §5.9.4）：`nickname != "" ? nickname : device_name` 为主显示；昵称为主时下方小字显示只读 `device_name`；邀请者资料按 `inviter_type/inviter_id` 关联快照 Host/Members/`InviterProfile`。角色标签：1 房主 / 2 管理员 / 3 玩家 / 4 访客。
+
+### 4.2 能力快照 `Permissions`
+
+```go
+type Permissions struct {
+    Role protocol.Role
+    CanCreateInvite bool; AllowedTTLSeconds []int64 // 房主/管理员 [0,86400,259200,604800]；玩家 [600]；访客 nil
+    CanManageRoles, CanKickMembers, CanCreateTunnel, CanLockTunnels, CanUnlockTunnels bool
+    CanDeleteNetwork bool // 仅本地房主网络
+    CanShareInvite bool   // 同 CanCreateInvite
+    CanToggleTunnels bool // = TunnelSwitchInfo.CanToggle（仅该网络自有隧道）
+}
+```
+
+管理员没有管理管理员/房主或授予管理员的入口（`CanManageMember/CanKickMember/CanLockTunnel` 对管理员目标返回 false）；仅所有者能改自己隧道参数/启停；访客保留隧道 `CanEditTunnel=false`、`CanSetTunnelEnabled=false`、`CanDeleteTunnel=true`。
+
+## 5. 托盘批量开关
+
+```go
+type TunnelSwitchInfo struct {
+    Action string        // 下一次切换将执行："disable" | "enable" | "none"
+    WillDisable bool     // 存在任一自有非访客保留且 enabled==true → true（菜单显示“关闭所有隧道”）
+    CanToggle bool       // 是否存在可操作项（否则托盘菜单置灰）
+    Label string         // "关闭所有隧道" / "开启所有隧道" / ""（不可操作）
+    EnabledCount int     // 自有、非访客保留且 enabled==true 的数量（停用目标数）
+    EligibleCount int    // 全部停用时，可被启用（非保留、角色非访客、无锁、非配额禁用、当前 enabled==false）的数量
+    OwnTunnelCount int   // 已连接网络快照中自有隧道总数（含保留/被锁/配额禁用）
+}
+func (m *Manager) TunnelSwitchState() TunnelSwitchInfo
+func (m *Manager) ToggleAllTunnels(ctx context.Context) (ToggleResult, error)
+
+type ToggleResult struct {
+    Action string        // 实际执行："disabled" | "enabled" | "none"
+    Items []ToggleItem   // 每个自有隧道一项：{NetworkID, ServiceID, Name, Action:"enabled"|"disabled", Outcome:"ok"|"skipped"|"failed", Code, Message}
+    SucceededCount, FailedCount, SkippedCount int
+    Tray TunnelSwitchInfo // 操作后的 TunnelSwitchState()
+}
+```
+
+语义（协议 §5.9.13）：
+
+- 仅统计**已连接且在线**网络的快照中的自有隧道；跨全部网络（房主自有 + 成员自有）。
+- 若存在任一自有、非访客保留且 `enabled==true` 的隧道 → 对全部 `enabled==true` 的自有非保留隧道发送 `TUNNEL_SET_ENABLED(false)`（**被锁定的也可停用**；访客保留/已停用 → `skipped`，不发请求）。
+- 否则 → 仅对有资格的自有隧道（角色非访客、非 `guest_retained`、`lock==nil`、`!quota_disabled`、当前未启用）发送 `TUNNEL_SET_ENABLED(true)`；被锁/配额禁用/访客保留 → `Outcome:"skipped"` + `Code`（`TUNNEL_LOCKED`/`QUOTA_EXCEEDED`/`TUNNEL_RETAINED`/`ROLE_GUEST`/`ALREADY_*`），**绝不绕过**。
+- 逐隧道以服务端响应/快照为准；失败 → `Outcome:"failed"` + `Code/Message`（如 `TUNNEL_LOCKED`、并发/断线错误），部分失败不伪造成全部成功；整体 `error` 仅在客户端已关闭时返回 `CLOSED`。
+- `EventTray` 在状态变化时广播；`EventNetwork/EventStatus` 亦可用于刷新菜单。
+
+## 6. 资料（全局昵称 / 只读设备名 / 设备指纹）
+
+```go
+func (m *Manager) DeviceName() string       // 自动采集：Windows 计算机名（ActiveComputerName→ComputerName→os.Hostname），
+                                            // 清洗失败回退持久化 "Windows-PC-xxxx"；只读
+func (m *Manager) Nickname() string         // 全局昵称（空=未设置）
+func (m *Manager) SetNickname(raw string) (string, error)
+func (m *Manager) FingerprintHash() (string, error) // 当前设备指纹哈希（64 hex，不可逆；诊断/展示；不含原始标识）
+```
+
+- `SetNickname`：`NormalizeNickname`（TrimSpace）+ `ValidateNickname`（合法 UTF-8、≤128 字节、≤16 列：CJK/全角/emoji 2、ASCII 1、组合/VS16/ZWJ 不重复计宽；可清空；**允许重复**；非法→`INVALID_NICKNAME`，不修改旧值）。成功保存全局配置并**立即向所有在线网络身份发送 `PROFILE_UPDATE`**（房主=宿主资料；成员=成员资料；携带只读设备名）；离线网络在重连时自动同步（房主 `NETWORK_OPEN` 携带；成员连接后自动发 `PROFILE_UPDATE`）。返回规范化后的昵称；在线同步为 best-effort，失败不阻塞（重连补齐）。
+- 设备指纹（Windows）：`MachineGuid`（HKLM\SOFTWARE\Microsoft\Cryptography，64 位视图）+ SMBIOS Type 1 UUID（`GetSystemFirmwareTable('RSMB')` 原始表解析，全零/全 FF/占位文本省略）；两者都不可读时兜底系统卷序列号；仍不可得→`FINGERPRINT_UNAVAILABLE`。用 `protocol.HashDeviceFingerprint("windows/machine-guid:…","windows/smbios-uuid:…")` 计算；**只上报哈希**，原始分量不落盘/不日志/不上送。非 Windows 为仅测试用确定性合成回退（`gamelink-test/nonwindows-fallback:<os>:<hostname>`）。重装系统/换主板会改变指纹→形成新设备身份（旧服务端记录留待管理员/房主踢出）。
+- 指纹绑定：成员加入时把本次上报的指纹哈希缓存到 `NetworkProfile.FingerprintHash`；`MEMBER_RESUME` 必带同一哈希 + 设备私钥签名。**启动（NewManager 打开数据后立即）与每次成员连接前**重新计算并与缓存比对：不一致 → 自动作废本地旧成员凭据（清 `member_id/member_role/fingerprint_hash`、移除设备种子、`InviteKeys/OwnInvite`、本地隧道登记），写入终态 `FINGERPRINT_CHANGED` 并持久化，停止重连；旧服务端成员记录保持离线留给管理员/房主踢出。服务端返回 `FINGERPRINT_MISMATCH/DEVICE_BANNED/MEMBER_NOT_FOUND/NETWORK_NOT_FOUND` 等同样进入终态并作废凭据（`REPLACED/CERT_FINGERPRINT_MISMATCH/UNSUPPORTED_VERSION` 不清身份）。
+- 同网络同指纹服务端 `FINGERPRINT_IN_USE`；同客户端可加入多个网络（各自 `member_id`/设备种子/回环地址，指纹为设备级共用）。
+
+## 7. 服务器管理（房主）
+
+```go
+type HostInfo struct {
+    ServerAddress, ServerName string
+    ServerFingerprint string; FingerprintPinned bool
+    PendingFingerprint string; Pending bool // 已探测待确认（仅内存）
+    HostKeyHint string       // 如 "glhost_••••abcd"（绝不回显明文）；HostKeyID string；HasHostKey bool
+    NetworkIDs []string; CreatedAt int64
+}
+func (m *Manager) HostInfo(rawAddress string) (HostInfo, bool)
+func (m *Manager) HostInfos() []HostInfo
+func (m *Manager) AddHostServer(rawAddress, hostKey string) (HostInfo, error) // 密钥仅入加密存储；已固定指纹不重置
+func (m *Manager) RenameHostServer(rawAddress, remarkName string) error
+func (m *Manager) RemoveHostServer(rawAddress string) error // 仍被房主网络引用→HOST_IN_USE
+func (m *Manager) ChangeHostServerAddress(oldRaw, newRaw string) (HostInfo, error)
+func (m *Manager) ProbeHostFingerprint(ctx context.Context, rawAddress string) (protocol.Fingerprint, error) // TOFU：仅握手取指纹，不发凭据
+func (m *Manager) PendingHostFingerprint(rawAddress string) (protocol.Fingerprint, bool)
+func (m *Manager) ConfirmHostFingerprint(rawAddress string, observed protocol.Fingerprint) error // observed 必须等于最近探测值；已固定不同值→CERT_FINGERPRINT_MISMATCH
+func (m *Manager) CreateHostNetwork(ctx context.Context, rawAddress, name string) (NetworkStatus, error) // NETWORK_CREATE→等待在线；失败回滚本地新建档案
+func (m *Manager) DeleteHostNetwork(ctx context.Context, networkID string) error // 显式永久删除（仅房主；成员网络→NOT_HOST；未连接→NOT_CONNECTED）
+```
+
+- `CreateHostNetwork` 需已固定指纹并配置建房密钥；失败/超时返回错误（`HOST_NOT_FOUND/FINGERPRINT_NOT_CONFIRMED/INVALID_HOST_KEY/NETWORK_*`）。运行中新增房主网络会立即在同一房主连接上 `NETWORK_CREATE`（无需重启）。
+- 房主同一服务器多个网络共用一条 QUIC 连接；`NETWORK_OPEN` 时以响应快照为准对账本地隧道登记（本地有而服务端没有的用 `TUNNEL_CREATE` 补齐；服务端已有并入本地）。
+- 房主接管（另一房主会话 `NETWORK_OPEN` 同一网络）导致旧会话不再绑定任何网络 → 旧客户端进入终态 `REPLACED`，不自动重连。
+
+## 8. 网络生命周期
+
+```go
+func (m *Manager) StartEnabled()                                  // 启动全部 Enabled 且非终态网络（不阻塞）
+func (m *Manager) StartNetwork(networkID string) error            // 置 Enabled=true、清终态、启动会话（不阻塞）；成员无有效身份→NEEDS_INVITE
+func (m *Manager) StopNetwork(networkID string) error             // 仅释放本地连接（Enabled=false、state stopped）；不删远端
+func (m *Manager) SetNetworkEnabled(networkID string, enabled bool) (NetworkStatus, error)
+func (m *Manager) ConnectNetwork(ctx context.Context, networkID string) error // StartNetwork + 等待在线/终态错误
+func (m *Manager) WaitReady(ctx context.Context, networkID string) error      // 等待在线或返回终态 *Error；ctx 超时→TIMEOUT
+func (m *Manager) RemoveNetwork(networkID string) error           // 仅本机移除档案与本地密钥（不触网删除）
+func (m *Manager) RefreshNetwork(ctx context.Context, networkID string) (NetworkStatus, error) // NETWORK_GET + INVITE_LIST
+```
+
+- 房主 `StopNetwork`/`RemoveNetwork` 会使该服务器的房主连接短暂断开并为仍在启用的其他房主网络自动重连（无逐网络解绑请求）；成员网络只影响其自身会话。
+- 成员 `MEMBER_NOT_FOUND`（旧身份在服务端不存在）→ 终态并作废本地身份，提示需新邀请码；再次 `ImportInvite` 同一网络时若本地身份已作废则走新加入。
+
+## 9. 成员与角色
+
+```go
+func (m *Manager) Members(networkID string) ([]protocol.Member, error)
+func (m *Manager) SetMemberRole(ctx context.Context, networkID, memberID string, role protocol.Role) (NetworkStatus, error)
+func (m *Manager) KickMember(ctx context.Context, networkID, memberID string) (NetworkStatus, error)
+```
+
+- `role` 只能 2/3/4（1→`BAD_REQUEST`）；房主可改任意成员为 2/3/4；管理员仅玩家↔访客（`CanManageRole`）；玩家/访客 `FORBIDDEN`（客户端预检+服务端强制）。
+- 角色变更实时经快照/事件生效：`MyRole`/`Permissions`/`snapshot.members`/`Invites` 更新；任何实际角色变更使目标自己的 active 邀请 `invalid/role_changed` 且本地明文清除；降玩家重算配额（最新 2 条免配额）；降访客→`guest_retained`；升/降管理员等按服务端快照。
+- `KickMember`：房主可踢任意成员，管理员仅玩家/访客；成功后快照移除成员及其隧道；目标客户端收到事件/关闭码→终态 `KICKED`、本地身份/种子/邀请/隧道登记作废并停止重连；该设备指纹在该网络永久拉黑（之后任何邀请码→`DEVICE_BANNED`）；被踢者邀请记录 `invalid/inviter_removed`（对房主仍可见历史）。
+
+## 10. 邀请码
+
+```go
+type InviteResult struct {
+    Code string; NetworkID, InviteID string
+    InviterType string; InviterRole protocol.Role
+    TTLSeconds, ExpiresAt, CreatedAt int64; NeverExpires, Expired bool; Status string
+}
+func (m *Manager) GenerateInvite(ctx context.Context, networkID string, ttlSeconds int64) (InviteResult, error)
+func (m *Manager) RefreshInvite(ctx context.Context, networkID string) (InviteResult, error)
+func (m *Manager) CurrentInvite(networkID string) (InviteResult, bool)
+func (m *Manager) Invites(networkID string) ([]protocol.InviteRecord, bool)
+func (m *Manager) RevokeInvite(ctx context.Context, networkID, inviteID string) (protocol.InviteRecord, error)
+```
+
+- 每人同一时刻至多一张 active；`GenerateInvite` 再次调用即替换旧码（旧密钥/记录失效）。本地 `protocol.NewInviteKey()` 生成密钥，只发送 `key.Hash()` + `ttl_seconds`；明文仅存加密存储，用于编码 `GLI2` 返回（`InviteResult.Code`，仅自己可见）。
+- TTL：房主/管理员 `0`（never）/`86400`/`259200`/`604800`；**玩家固定 `600`**，传其它值→`INVITE_TTL_INVALID`（不发送请求；`RefreshInvite` 对玩家固定 600，对房主/管理员沿用当前码 TTL，无则默认 86400）；访客→`FORBIDDEN`。CLI `--ttl 1d|3d|7d|never|600`。
+- `RefreshInvite` = 生成新密钥替换旧码。`CurrentInvite` 在无有效明文（未生成/过期/撤销/角色变更/离线）时 false。`RevokeInvite` 按可见范围（房主任意；管理员自己+当前玩家/访客成员；玩家/访客仅自己）；撤销自己的码即清本地明文；仅 active 可撤销（否则 `INVITE_NOT_ACTIVE`）。
+- `InviteRecord` 元数据永不含他人密钥/哈希；`Invites`/`Status.Invites` 按角色过滤（由服务端事件全量维护）：房主全部；管理员自己+当前玩家/访客成员；玩家/访客仅自己。
+- 事件 `EVENT_INVITE_STATE` 全量替换缓存；过期由 `expires_at` 与服务端时间估算（客户端维护 `serverOffset`），过期/失效后自动清本地明文并发 `EventInvite`。
+- 全部邀请加入的成员初始为**访客**，之后由房主/管理员调整角色。
+
+## 11. 导入邀请码（成员加入）
+
+```go
+type ImportOptions struct { NetworkName string } // 可选本机显示名；空则「网络 xxxxxxxx」
+type InvitePreview struct {
+    ServerAddress, CertFingerprint, NetworkID string
+    ExpiresAt int64; NeverExpires, ExpiredLocally bool
+    AlreadyImported bool; ExistingRole string; HasValidIdentity bool
+    NeedsInvite bool; TerminalCode, TerminalMessage string; FingerprintChanged bool
+}
+func (m *Manager) PreviewInvite(code string) (InvitePreview, error) // 不触网
+func (m *Manager) ImportInvite(ctx context.Context, code string, opts ImportOptions) (NetworkStatus, error)
+```
+
+- `code` 为 `GLI2-…`（容忍大小写/空白/换行）；`GLI1`→`INVITE_VERSION_UNSUPPORTED`；校验和→`INVITE_CHECKSUM`；格式→`INVITE_MALFORMED`。
+- 新网络/本地无有效身份：生成新设备种子、以当前指纹 `MEMBER_JOIN`（携带设备名/全局昵称）→ 成功后保存档案（`member_role`=4、`fingerprint_hash`）、设备种子（加密）；用响应快照初始化并启动成员会话，等待在线后返回 `NetworkStatus`。
+- 已有有效成员身份且邀请码服务器地址/指纹与档案一致：走恢复（`MEMBER_RESUME`）并等待在线（不覆盖身份、不新增成员）；不一致→`INVALID_ARGUMENT`。
+- 失败（`INVITE_INVALID/INVITE_EXPIRED/DEVICE_BANNED/FINGERPRINT_IN_USE/NETWORK_NOT_FOUND/MEMBER_LIMIT`）不创建/不改动本地档案，返回中文错误；被拉黑设备即使新码也 `DEVICE_BANNED`。
+- 离线/重启后：`StartEnabled`/`StartNetwork` 自动 `MEMBER_RESUME`；房主离线时成员仍可在线并访问其他成员隧道。
+
+## 12. 自建隧道（房主与成员同样适用）
+
+```go
+type TunnelInput struct { ServiceID, Name, Protocol string; LocalPort, ExternalPort int } // 创建时 ServiceID 可空（自动生成）
+func (m *Manager) CreateTunnel(ctx context.Context, networkID string, in TunnelInput) (NetworkStatus, error)
+func (m *Manager) UpdateTunnel(ctx context.Context, networkID, serviceID string, in TunnelInput) (NetworkStatus, error)
+func (m *Manager) SetTunnelEnabled(ctx context.Context, networkID, serviceID string, enabled bool) (NetworkStatus, error)
+func (m *Manager) DeleteTunnel(ctx context.Context, networkID, serviceID string) (NetworkStatus, error)
+func (m *Manager) LockTunnel(ctx context.Context, networkID, serviceID string) (NetworkStatus, error)
+func (m *Manager) UnlockTunnel(ctx context.Context, networkID, serviceID string) (NetworkStatus, error)
+func (m *Manager) Tunnels(networkID string) ([]protocol.Tunnel, bool)
+func (m *Manager) OwnTunnels(networkID string) ([]protocol.Tunnel, bool)
+func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int, excludeServiceID string) error
+```
+
+预检（与服务端同规则；服务端最终权威）：
+
+- `CreateTunnel`：角色 `CanCreateTunnel`（访客 `FORBIDDEN`）→ 参数 `ValidateTunnelParams`（`BAD_REQUEST`）→ `service_id` 已存在 `TUNNEL_EXISTS` → 网络隧道总数 ≥ 通告 `max_tunnels_per_network` `TUNNEL_LIMIT` → 玩家自有声明数 ≥ `PlayerTunnelQuota=2` `QUOTA_EXCEEDED`（按协议顺序配额先于端口冲突）→ `(protocol, external_port)` 网络内（所有所有者合并）冲突 `PORT_CONFLICT`（消息指出占用隧道与所有者；`CheckExternalPort` 可单独提示）。
+- `UpdateTunnel`：仅所有者且非访客保留（他人 `FORBIDDEN`；访客保留/降访客 `TUNNEL_RETAINED`）；被锁/配额禁用仍可改参数（保持离线）；端口冲突排除自身。
+- `SetTunnelEnabled`：仅所有者；访客保留/降访客一律 `TUNNEL_RETAINED`（true/false 均同）；启用时 `TUNNEL_LOCKED` 优先于 `QUOTA_EXCEEDED`；停用对非保留隧道总是允许（被锁/配额禁用也可停用）；已处于目标状态幂等返回当前状态。若本地快照预检因可变状态失败，会先自动 `RefreshNetwork` 重评估一次再决定（避免另一客户端的解锁/角色事件尚未到达缓存时误拒）。
+- `DeleteTunnel`：所有者始终可删自有（含访客保留/被锁/配额禁用）；房主可删任意；管理员可删自己的+玩家/访客的（不能删其他管理员/房主）→ 否则 `FORBIDDEN`。删除后服务端重算该玩家剩余隧道配额（总数 ≤2 时自动恢复 `quota_disabled` 与在线）。
+- `LockTunnel`：房主→管理员/玩家隧道（`host` 级锁；管理员隧道升级）；管理员→仅玩家隧道（`admin` 级）；管理员不能覆盖/升级房主锁（`FORBIDDEN`）；不能锁自己/房主/访客保留隧道。`UnlockTunnel`：房主可解任意级别；管理员仅 `admin` 级；无锁 `TUNNEL_NOT_LOCKED`。锁不改变 `enabled`，立即离线并由服务端以 `RelayErrTunnelLocked` 回收活动流/路由。
+- 快照中自有登记以服务端为准（params/`enabled`）：成员隧道被管理员/房主删除或自己删除后本地登记自动移除；房主本地多出的登记在对账时 `TUNNEL_CREATE` 恢复，失败则放弃并 `EventNotice`。
+- 状态展示字段：`lock{level,actor_id,actor_role,locked_at}`、`quota_disabled`、`guest_retained`、`enabled`（所有者期望）、`online`（服务端可路由=ownerOnline&&enabled&&!lock&&!quota_disabled&&!guest_retained）。
+
+## 13. 成员网络与多所有者中继（内部实现要点）
+
+- 房主：每服务器一条 QUIC 连接（多网络共用）；成员：每网络一条独立连接。每次认证后：打开第一条双向流为控制流 → `HELLO(protocol=2)` → 房主 `HOST_AUTH`/成员 `MEMBER_RESUME`（首次 `MEMBER_JOIN` 在 ImportInvite 内完成）→ 房主逐网络 `NETWORK_CREATE/OPEN`、`INVITE_LIST`、对账 → 成员 `NETWORK_GET` 刷新、`INVITE_LIST`、`PROFILE_UPDATE` 同步全局昵称/设备名。
+- 中继（每个已认证连接）：
+  - 所有者（自有隧道，房主或成员）：`AcceptStream` → 校验 `STREAM_HELLO{network_id=本会话网络, service_id=本机自有登记, protocol="tcp"}` → 只拨号 `127.0.0.1:<本地登记 local_port>`（5s 超时）→ 双向桥接半关闭；失败按 `RelayErrServiceNotFound/RelayErrProtocolError/RelayErrLocalConnectFailed` 重置流并记录 `RelayErrors`。UDP：按 `(network_id,service_id)` 属于自有 → 以 `flow_id` 为 route_id 重组（`Reassembler` MaxInFlight=128/5s）→ 写 `127.0.0.1:<local_port>` UDP 套接字；回复每消息新 `msg_id`，原样回显 route_id。
+  - 请求者（仅非自有且 `online==true` 的隧道，在 `LoopbackIP:external_port` 监听 TCP/UDP；`127.77.0.0/16` 独占回环地址由 `NetworkProfile.LoopbackIP` 分配；自有隧道不建映射）：TCP 本地连接 → `OpenStreamSync` → 写 `STREAM_HELLO` → 桥接；流被对端重置时关闭本地 TCP 并按 `quic.StreamError` 记录原因（`TUNNEL_DISABLED/TUNNEL_LOCKED/QUOTA_DISABLED/GUEST_RETAINED/OWNER_OFFLINE/SERVICE_NOT_FOUND/NETWORK_DELETED/...`）。UDP：`(service_id, 本地源地址)` → 非零唯一 `flow_id`/`msg_id` → `FragmentUDP(max_datagram_size)` → `SendDatagram`；回程重组后经原监听套接字 `WriteToUDPAddrPort` 回源；请求者 flow≤`max_udp_flows_per_conn`、所有者路由≤`max_udp_routes_per_owner`；空闲超时=`udp_flow_idle_seconds+UDPIdleGrace`。
+  - 快照变化即同步：隧道下线/删除/改自有/参数变化撤销旧监听与 flow；所有者登记变更清理其 UDP 路由；监听绑定失败记录 `ListenErrors` 并周期重试。连接断开/停止：关闭全部监听/本地 TCP/UDP 套接字/桥接并等待 goroutine 退出（`Close` 真退出完整清理；隐藏托盘不触发）。
+- 断线重连：普通断开指数退避（`ReconnectMinDelay×2^n` 封顶 `ReconnectMaxDelay` + ±25% 抖动）；`EVENT_GOING_AWAY{server shutdown}`/`ConnErrGoingAway`（非 replaced）自动重连；`replaced`→终态 `REPLACED` 不重连；被踢/删除/拉黑/指纹变化/成员不存在/认证失败等终态不重连。重连成功后房主 `NETWORK_OPEN` 对账、成员 `MEMBER_RESUME`，快照/邀请/角色/自己的邀请码按服务端恢复。
+
+## 14. 给 GUI 的映射建议（与 gui-dev 需求对应）
+
+- 每网络 DTO：`NetworkStatus.{NetworkID→id, Name, Role(本地类型), MyRole→当前角色, MyMemberID, ServerAddress/ServerID, ServerName, LoopbackIP, Enabled, State→status（stopped 可展示为 offline）, StatusMessage, ErrorCode, ListenErrors, HasSnapshot+Snapshot, Invites, OwnInvite, Revision, UpdatedAt}`；角色标签用 `MyRole`（1..4）。
+- 全局：`m.Nickname()`/`m.DeviceName()`；设置用 `m.SetNickname(raw)`（返回规范化值或 `*Error`）。
+- 管理动作：`SetMemberRole/KickMember/GenerateInvite/RefreshInvite/RevokeInvite/CreateTunnel/UpdateTunnel/SetTunnelEnabled/DeleteTunnel/LockTunnel/UnlockTunnel/DeleteHostNetwork/SetNetworkEnabled/CreateHostNetwork/ImportInvite/RemoveNetwork`；错误 `errors.As(&client.Error{})` 取 `Code/Message`；`client.ErrorText(code)` 可映射裸 API 错误。
+- 托盘：`m.TunnelSwitchState()` 驱动文案/置灰（`CanToggle=false` 置灰；`Label` 即菜单文案）；点击调用 `m.ToggleAllTunnels(ctx)` 并用 `Items`/`Tray` 展示结果；订阅 `EventTray`（或 `EventNetwork/EventStatus`）更新；无网络/无资格时 `Action=none`。
+- 退出：关闭偏好“直接退出/关闭客户端/托盘退出” → `m.Close()`（幂等）；“最小化到托盘” → 不调用；关闭弹窗每次询问/记住选择由 desktop 持久化于 `desktop.json`。`OnBeforeClose`/`OnShutdown` 可能各调一次 `Close()`，安全。
+- 服务器管理：`HostInfos/HostInfo/AddHostServer/RenameHostServer/RemoveHostServer/ProbeHostFingerprint/PendingHostFingerprint/ConfirmHostFingerprint`；`SaveServer` = `AddHostServer`（明文 `hostKey` 仅入参，结果只有 `HostKeyHint` 掩码）。
+- 事件 `Event` 自带最新 `Status`（若网络存在）与 `Invites`/`Tray`；桌面可轮询 `Statuses()` 双保险。
+
+## 15. 测试与联调
+
+- 客户端测试（`client/`，真实进程内 `server` 包 v2 + 合成证书/密钥 + 每个测试客户端注入合成设备指纹与独立 127.77.<n>.0/24 回环段，不读写真实硬件标识）：
+  - `unit_test.go`：指纹分量规范化/SMBIOS 原始表解析/已知向量、设备名清洗与回退持久化、昵称规范化宽度边界/持久化/清空、TTL 常量、权限辅助全角色矩阵、托盘状态计算、邀请撤销可见范围。
+  - `smoke_test.go`、`roles_invites_test.go`：主链路、邀请生命周期（替换/撤销/角色变更失效/过期清除/玩家固定 600/管理员可见范围）、角色管理/越权、踢出与拉黑。
+  - `tunnels_test.go`：端口/配额/总量/参数预检、所有者边界、admin/host 锁与升级/解锁、降级配额重算与删除恢复、访客保留仅可删除。
+  - `relay_integration_test.go`：多所有者 TCP/UDP（访客/房主/成员互访、大包分片、本地目标失败 `LOCAL_CONNECT_FAILED`、停用重置 `TUNNEL_DISABLED`、成员/房主离线与恢复、自有不建映射）。
+  - `profile_fingerprint_test.go`：昵称/设备名房主与成员同步、离线变更重连同步、重复昵称；指纹绑定/原始标识不落盘/DPAPI 密文不含明文种子、同指纹唯一、指纹变化启动即失效并停止重连、旧记录留待踢出/旧指纹拉黑、新指纹重新加入、多网络独立身份/种子/回环、客户端重启恢复。
+  - `tray_test.go`：托盘 toggle 语义（房主/管理员被锁/玩家部分跳过不绕过/降访客置灰）。
+  - `lifecycle_restart_test.go`：Stop/Close/RemoveNetwork 本地语义 vs 显式 `NETWORK_DELETE`、在线/离线成员删除终态与持久化、服务端重启恢复（角色/邀请/隧道/锁/中继）、成员/房主客户端重启恢复、state_file v2。
+- CLI 测试（`cmd/gamelink-client/main_test.go`）：帮助/版本/用法、昵称/资料/空状态/GLI1 拒绝、真实 server v2 的完整房主 CLI 端到端（add→trust→nickname→create→status --connect→invite new/show/list→tunnel create/check-port/list/toggle×2→member list→delete→空列表）。
+- 验收命令：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`、`build ./client/... ./cmd/gamelink-client/...`、`vet`、`gofmt -l client cmd/gamelink-client` 为空；与 server-dev 真实 `server` 包联调通过（含其压测 `-count=12`）。CLI/客户端核心版本 2.0.0。

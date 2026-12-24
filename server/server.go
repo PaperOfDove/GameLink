@@ -1,12 +1,13 @@
-// Package server 是 Game Link（鸽链）中继服务端的实现。
+// Package server 是 Game Link（鸽链）v0.2 中继服务端（gamelink/2）的实现。
 //
 // 它实现了 docs/protocol.md 中定义的服务端行为：QUIC/TLS 1.3 单 UDP 端口接入、
-// 建房密钥房主认证、邀请码哈希与设备身份、房间/服务/邀请码生命周期、成员管理、
-// TCP 流中继（每条连接一条双向流）、UDP 数据报中继（逐跳改写 flow_id、不重组负载）、
-// 资源上限与限流、吊销墓碑以及可选的 state_file 持久化。
+// 房主 Ed25519 认证、持久化网络（重启恢复、房主离线不关闭）、四级角色与权限、
+// 每成员独立邀请码（只存哈希）、设备指纹绑定/永久拉黑、多所有者 TCP/UDP 中继、
+// 管理员锁定与玩家配额降级、实时事件广播、资源上限与限流。
 //
-// 安全边界：服务端不访问玩家网络、不解析或记录中继负载，日志只包含时间、连接/房间/服务计数、
-// 错误码、host_key_id、截断的网络/成员标识等非敏感元数据。
+// 安全边界：服务端不访问玩家网络、不解析或记录中继负载，日志只包含时间、连接/网络/成员计数、
+// 错误码、host_key_id、截断的网络/成员标识等非敏感元数据；绝不记录邀请密钥/哈希、设备指纹原文、
+// 签名或 payload。
 package server
 
 import (
@@ -36,20 +37,20 @@ import (
 )
 
 const (
-	// DefaultFlushDelay 是关闭连接前等待已排队事件（EVENT_KICKED/EVENT_ROOM_CLOSED/
+	// DefaultFlushDelay 是关闭连接前等待已排队事件（EVENT_KICKED/EVENT_NETWORK_DELETED/
 	// EVENT_GOING_AWAY 等）被写出并送达的默认时间。
 	DefaultFlushDelay = 75 * time.Millisecond
 	// controlQueueSize 是每连接控制流出站队列容量；队列满视为慢客户端并断开。
 	controlQueueSize = 256
 	// controlWriteTimeout 是控制流单帧写入期限。
 	controlWriteTimeout = 5 * time.Second
-	// preambleReadTimeout 是成员打开中继流后必须送达 STREAM_HELLO 的期限。
+	// preambleReadTimeout 是请求者打开中继流后必须送达 STREAM_HELLO 的期限。
 	preambleReadTimeout = 10 * time.Second
-	// hostOpenTimeout 是服务端向房主连接打开中继流的期限。
-	hostOpenTimeout = 10 * time.Second
-	// relayPreambleWriteTimeout 是向房主流写入 STREAM_HELLO 前导帧的期限。
+	// ownerOpenTimeout 是服务端向隧道所有者连接打开中继流的期限。
+	ownerOpenTimeout = 10 * time.Second
+	// relayPreambleWriteTimeout 是向所有者连接写入 STREAM_HELLO 前导帧的期限。
 	relayPreambleWriteTimeout = 10 * time.Second
-	// relayBufferSize 是 TCP 中继泵的转发缓冲区大小（可按房间字节桶容量缩小）。
+	// relayBufferSize 是 TCP 中继泵的默认转发缓冲区大小（可按网络字节桶容量缩小）。
 	relayBufferSize = 32 * 1024
 	// maxRateLimitedStreak 是单连接连续收到控制请求限流后仍未恢复时，判定为持续滥用并
 	// 以 ConnErrRateLimited 断开的阈值。
@@ -62,7 +63,7 @@ const (
 
 // Options 是 New 的可选参数；零值表示使用默认行为。
 type Options struct {
-	// Logger 为 nil 时丢弃日志。日志不得包含密钥、签名或中继负载。
+	// Logger 为 nil 时丢弃日志。日志不得包含密钥、签名、指纹或中继负载。
 	Logger *slog.Logger
 	// Now 为协议时间戳（server_time、过期判断、revision 时间、UDP 空闲回收）的时钟；
 	// nil 时使用 time.Now。限速桶与滑动窗口始终使用真实时钟。
@@ -111,10 +112,10 @@ type Server struct {
 	// wg 跟踪 accept 循环、维护循环、每连接处理协程与中继流处理协程。
 	wg sync.WaitGroup
 
-	// mu 保护下列全部会话/房间/中继/限流状态。持锁期间不做阻塞网络 I/O
+	// mu 保护下列全部会话/持久化网络/中继/限流状态。持锁期间不做阻塞网络 I/O
 	// （状态落盘为本地小文件同步写，可接受）。
 	mu           sync.Mutex
-	rooms        map[protocol.NetworkID]*room
+	networks     map[protocol.NetworkID]*network
 	routes       map[*route]struct{}
 	conns        map[*conn]struct{}
 	ips          map[string]*ipState
@@ -126,6 +127,9 @@ type Server struct {
 //
 // 为便于测试与进程内集成，cfg.Listen 允许使用端口 0（由系统分配临时 UDP 端口）；
 // 其余字段按 config.ServerConfig 的默认值与严格校验处理。cfg 不会被修改。
+//
+// state_file 处理：为空=纯内存；文件不存在=空状态；存在=严格按 v2 加载。
+// 旧版 v1 状态、损坏或非法状态会返回明确错误并拒绝启动（绝不覆盖旧文件）。
 func New(cfg *config.ServerConfig, opts Options) (*Server, error) {
 	if cfg == nil {
 		return nil, errors.New("server: nil config")
@@ -165,7 +169,7 @@ func New(cfg *config.ServerConfig, opts Options) (*Server, error) {
 		tlsConfig:   transport.ServerTLSConfig(cert),
 		fingerprint: fp,
 		statePath:   c.StateFile,
-		rooms:       make(map[protocol.NetworkID]*room),
+		networks:    make(map[protocol.NetworkID]*network),
 		routes:      make(map[*route]struct{}),
 		conns:       make(map[*conn]struct{}),
 		ips:         make(map[string]*ipState),
@@ -343,22 +347,22 @@ func (s *Server) admitConn(qc *quic.Conn) *conn {
 	openRate := float64(s.rates.RelayOpensPerSecondPerConn)
 	dgramRate := float64(s.rates.DatagramsPerSecondPerConn)
 	c := &conn{
-		srv:          s,
-		qc:           qc,
-		seq:          s.nextConnSeq,
-		ip:           ip,
-		out:          make(chan outReq, controlQueueSize),
-		writerDone:   make(chan struct{}),
-		dgramDone:    make(chan struct{}),
-		acceptDone:   make(chan struct{}),
-		rooms:        make(map[protocol.NetworkID]*room),
-		relayStreams: make(map[*relayStream]struct{}),
-		memberRoutes: make(map[memberFlowKey]*route),
-		hostRoutes:   make(map[uint32]*route),
-		nextRouteID:  randomRouteStart(),
-		ctrlBucket:   newTokenBucket(ctrlRate, ctrlRate),
-		openBucket:   newTokenBucket(openRate, openRate),
-		dgramBucket:  newTokenBucket(dgramRate, dgramRate),
+		srv:             s,
+		qc:              qc,
+		seq:             s.nextConnSeq,
+		ip:              ip,
+		out:             make(chan outReq, controlQueueSize),
+		writerDone:      make(chan struct{}),
+		dgramDone:       make(chan struct{}),
+		acceptDone:      make(chan struct{}),
+		hostNets:        make(map[protocol.NetworkID]*network),
+		relayStreams:    make(map[*relayStream]struct{}),
+		requesterRoutes: make(map[requesterFlowKey]*route),
+		ownerRoutes:     make(map[uint32]*route),
+		nextRouteID:     randomRouteStart(),
+		ctrlBucket:      newTokenBucket(ctrlRate, ctrlRate),
+		openBucket:      newTokenBucket(openRate, openRate),
+		dgramBucket:     newTokenBucket(dgramRate, dgramRate),
 	}
 	s.conns[c] = struct{}{}
 	c.authTimer = time.AfterFunc(s.authTimeout, func() { s.onAuthTimeout(c) })
@@ -407,8 +411,9 @@ func (s *Server) reaperTick() {
 	s.mu.Unlock()
 }
 
-// Shutdown 优雅停机：停止接受新连接，向已认证会话发送 EVENT_GOING_AWAY 后以 ConnErrGoingAway
-// 关闭，落盘 state_file，并等待连接处理协程退出或 ctx 到期。可重复调用。
+// Shutdown 优雅停机：停止接受新连接，先落盘，向已认证会话发送 EVENT_GOING_AWAY 后以
+// ConnErrGoingAway 关闭，并等待连接处理协程退出或 ctx 到期。可重复调用。
+// 停机不会删除网络/成员/隧道：状态已落盘，重启后由房主 NETWORK_OPEN、成员 MEMBER_RESUME 恢复在线。
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.closeOnce.Do(func() {
 		if ctx == nil {
@@ -425,14 +430,14 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		// 2. 标记停机并落盘（此时所有会话状态仍然完整）。
 		s.mu.Lock()
 		s.shuttingDown = true
-		s.persistLocked()
+		_ = s.persistLocked()
 		conns := make([]*conn, 0, len(s.conns))
 		for c := range s.conns {
 			conns = append(conns, c)
 		}
 		authed := make([]bool, len(conns))
 		for i, c := range conns {
-			authed[i] = c.authenticated && c.role != ""
+			authed[i] = c.authenticated && c.kind != sessNone
 		}
 		s.mu.Unlock()
 
@@ -514,7 +519,7 @@ func randomRouteStart() uint32 {
 	return 1
 }
 
-// encodeEvent 把一个事件载荷编码为控制流事件帧。
+// encodeEvent 把一个事件载荷编码为控制流事件帧（硬上限 MaxControlPayload）。
 func encodeEvent(t protocol.MessageType, payload any) (protocol.Frame, error) {
 	b, err := json.Marshal(payload)
 	if err != nil {
@@ -524,6 +529,18 @@ func encodeEvent(t protocol.MessageType, payload any) (protocol.Frame, error) {
 		return protocol.Frame{}, protocol.ErrFrameTooLarge
 	}
 	return protocol.Frame{Type: t, Payload: b}, nil
+}
+
+// encodeEventFor 编码事件并确保不超过本服务端通告的 max_control_payload。
+func (s *Server) encodeEventFor(t protocol.MessageType, payload any) (protocol.Frame, error) {
+	f, err := encodeEvent(t, payload)
+	if err != nil {
+		return protocol.Frame{}, err
+	}
+	if len(f.Payload) > s.limits.MaxControlPayload {
+		return protocol.Frame{}, protocol.ErrFrameTooLarge
+	}
+	return f, nil
 }
 
 // readFileLimited 读取小文件（证书/私钥），限制大小避免异常输入耗尽内存。

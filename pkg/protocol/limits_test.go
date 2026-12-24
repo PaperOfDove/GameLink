@@ -8,110 +8,116 @@ import (
 
 func TestDefaultLimits(t *testing.T) {
 	d := DefaultLimits()
+	if d.MaxNetworks != 16 || d.MaxTunnelsPerNetwork != 32 || d.MaxMembersPerNetwork != 32 {
+		t.Fatalf("default network/tunnel/member limits changed: %+v", d)
+	}
+	if d.MaxRelayStreamsPerConn != 128 || d.MaxRelayStreamsPerOwner != 1024 {
+		t.Fatalf("default relay stream limits wrong: %+v", d)
+	}
+	if d.MaxUDPFlowsPerConn != 64 || d.MaxUDPRoutesPerOwner != 2048 {
+		t.Fatalf("default udp limits wrong: %+v", d)
+	}
+	if d.MaxControlPayload != 128<<10 || MaxControlPayload != 1<<20 {
+		t.Fatalf("control payload limits wrong: default=%d hard=%d", d.MaxControlPayload, MaxControlPayload)
+	}
+	if d.MaxDatagramSize != MaxRelayDatagramSize || d.UDPFlowIdleSeconds != 60 {
+		t.Fatalf("default frame/datagram limits wrong: %+v", d)
+	}
 	if err := d.Validate(); err != nil {
-		t.Fatalf("DefaultLimits().Validate() = %v", err)
+		t.Fatalf("DefaultLimits must validate: %v", err)
 	}
-	norm, err := d.Normalize()
-	if err != nil || norm != d {
-		t.Fatalf("Normalize(DefaultLimits()) = %+v, %v", norm, err)
+	if PlayerTunnelQuota != 2 {
+		t.Fatalf("PlayerTunnelQuota = %d, want 2", PlayerTunnelQuota)
 	}
-	if d.MaxControlPayload != MaxControlPayload {
-		t.Errorf("default MaxControlPayload = %d, want %d", d.MaxControlPayload, MaxControlPayload)
-	}
-	if d.MaxDatagramSize != MaxRelayDatagramSize {
-		t.Errorf("default MaxDatagramSize = %d, want %d", d.MaxDatagramSize, MaxRelayDatagramSize)
+	// JSON 字段名是新协议的一部分（v2 使用 network/owner 命名）。
+	raw, _ := json.Marshal(d)
+	for _, key := range []string{
+		"max_networks", "max_tunnels_per_network", "max_members_per_network",
+		"max_relay_streams_per_conn", "max_relay_streams_per_owner",
+		"max_udp_flows_per_conn", "max_udp_routes_per_owner",
+		"max_control_payload", "max_datagram_size", "udp_flow_idle_seconds",
+	} {
+		if !strings.Contains(string(raw), `"`+key+`"`) {
+			t.Errorf("Limits JSON missing field %q: %s", key, raw)
+		}
 	}
 }
 
 func TestLimitsNormalize(t *testing.T) {
-	// 零值完整填充默认值。
-	norm, err := (Limits{}).Normalize()
+	partial := Limits{MaxNetworks: 3, MaxMembersPerNetwork: 5, MaxTunnelsPerNetwork: 7}
+	norm, err := partial.Normalize()
 	if err != nil {
-		t.Fatalf("zero Normalize error: %v", err)
+		t.Fatalf("Normalize partial: %v", err)
 	}
-	if norm != DefaultLimits() {
-		t.Errorf("zero Normalize = %+v, want defaults", norm)
+	d := DefaultLimits()
+	if norm.MaxNetworks != 3 || norm.MaxMembersPerNetwork != 5 || norm.MaxTunnelsPerNetwork != 7 {
+		t.Fatalf("explicit fields overwritten: %+v", norm)
 	}
-	// 部分字段显式设置、其余补默认。
-	partial := Limits{MaxRooms: 3, MaxMembersPerRoom: 5}
-	norm, err = partial.Normalize()
-	if err != nil {
-		t.Fatal(err)
+	if norm.MaxRelayStreamsPerConn != d.MaxRelayStreamsPerConn ||
+		norm.MaxRelayStreamsPerOwner != d.MaxRelayStreamsPerOwner ||
+		norm.MaxUDPFlowsPerConn != d.MaxUDPFlowsPerConn ||
+		norm.MaxUDPRoutesPerOwner != d.MaxUDPRoutesPerOwner ||
+		norm.MaxControlPayload != d.MaxControlPayload ||
+		norm.MaxDatagramSize != d.MaxDatagramSize ||
+		norm.UDPFlowIdleSeconds != d.UDPFlowIdleSeconds {
+		t.Fatalf("zero fields not defaulted: %+v", norm)
 	}
-	if norm.MaxRooms != 3 || norm.MaxMembersPerRoom != 5 || norm.MaxServicesPerRoom != DefaultLimits().MaxServicesPerRoom {
-		t.Errorf("partial Normalize wrong: %+v", norm)
-	}
-	// 负值报错。
-	neg := DefaultLimits()
-	neg.MaxRooms = -1
+	neg := Limits{MaxNetworks: -1}
 	if _, err := neg.Normalize(); err == nil {
-		t.Errorf("negative max_rooms should fail")
+		t.Fatalf("negative MaxNetworks accepted")
 	}
-	// 超过硬上限报错。
-	for _, mutate := range []func(*Limits){
-		func(l *Limits) { l.MaxRooms = HardMaxRooms + 1 },
-		func(l *Limits) { l.MaxServicesPerRoom = HardMaxServicesPerRoom + 1 },
-		func(l *Limits) { l.MaxMembersPerRoom = HardMaxMembersPerRoom + 1 },
+	zero := Limits{}
+	if _, err := zero.Normalize(); err != nil {
+		t.Fatalf("zero Limits should normalize to defaults: %v", err)
+	}
+}
+
+func TestLimitsValidateHardBounds(t *testing.T) {
+	mut := []func(*Limits){
+		func(l *Limits) { l.MaxNetworks = 0 },
+		func(l *Limits) { l.MaxNetworks = HardMaxNetworks + 1 },
+		func(l *Limits) { l.MaxTunnelsPerNetwork = 0 },
+		func(l *Limits) { l.MaxTunnelsPerNetwork = HardMaxTunnelsPerNetwork + 1 },
+		func(l *Limits) { l.MaxMembersPerNetwork = 0 },
+		func(l *Limits) { l.MaxMembersPerNetwork = HardMaxMembersPerNetwork + 1 },
+		func(l *Limits) { l.MaxRelayStreamsPerConn = 0 },
 		func(l *Limits) { l.MaxRelayStreamsPerConn = HardMaxRelayStreamsPerConn + 1 },
-		func(l *Limits) { l.MaxRelayStreamsPerHost = HardMaxRelayStreamsPerHost + 1 },
+		func(l *Limits) { l.MaxRelayStreamsPerOwner = 0 },
+		func(l *Limits) { l.MaxRelayStreamsPerOwner = HardMaxRelayStreamsPerOwner + 1 },
+		func(l *Limits) { l.MaxUDPFlowsPerConn = 0 },
 		func(l *Limits) { l.MaxUDPFlowsPerConn = HardMaxUDPFlowsPerConn + 1 },
-		func(l *Limits) { l.MaxUDPRoutesPerHost = HardMaxUDPRoutesPerHost + 1 },
+		func(l *Limits) { l.MaxUDPRoutesPerOwner = 0 },
+		func(l *Limits) { l.MaxUDPRoutesPerOwner = HardMaxUDPRoutesPerOwner + 1 },
+		func(l *Limits) { l.MaxControlPayload = 65535 },
 		func(l *Limits) { l.MaxControlPayload = HardMaxControlPayload + 1 },
-		func(l *Limits) { l.MaxControlPayload = 512 },
-		func(l *Limits) { l.MaxDatagramSize = 1201 },
-		func(l *Limits) { l.MaxDatagramSize = 500 },
-		func(l *Limits) { l.UDPFlowIdleSeconds = 601 },
-		func(l *Limits) { l.UDPFlowIdleSeconds = 4 },
-	} {
+		func(l *Limits) { l.MaxDatagramSize = HardMinDatagramSize - 1 },
+		func(l *Limits) { l.MaxDatagramSize = HardMaxDatagramSize + 1 },
+		func(l *Limits) { l.UDPFlowIdleSeconds = HardMinUDPFlowIdleSeconds - 1 },
+		func(l *Limits) { l.UDPFlowIdleSeconds = HardMaxUDPFlowIdleSeconds + 1 },
+	}
+	for i, m := range mut {
 		l := DefaultLimits()
-		mutate(&l)
-		if _, err := l.Normalize(); err == nil {
-			t.Errorf("Normalize(%+v) should fail", l)
-		}
+		m(&l)
 		if err := l.Validate(); err == nil {
-			t.Errorf("Validate(%+v) should fail", l)
+			t.Errorf("case %d: out-of-range limits accepted: %+v", i, l)
 		}
 	}
 }
 
-func TestLimitsValidateRejectsZero(t *testing.T) {
-	if err := (Limits{}).Validate(); err == nil {
-		t.Fatalf("zero Limits.Validate() should fail (zero is not default)")
+func TestLimitsAtHardBoundsValidate(t *testing.T) {
+	l := Limits{
+		MaxNetworks:             HardMaxNetworks,
+		MaxTunnelsPerNetwork:    HardMaxTunnelsPerNetwork,
+		MaxMembersPerNetwork:    HardMaxMembersPerNetwork,
+		MaxRelayStreamsPerConn:  HardMaxRelayStreamsPerConn,
+		MaxRelayStreamsPerOwner: HardMaxRelayStreamsPerOwner,
+		MaxUDPFlowsPerConn:      HardMaxUDPFlowsPerConn,
+		MaxUDPRoutesPerOwner:    HardMaxUDPRoutesPerOwner,
+		MaxControlPayload:       HardMaxControlPayload,
+		MaxDatagramSize:         HardMaxDatagramSize,
+		UDPFlowIdleSeconds:      HardMaxUDPFlowIdleSeconds,
 	}
-	// 边界值合法。
-	boundary := Limits{
-		MaxRooms:               HardMaxRooms,
-		MaxServicesPerRoom:     HardMaxServicesPerRoom,
-		MaxMembersPerRoom:      HardMaxMembersPerRoom,
-		MaxRelayStreamsPerConn: HardMaxRelayStreamsPerConn,
-		MaxRelayStreamsPerHost: HardMaxRelayStreamsPerHost,
-		MaxUDPFlowsPerConn:     HardMaxUDPFlowsPerConn,
-		MaxUDPRoutesPerHost:    HardMaxUDPRoutesPerHost,
-		MaxControlPayload:      HardMaxControlPayload,
-		MaxDatagramSize:        HardMaxDatagramSize,
-		UDPFlowIdleSeconds:     HardMaxUDPFlowIdleSeconds,
-	}
-	if err := boundary.Validate(); err != nil {
-		t.Errorf("boundary limits rejected: %v", err)
-	}
-}
-
-func TestLimitsJSON(t *testing.T) {
-	raw, err := json.Marshal(DefaultLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{
-		"max_rooms", "max_services_per_room", "max_members_per_room", "max_relay_streams_per_conn",
-		"max_relay_streams_per_host", "max_udp_flows_per_conn", "max_udp_routes_per_host",
-		"max_control_payload", "max_datagram_size", "udp_flow_idle_seconds",
-	} {
-		if !strings.Contains(string(raw), `"`+key+`":`) {
-			t.Errorf("Limits JSON missing %q: %s", key, raw)
-		}
-	}
-	var back Limits
-	if err := json.Unmarshal(raw, &back); err != nil || back != DefaultLimits() {
-		t.Errorf("Limits JSON round trip failed: %+v %v", back, err)
+	if err := l.Validate(); err != nil {
+		t.Fatalf("hard upper bounds must validate: %v", err)
 	}
 }

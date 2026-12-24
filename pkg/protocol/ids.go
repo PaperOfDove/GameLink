@@ -43,7 +43,7 @@ func isZeroBytes(b []byte) bool {
 	return v == 0
 }
 
-// NetworkID 是 128 位网络（房间）标识，由房主客户端随机生成。文本形式为 32 位小写 hex。
+// NetworkID 是 128 位持久化网络标识，由房主客户端随机生成。文本形式为 32 位小写 hex。
 type NetworkID [16]byte
 
 // NewNetworkID 生成随机网络标识。
@@ -67,7 +67,7 @@ func (id *NetworkID) UnmarshalText(text []byte) error {
 	return decodeHexExact("network_id", string(text), id[:])
 }
 
-// MemberID 是 128 位成员标识，由服务端在成员首次加入时分配。
+// MemberID 是 128 位成员身份标识，由服务端在成员首次成功加入时分配（网络内唯一、终身不变）。
 type MemberID [16]byte
 
 // NewMemberID 生成随机成员标识（服务端使用）。
@@ -91,17 +91,43 @@ func (id *MemberID) UnmarshalText(text []byte) error {
 	return decodeHexExact("member_id", string(text), id[:])
 }
 
-// ServiceID 是 64 位服务标识，由房主客户端随机生成，在房间内唯一。
+// InviteID 是 128 位邀请记录标识，由服务端在每次 INVITE_CREATE 时分配（网络内唯一）。
+// 用于 INVITE_REVOKE 定位记录；与邀请密钥/密钥哈希无关，可安全作为元数据下发。
+type InviteID [16]byte
+
+// NewInviteID 生成随机邀请记录标识（服务端使用）。
+func NewInviteID() (InviteID, error) {
+	var id InviteID
+	err := randFill(id[:])
+	return id, err
+}
+
+// ParseInviteID 解析 32 位十六进制邀请记录标识。
+func ParseInviteID(s string) (InviteID, error) {
+	var id InviteID
+	err := decodeHexExact("invite_id", s, id[:])
+	return id, err
+}
+
+func (id InviteID) String() string               { return encodeHex(id[:]) }
+func (id InviteID) IsZero() bool                 { return id == InviteID{} }
+func (id InviteID) MarshalText() ([]byte, error) { return []byte(id.String()), nil }
+func (id *InviteID) UnmarshalText(text []byte) error {
+	return decodeHexExact("invite_id", string(text), id[:])
+}
+
+// ServiceID 是 64 位隧道（服务）标识，由所有者客户端随机生成，在网络内唯一。
+// 控制面称“隧道”，中继前导帧/UDP 头沿用 service_id 字段名。
 type ServiceID [8]byte
 
-// NewServiceID 生成随机服务标识。
+// NewServiceID 生成随机隧道（服务）标识。
 func NewServiceID() (ServiceID, error) {
 	var id ServiceID
 	err := randFill(id[:])
 	return id, err
 }
 
-// ParseServiceID 解析 16 位十六进制服务标识。
+// ParseServiceID 解析 16 位十六进制隧道（服务）标识。
 func ParseServiceID(s string) (ServiceID, error) {
 	var id ServiceID
 	err := decodeHexExact("service_id", s, id[:])
@@ -138,7 +164,32 @@ func (fp *Fingerprint) UnmarshalText(text []byte) error {
 	return decodeHexExact("cert_fingerprint", string(text), fp[:])
 }
 
-// InviteKey 是 256 位随机邀请密钥，由房主客户端生成；明文只出现在邀请码与房主密钥存储中。
+// DeviceFingerprintHash 是客户端按协议域分离公式对稳定设备标识计算得到的 SHA-256 哈希（32 字节）。
+// 文本形式为 64 位小写 hex。原始设备标识绝不离开客户端；服务端只保存/比较该哈希，
+// 用于同网络唯一绑定与永久拉黑。服务端无法验证硬件真实性（见协议安全边界）。
+type DeviceFingerprintHash [32]byte
+
+// ParseDeviceFingerprintHash 解析 64 位十六进制设备指纹哈希。
+func ParseDeviceFingerprintHash(s string) (DeviceFingerprintHash, error) {
+	var h DeviceFingerprintHash
+	err := decodeHexExact("fingerprint_hash", s, h[:])
+	return h, err
+}
+
+// Equal 以常量时间比较两个设备指纹哈希。
+func (h DeviceFingerprintHash) Equal(other DeviceFingerprintHash) bool {
+	return subtle.ConstantTimeCompare(h[:], other[:]) == 1
+}
+
+func (h DeviceFingerprintHash) String() string               { return encodeHex(h[:]) }
+func (h DeviceFingerprintHash) IsZero() bool                 { return h == DeviceFingerprintHash{} }
+func (h DeviceFingerprintHash) MarshalText() ([]byte, error) { return []byte(h.String()), nil }
+func (h *DeviceFingerprintHash) UnmarshalText(text []byte) error {
+	return decodeHexExact("fingerprint_hash", string(text), h[:])
+}
+
+// InviteKey 是 256 位随机邀请密钥，由发出邀请的客户端（房主/管理员/玩家各自）本地生成；
+// 明文只出现在邀请码与创建者本地密钥存储中，服务端永远不接触明文。
 type InviteKey [32]byte
 
 // NewInviteKey 生成随机邀请密钥。
@@ -155,7 +206,7 @@ func ParseInviteKey(s string) (InviteKey, error) {
 	return k, err
 }
 
-// Hash 返回发送给服务端登记/比对的域分离哈希：SHA-256("gamelink/v1/invite-key" || key)。
+// Hash 返回发送给服务端登记/比对的域分离哈希：SHA-256("gamelink/v2/invite-key" || key)。
 // 服务端只保存该哈希，不接触邀请密钥明文。
 func (k InviteKey) Hash() InviteKeyHash {
 	h := sha256.New()
@@ -263,9 +314,9 @@ func GenerateDeviceSeed() (DeviceSeed, error) {
 
 // ParseDeviceSeed 解析 64 位十六进制设备种子。
 func ParseDeviceSeed(s string) (DeviceSeed, error) {
-	var seed DeviceSeed
-	err := decodeHexExact("device_seed", s, seed[:])
-	return seed, err
+	var s2 DeviceSeed
+	err := decodeHexExact("device_seed", s, s2[:])
+	return s2, err
 }
 
 func (s DeviceSeed) String() string               { return encodeHex(s[:]) }

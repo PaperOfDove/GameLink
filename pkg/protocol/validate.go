@@ -8,10 +8,10 @@ import (
 	"unicode/utf8"
 )
 
-// ErrInvalidService 表示服务声明校验失败。
-var ErrInvalidService = errors.New("protocol: invalid service")
+// ErrInvalidTunnel 表示隧道声明/参数校验失败。
+var ErrInvalidTunnel = errors.New("protocol: invalid tunnel")
 
-// ValidName 校验房间名/服务名/设备名：
+// ValidName 校验网络名/隧道名/设备名：
 // 非空、合法 UTF-8、不超过 MaxNameBytes 字节、无首尾空白、不含控制字符。
 func ValidName(s string) bool {
 	if s == "" || len(s) > MaxNameBytes || !utf8.ValidString(s) {
@@ -34,22 +34,28 @@ func ValidProtocol(p string) bool { return p == ProtocolTCP || p == ProtocolUDP 
 // ValidPort 报告端口是否在 1..65535。
 func ValidPort(p int) bool { return p >= 1 && p <= 65535 }
 
-// Validate 校验服务声明：ServiceID 非零、名称合法、协议为 tcp/udp、两个端口均在 1..65535。
-func (s Service) Validate() error {
-	if s.ServiceID.IsZero() {
-		return fmt.Errorf("%w: service_id is zero", ErrInvalidService)
+// ValidateTunnelParams 校验隧道的可编辑参数：ServiceID 非零、名称合法、协议为 tcp/udp、
+// local_port 与 external_port 均在 1..65535。失败时返回包装 ErrInvalidTunnel 的错误。
+func ValidateTunnelParams(serviceID ServiceID, name, protocol string, localPort, externalPort int) error {
+	if serviceID.IsZero() {
+		return fmt.Errorf("%w: service_id is zero", ErrInvalidTunnel)
 	}
-	if !ValidName(s.Name) {
-		return fmt.Errorf("%w: invalid service name", ErrInvalidService)
+	if !ValidName(name) {
+		return fmt.Errorf("%w: invalid tunnel name", ErrInvalidTunnel)
 	}
-	if !ValidProtocol(s.Protocol) {
-		return fmt.Errorf("%w: protocol must be %q or %q", ErrInvalidService, ProtocolTCP, ProtocolUDP)
+	if !ValidProtocol(protocol) {
+		return fmt.Errorf("%w: protocol must be %q or %q", ErrInvalidTunnel, ProtocolTCP, ProtocolUDP)
 	}
-	if !ValidPort(s.LocalPort) {
-		return fmt.Errorf("%w: local_port %d out of range", ErrInvalidService, s.LocalPort)
+	if !ValidPort(localPort) {
+		return fmt.Errorf("%w: local_port %d out of range", ErrInvalidTunnel, localPort)
 	}
-	if !ValidPort(s.ExternalPort) {
-		return fmt.Errorf("%w: external_port %d out of range", ErrInvalidService, s.ExternalPort)
+	if !ValidPort(externalPort) {
+		return fmt.Errorf("%w: external_port %d out of range", ErrInvalidTunnel, externalPort)
 	}
 	return nil
+}
+
+// ValidateParams 校验隧道的可编辑参数（身份、所有权、状态字段不在此校验）。
+func (t Tunnel) ValidateParams() error {
+	return ValidateTunnelParams(t.ServiceID, t.Name, t.Protocol, t.LocalPort, t.ExternalPort)
 }

@@ -1,277 +1,251 @@
-# Game Link（鸽链）· Windows 桌面客户端
+# Game Link（鸽链）· Windows 桌面客户端（v0.2.0 / gamelink/2）
 
-> 目录：`desktop/`（独立 Go module `github.com/game-link/game-link/desktop`，通过 `replace` 引用仓库根模块的 `client`、`pkg/*`）  
-> 状态：**t5 `desktop-integration` 完成** —— Wails v2 桌面外壳已接入真实客户端核心（`client.Manager`），移除 Go Mock 后端；敏感凭据由 Windows DPAPI 加密保存；产出真实模式单 exe `dist/GameLink.exe`。
-> 当前版本：**v0.1.1** —— 桌面端产品版本由 0.1.0 升级到 0.1.1（PE 版本资源 `0.1.1` / 固定版本 `0.1.1.0`、`about.version`、前端包版本同步；`ProductName` 不变），并重建单 exe。历史 v0.1.0 的产物哈希仍在下表保留说明。
+Wails v2 + React 19 的 Windows 桌面客户端。v0.2.0 按已冻结的 gamelink/2 协议重做了界面数据契约与交互：
+持久化网络、四级角色（JSON 整数 1..4：房主 / 管理员 / 玩家 / 访客）、每成员独立邀请码、设备指纹绑定、
+多所有者隧道、昵称 + 只读设备名双层显示、Windows 原生托盘与关闭偏好。
 
-| 界面设计预览（浏览器 TS Mock，非真实运行截图） | |
-| --- | --- |
-| ![网络与隧道概览](screenshots/mock-preview/01-networks-overview.png) | ![邀请码与成员](screenshots/mock-preview/02-invite-and-members.png) |
-| ![运行日志](screenshots/mock-preview/03-logs.png) | ![设置与服务器指纹状态](screenshots/mock-preview/04-settings.png) |
-| ![确认服务器指纹（TOFU）](screenshots/mock-preview/06-fingerprint-confirm.png) | ![关于](screenshots/mock-preview/05-about.png) |
+> **t5 集成状态（0.2.0 发布候选）**：`live_backend.go` 已接入真实客户端核心 `client.Manager` v2
+> （`gamelink/2`，与 `cmd/gamelink-server` v2 真实进程联调通过）。桌面端不再包含“尚未接入”占位或 Mock 后端：
+> 生产构建的 `frontend/dist` 经 `__GAMELINK_ALLOW_MOCK__=false` 编译期裁剪 TS Mock 与演示种子数据，exe 内嵌资源中
+> 不含演示数据/演示存储键；所有网络、角色、邀请、隧道、中继、托盘批量开关、关闭退出均走真实核心。
 
-> **关于截图**：`screenshots/mock-preview/` 是界面设计阶段的浏览器预览图（在浏览器中自动回退到前端 TS Mock 适配器，故带「演示模式」字样与虚构示例数据）。真实 exe 运行时使用 Go `LiveBackend` + 真实 `client.Manager`，**不带演示横幅与重置演示数据入口**。  
-> **真实桌面窗口未完成自动化启动验证**：委派会话的 CUA 应用审批不可用（`APP_APPROVAL_UNAVAILABLE`），root 侧对 exe 的 CUA 读取亦超时（`APP_ACCESS_TIMED_OUT`）；通过 shell 启动未签名 exe 会触发 Windows SmartScreen，按安全规则未绕过。真实核心的验证证据见下文「测试与验证」。
+## 1. v0.2.0 功能一览
 
----
+### 1.1 昵称 / 设备名双层显示
+- **全局昵称**（设置 → 个人资料）：`trim` 首尾空白、显示宽度最多 **16 列**（中文/全角/emoji 每字 2 列、ASCII 每字 1 列；
+  组合记号/ZWJ 簇/肤色修饰符/VS16/国旗按协议规则计宽）、UTF-8 ≤ 128 字节、允许重名、**可清空**。
+  前端 `src/lib/nickname.ts` 预检与 `pkg/protocol/nickname.go` 对齐；真实模式最终由 `client.Manager.SetNickname` 校验
+  （非法 → `INVALID_NICKNAME` 中文提示，不修改旧值）并同步到所有在线网络身份（离线网络重连时自动补齐）。
+- **设备名**由客户端核心自动提供（`Manager.DeviceName()`：Windows 计算机名，失败回退 `Windows-PC-xxxx`），界面**只读展示**。
+- **展示规则**：任何成员 / 隧道所有者 / 邀请创建者 / 房主自身 —— 有昵称：主显示昵称，下方小字显示只读设备名；
+  无昵称：仅主显示设备名。`Identity` 组件统一实现；`primaryName()` 用于 toast / 确认弹窗 / 无障碍名称。
 
-## 1. 真实模式功能
+### 1.2 角色与成员管理
+- 角色徽标：房主 / 管理员 / 玩家 / 访客；成员列表房主置顶，其余按加入时间排列；显示在线/离线、加入时间、最近在线。
+- 权限与 `pkg/protocol/roles.go` 一一对应（`src/lib/permissions.ts` 预检；`client.Manager` 预检 + 服务端最终强制）：
+  - **房主**：可把任意非房主成员改为 管理员 / 玩家 / 访客（不提供“房主”选项）；可移出任意成员。
+  - **管理员**：仅可对当前为玩家/访客的成员在 **玩家 ↔ 访客** 间切换；可移出玩家/访客；
+    对管理员（含自己）/房主**不渲染任何角色选择或移出按钮**；选项里绝不出现“管理员”。
+  - **玩家 / 访客**：成员页只读，无下拉框与移出入口；越权调用返回中文错误（集成测试覆盖）。
+- 角色变更确认弹窗说明后果：其当前有效邀请码立即失效；降为玩家按配额重算（仅最新 2 条有效，其余配额禁用离线）；
+  降为访客全部隧道转“访客保留”（强制停用、仅可删除）；访客升玩家不自动恢复启用；升管理员的能力与限制。
+  角色变更实时经快照/事件生效（`EVENT_NETWORK_STATE` → `EventNetwork/EventStatus` → 状态轮询与桌面事件刷新）。
+- 移出确认弹窗逐条说明：**永久拉黑设备指纹**、**删除其全部隧道**、作废其作为邀请者的所有有效邀请码、立即断开连接、不可撤销。
+  被踢客户端收到 `EventKicked`/关闭码 `KICKED`：进入终态、清除本地身份/种子/邀请明文/隧道登记并停止重连，界面 toast + 日志提示；
+  之后用新邀请码再加入 → `DEVICE_BANNED`（中文提示，本地不建档案）。
+- 指纹变化（`FINGERPRINT_CHANGED`）等终态由客户端核心持久化：主界面网络卡片显示“异常 + 原因”，托盘/标题行为不自动重连；
+  事件循环写错误日志并 toast 提示。
 
-侧边栏：**网络 / 隧道、日志、设置、关于**。真实模式下 `Bootstrap.mode = "live"`，界面自动隐藏所有演示模式横幅、演示邀请与「重置演示数据」。
+### 1.3 邀请码
+- 每身份一张 active 邀请码：可创建/更换（自动替换旧码）/撤销/复制明文；明文（完整 `GLI2-…`）只在本机由客户端核心生成并展示给自己。
+- **房主 / 管理员**：可选 `1 日(86400) / 3 日(259200) / 7 日(604800) / 长期(0)`。
+- **玩家**：固定 **10 分钟（600 秒）**，界面**没有任何时长选择控件**，只提供生成 / 更换 / 撤销；核心对其它时长返回 `INVITE_TTL_INVALID`。
+- **访客**：无邀请入口（仅能看到自己的历史记录，通常为空）。
+- 邀请记录表：创建者（按创建者当前资料双层显示 + 创建时角色）、创建时间、过期时间、时长、状态（有效 / 已替换 / 已撤销 / 已过期 / 已失效 + 原因），
+  仅对派生后仍为 `active` 且在可撤销范围内的记录提供撤销；过期状态由核心按服务端时间偏移派生。
+- 可见范围：房主全部；管理员 = 自己 + 当前玩家/访客成员创建的记录（看不到房主/其他管理员/已离开成员）；玩家/访客仅自己创建的记录。
+- 导入 `GLI2-…`：旧版 `GLI1-…` → `INVITE_VERSION_UNSUPPORTED`（提示不兼容需新码）；格式/校验失败 → 中文错误不建档案；加入一律为访客。
 
-### 1.1 网络 / 隧道
-- 首次启动为空状态：概览为 0，主区域引导「创建网络 / 导入邀请码」；无服务器时创建网络弹窗引导前往设置添加中继服务器。
-- 网络卡片：名称、房主/成员标签、服务器地址与备注、状态胶囊（运行中 / 已停止 / 连接中 / 重连中 / 异常）、状态开关。
-- **房主网络**：
-  - 端口映射列表（协议 TCP/UDP、`本地 127.0.0.1:端口 → 对外 :端口`）；**添加服务**（校验与核心一致：名称 1–96 字节、端口 1–65535、`(协议, 对外端口)` 唯一、32 条上限）；**删除映射**确认。在线时核心立即下发；离线时保存在本机、上线后由核心对账同步。
-  - 邀请成员面板：有效期 **1 日 / 3 日 / 7 日 / 长期**、到期时间与剩余时长、版本号（`第 N 版`，由桌面端记录并持久化）、完整邀请码、**复制邀请码**、**更换**。切换有效期或更换都会弹出确认框，确认后调用 `client.Manager.GenerateInvite(networkID, ttl)` 生成**新密钥 + 新有效期**，旧邀请码立即失效。**网络未在线时（已停止/重连中）有效期选项与「更换」被禁用并说明原因，仍可复制当前邀请码**（核心要求在线才能向服务端登记新邀请码）。
-  - 成员列表：设备名、在线/离线、加入时间、上次在线时间、成员短 ID、**移出**（确认框写明只吊销该设备、不吊销邀请码；核心同时返回 `KickNotice` 写入日志）。
-- **成员网络**：
-  - 连接地址面板：每个服务展示 `回环地址:对外端口`（如 `127.77.10.3:7777`，可点击复制）。核心导入后即绑定回环监听；界面 1.5 秒轮询自动获取最新服务与监听状态。
-  - **房主离线**：成员网络仍在线时状态胶囊变为琥珀色「房主离线」，面板提示等待房主重新上线。
-  - 部分回环端口监听失败：面板内告警并写入日志（核心后台每秒重试）。
-  - 停止网络：核心停止本地监听与重连，面板提示回环转发暂停。
-- 状态开关：开启调用 `StartNetwork` 并最多等待 8 秒进入在线（若仍在连接/重连则返回当前状态，提示「已开启…正在连接中继服务器…」，之后由轮询更新）；终态错误会 Toast 并刷新卡片为「异常」。关闭调用 `StopNetwork`。操作后立即刷新，真实模式下另每 1.5 秒轮询 `GetBootstrap`（窗口重新聚焦时立即刷新），成员上下线、重连与日志会自动出现。
+### 1.4 隧道
+- 所有者显示：昵称 + 只读设备名、角色徽标、`我创建` 标记；状态标签：在线 / 管理员锁定 / 房主锁定 / 配额禁用 / 访客保留 / 所有者停用 / 所有者离线，
+  并注明锁定者（“由房主锁定”/“由管理员「阿哲」锁定”）。
+- 配额与上限提示：`网络隧道总上限 N / 32 条`、`玩家配额：每人最多 2 条`（玩家额外显示“你当前自有 N / 2 条”）；满额时添加按钮置灰并提示原因。
+- 操作按权限严格区分（`tunnelActions()` 预检 + 核心/服务端强制）：
+  - 所有者（房主/管理员/玩家）：编辑参数、启用/停用、删除自己的；**访客保留**时仅可删除（无开关/编辑/锁定）。
+  - 被锁定或配额禁用的自有隧道：开关在停用一侧仍可用，启用一侧禁用并显示原因；核心返回 `TUNNEL_LOCKED`/`QUOTA_EXCEEDED`/`TUNNEL_RETAINED` 中文提示，前端不会绕过。
+  - 管理员：对玩家隧道可 锁定（admin 级）/解锁 admin 锁/删除；**没有参数编辑与启停入口**；管理员/房主隧道完全只读。
+  - 房主：对管理员/玩家隧道可锁定（host 级；已有 admin 锁可“升级为房主锁定”）/解锁任意级别/删除；访客保留隧道仅删除；房主隧道只读。
+- 创建/编辑表单预检：名称、协议、端口 1–65535、同网络内 `(协议, 对外端口)` 唯一（TCP 与 UDP 可共用）、网络总上限、玩家 2 条配额；
+  核心返回的端口冲突/配额/锁定错误以中文直接展示。锁/配额/访客保留状态始终以快照为准。
+- 房主可永久删除网络（`DeleteHostNetwork` → `NETWORK_DELETE`；确认弹窗说明后果）；断开网络连接（`SetNetworkEnabled=false` → `StopNetwork`）只是离线，
+  不删除远端网络；成员离线/房主离线只令对应隧道离线，成员自有隧道在房主离线时继续可用。
 
-### 1.2 中继服务器、建房密钥与 TOFU 指纹（设置页）
-- **添加服务器**：地址（规范化、默认端口 443、IPv6 方括号）、备注名（可选）、建房密钥（`glhost_` + 52 位 z-base-32，拒绝非法字符/长度/全零）。后端调用 `client.AddHostServer`，密钥经 **Windows DPAPI** 进入 `secrets.dat`；界面/日志/快照只显示核心返回的掩码（`glhost_••••<末 4 位>`）。
-- **编辑服务器**：可改备注（`RenameHostServer`）、更换建房密钥（`AddHostServer` 更新）；未被任何房主网络引用时可改地址（`ChangeHostServerAddress`：已固定指纹随档案迁移，未固定的待确认指纹作废）；被引用时核心以 `HOST_IN_USE` 拒绝改址与删除，界面锁定地址并禁用删除。
-- **删除服务器**：仅未引用可删（`RemoveHostServer`，同时清除配置、加密密钥与待确认指纹）。
-- **服务器指纹（TOFU）**：
-  - 三种状态：`已固定指纹 <前缀>`（绿色）、`待确认指纹 <前缀>`（琥珀色，核心内存中已有探测结果）、`尚未固定指纹 · 首次连接前需核对`。
-  - 未固定服务器提供 **验证指纹** 按钮：调用 `ProbeServerFingerprint`（核心 `ProbeHostFingerprint`，仅 TLS 握手、不发送任何帧或凭据）→ 弹出 **确认服务器指纹** 对话框展示完整 32 组十六进制 SHA-256 指纹与核对说明 → 用户点击「确认并固定指纹」后调用 `ConfirmServerFingerprint`（`ConfirmHostFingerprint`）；取消则保留「待确认指纹」状态，再次点击直接打开核对弹窗。
-  - 待确认指纹仅保存在核心内存中，重启后需重新探测；已固定指纹持久化在 `config.json` 中。
-  - **创建网络必须先有已固定指纹**：`CreateNetworkModal` 选中未固定服务器时显示安全提示与「前往设置验证指纹」按钮，提交被内联错误拦截；后端同样拒绝。
-- **本机与启动**：设备名称（下次导入邀请码时作为 `ImportOptions.DeviceName` 上报，首次加入时的设备名写入服务端成员记录）；「启动时自动连接已启用的网络」开关（控制启动时是否调用 `StartEnabled`）；回环映射网段只读 `127.77.0.0/16`。
-- **数据与安全**：凭据存储说明、日志（仅内存、最多 500 条、重启清空）、回环地址、版本。真实模式不显示「重置演示数据」。
+### 1.5 Windows 系统托盘（原生通知区图标，单 exe）
+- 实现：`github.com/energye/systray v1.0.3`（Windows 上为纯 Go syscall 的 Win32 通知区实现，不依赖 cgo / GTK / 额外运行时；
+  随 Wails 单 exe 编译；应用图标内嵌自 `build/windows/icon.ico`）。库按其实现把图标字节按内容哈希缓存到系统临时目录供 `LoadImage` 读取。
+- 左键单击 / 双击图标：恢复主窗口（必要时先取消最小化再显示）。
+- 右键菜单：**显示主窗口** / 动态 **开启所有隧道 / 关闭所有隧道** /（分隔线）/ **退出 Game Link**。
+  - 动态项直接由 `client.Manager.TunnelSwitchState()` 驱动（`TrayMenuState` 供菜单文案/置灰）：只统计已连接且在线网络中的**自有非保留隧道**；
+    任一此类隧道 `enabled==true` → “关闭所有隧道”（被锁定的也允许停用）；否则 “开启所有隧道”，仅对无锁、非配额禁用、非访客保留且角色允许者启用；
+    没有可操作目标（无自有隧道，或全部被锁/配额禁用）→ `CanToggle=false`，菜单项**置灰**。
+  - 点击调用 `client.Manager.ToggleAllTunnels(ctx)`（逐隧道结果）：部分失败如实统计并 toast 错误（`failed` 计数 > 0）；跳过项（`TUNNEL_LOCKED`/`QUOTA_EXCEEDED`/`TUNNEL_RETAINED`/`ALREADY_*`）不伪造成成功；
+    操作后携最新快照经 `gamelink:event` 推送前端刷新。绝不绕过锁/配额/访客保留。
+  - **退出 Game Link**：直接真实退出，不二次确认（状态机置位显式退出 → `runtime.Quit` → `OnBeforeClose` 放行 → `OnShutdown` → `Manager.Close`）。
+- 窗口隐藏到托盘时**不调用任何 Manager 方法**：进程、QUIC 连接、回环监听与中继隧道继续运行。
 
-### 1.3 创建网络、导入邀请码
-- **创建网络**：校验名称 → 服务器必须已固定指纹 → `CreateHostNetwork`（核心分配随机 `network_id` 与唯一 `127.77.x.y`）→ `ConnectNetwork`（最长 25 秒等待在线）→ `GenerateInvite(ttl)` 生成首枚邀请码并保存档位/版次 → 返回网络卡片。任一步失败会回滚（`StopNetwork` + `RemoveNetwork`），不留孤儿档案。
-- **导入邀请码**：`ImportInvite(code, ImportOptions{DeviceName})`。核心按邀请码内指纹固定拨号、生成/复用设备种子并保存到 DPAPI，完成 `MEMBER_JOIN`/`MEMBER_RESUME` 后在 `127.77.x.y` 为每个服务建立 TCP/UDP 回环监听；界面随即展示连接地址。格式/校验和/过期/无效邀请码等错误直接以核心的中文说明内联展示。房主端导入自己的房主网络邀请码会被核心拒绝并提示。成员被踢/房间关闭后重新导入房主更换的新邀请码可恢复（由核心处理，TS Mock 预览的重复规则仅用于界面演示）。
-- 默认网络显示名为核心生成的「网络 xxxxxxxx」。
+### 1.6 关闭主窗口行为与启动偏好
+- 设置 → “关闭主窗口时”：**每次询问（默认） / 最小化到托盘 / 直接退出**；以及“启动时自动连接已启用的网络”（默认开启）。
+  两项桌面壳层偏好与后端无关部分一起原子持久化于数据目录 `desktop.json`（`version`、`closeBehavior`、可选 `autoConnect`；0600；兼容读取旧版 v1 文件）。
+  （全局昵称、设备名、各网络 Enabled 状态由客户端核心管理，不写入 `desktop.json`。）
+- Wails v2 `OnBeforeClose(ctx) (prevent bool)` 钩子实现 X / Alt+F4 / 任务栏关闭拦截（`desktop/shell/close.go` 状态机）：
+  - 每次询问：阻止关闭并向 WebView 发送 `gamelink:event`（`{type:"close-requested"}`）；前端弹出可访问询问框
+    （`role="alertdialog"`、焦点圈闭、Esc = 最小化到托盘、**默认焦点“最小化到托盘”**），按钮“最小化到托盘”“关闭客户端”
+    + 复选框“不再询问，记住我的选择”；未勾选则偏好不变、下次继续询问；勾选则把本次选择保存为偏好并刷新设置页。
+  - 最小化到托盘：`runtime.WindowHide` 并阻止关闭；后台继续运行。
+  - 直接退出 / 关闭客户端 / 托盘退出：先置位显式退出，`OnBeforeClose` 放行 → Wails 销毁窗口并退出 → `OnShutdown` 调 `Manager.Close()`
+    （幂等/并发安全；释放连接、回环监听、本机 TCP/UDP 桥接与 goroutine；绝不发送 `NETWORK_DELETE`）。
+- OS 关机/注销：`shutdown_windows.go` 以隐藏顶层窗口监听 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，置位后 `OnBeforeClose` 一律放行。
+- 任务栏最小化按钮不受影响（仍是普通最小化）。
+- 启动自动连接：`NewManager` 使用 `AutoStart=false`；`App.startup` 在 `AutoConnect=true` 时调用 `Manager.StartEnabled()`
+  （只启动 Enabled 且非终态的网络；被踢/指纹变化/网络删除等终态不会自动重连）；`AutoConnect=false` 时保持 stopped，用户可手动开启网络。
 
-### 1.4 日志
-- 真实模式日志保存在桌面后端内存环形缓冲（最多 500 条，重启清空），不落盘、不上传，不含任何密钥/邀请码明文。
-- 来源：`client.Manager.Subscribe()` 事件循环 + 后端操作记录。覆盖：连接中/在线/重连中/已停止/异常状态迁移、成员加入/上线/下线/离开、踢人与被踢提示、房间关闭、服务端 GoingAway、房主离线/重新上线、回环监听失败、邀请码生成/更换、映射增删、服务器增删改与指纹固定、邀请码导入后的回环转发就绪等。
-- 日志页继续支持级别/范围/关键词筛选、复制当前视图（真实运行文本）、清空（清空后端内存日志）。
-
-### 1.5 关于
-- 版本与运行环境来自真实后端：运行外壳 `Wails v2.17.4`、`Go` 运行时版本、`React 19 · Vite · TypeScript`、存储说明（`Windows DPAPI（secrets.dat） · 数据目录 %APPDATA%\GameLink`）。「复制诊断信息」包含版本/运行时/模式/网络与服务器数量。
-- 关于页底部在真实模式显示「感谢每一位把朋友连进同一局游戏的房主。」；演示提示仅在 TS Mock 浏览器预览出现。
-
----
-
-## 2. 快速开始
-
-### 2.1 前置条件
-
-| 依赖 | 版本 / 说明 |
-| --- | --- |
-| Windows | Windows 10 2004 (build 19041) 及以上，或 Windows 11（x64） |
-| WebView2 Runtime | Microsoft Edge WebView2 Runtime（Windows 11 通常内置） |
-| Go | 仓库根 `.tools/go` 的 **go1.27.5**（`pwsh -NoProfile -File scripts/bootstrap-go.ps1`） |
-| Wails CLI | **v2.17.4**，固定在 `.tools/bin/wails.exe`（`build.ps1` 缺失时自动 `go install`） |
-| Node.js / npm | Node 22+（验证环境 v22.23.4 / npm 10.9.9） |
-| 权限 | 运行客户端**无需管理员**；构建只需普通用户 |
-
-### 2.2 命令（PowerShell，仓库根目录执行）
+## 2. 快速开始（PowerShell，仓库根目录执行）
 
 ```powershell
-# 0) 首次：准备隔离 Go 工具链
+# 0) 首次：准备隔离 Go 工具链与前端依赖
 pwsh -NoProfile -File scripts/bootstrap-go.ps1
+Push-Location desktop/frontend; npm ci; Pop-Location
 
-# 1) 构建单 exe（npm ci → 前端构建 → Wails 编译 → 复制到 dist/GameLink.exe）
+# 1) 构建发布候选单 exe（npm ci → 前端生产构建 → wails build production → 复制到 dist/GameLink.exe）
 pwsh -NoProfile -File desktop/scripts/build.ps1
 
-# 2) 运行真实客户端（默认数据目录 %APPDATA%\GameLink）
-.\dist\GameLink.exe
+# 2) 运行（默认数据目录 %APPDATA%\GameLink；隔离/便携测试可用 GAMELINK_DATA_DIR 指向临时目录）
+$env:GAMELINK_DATA_DIR = Join-Path $env:TEMP 'gamelink-portable'; .\dist\GameLink.exe
 
-#    隔离测试/便携运行：用独立数据目录（不触碰真实配置）
-$env:GAMELINK_DATA_DIR = "$env:TEMP\GameLink-smoke"
-.\dist\GameLink.exe
+# 3) 前端独立开发 / 浏览器界面预览（npm run dev；Vite 开发服务器启用 TS Mock，不发起真实连接）
+Push-Location desktop/frontend; npm run dev; Pop-Location   # http://127.0.0.1:5173
 
-# 3) 前端独立开发 / 预览（浏览器，自动使用 TS Mock，仅界面设计预览）
-cd desktop/frontend
-npm ci
-npm run dev        # http://127.0.0.1:5173
-npm test           # vitest：单元 + 界面交互 + live 分支渲染（共 50 项）
-npm run build      # tsc --noEmit && vite build → frontend/dist
-cd ../..
-
-# 4) 桌面开发模式（wails dev：Vite 热更新 + Go 实时重编；需可用桌面会话）
-pwsh -NoProfile -File desktop/scripts/dev.ps1
-
-# 5) 桌面端质量门（前端 typecheck/test/build + Go gofmt/vet/test）
+# 4) 桌面端质量门（前端 typecheck / vitest / 生产构建 + Go gofmt / vet / test，含真实 server/client 集成测试）
 pwsh -NoProfile -File desktop/scripts/check.ps1
 
-# 6) 仅跑桌面 Go 测试（真实 server 进程内联调 + 真实 client.Manager + DPAPI）
-cd desktop
-pwsh -NoProfile -File ../scripts/go.ps1 test -count=1 -v ./...
-pwsh -NoProfile -File ../scripts/go.ps1 vet ./...
+# 5) 仅 Go：状态机单元测试 + 真实 server v2 子进程 + 真实 client v2 集成测试（无需 WebView2 窗口/托盘）
+Push-Location desktop
+pwsh -NoProfile -File ..\scripts\go.ps1 test ./... -count=1
+pwsh -NoProfile -File ..\scripts\go.ps1 vet ./...
+Pop-Location
 ```
 
-`build.ps1` 开关：`-SkipInstall`（跳过 `npm ci`）、`-SkipFrontend`（跳过前端安装与构建，要求 `frontend/dist` 已存在）、`-NoDistCopy`（只输出 `desktop/build/bin/GameLink.exe`）。
-
-### 2.3 最终产物
-
-| 项 | 值 |
-| --- | --- |
-| 发布产物 | 仓库根 `dist/GameLink.exe`（Wails 原始输出 `desktop/build/bin/GameLink.exe`，两者内容一致） |
-| 大小 | **15,242,752 字节（14.54 MB）**（v0.1.1 重建产物实测；与 v0.1.0 最终产物字节数相同，但哈希不同） |
-| SHA-256 | `a456476fbd2caee7b140c0f94535b51de4435c1d9bd81e1ab1032e79662bb748`（v0.1.1：桌面端版本资源升级后在当前工作区执行 `pwsh -NoProfile -File desktop/scripts/build.ps1 -SkipInstall` 重建；`dist/GameLink.exe` 与 Wails 原始输出 `desktop/build/bin/GameLink.exe` 字节一致。**历史哈希说明**：v0.1.0 最终发布产物为 `e7cef24817b3ca8da0c5bfe58ea9381c5cc237ad1e16ef466aa8fb98c5ebdf90`，同为 15,242,752 字节，由 t9 最终集成在提交 `4f7a922` 的干净工作区连续两次 `desktop/scripts/build.ps1` 重建一致；更早的构建哈希见 [`../docs/release.md`](../docs/release.md) 与 [`../docs/final-acceptance.md`](../docs/final-acceptance.md)） |
-| 形态 | 单个 exe，内嵌前端 JS/CSS/字体与图标；无安装器、无需随附 DLL 或资源目录 |
-| 版本资源 | `ProductName=Game Link（鸽链）`（不变）、`ProductVersion=0.1.1`、`FileVersion=0.1.1`、固定版本 `0.1.1.0`、`FileDescription=Game Link（鸽链）桌面客户端`、`CompanyName=Game Link`、版权与说明；自定义品牌图标（16–256 多尺寸 ICO）已从 exe 提取核对。v0.1.1 重建产物已用 Windows `VersionInfo` 核对 |
-| 签名 | **未签名**；首次运行可能触发 Windows SmartScreen「未知发布者」，由用户自行确认。公开发布前建议代码签名 |
-| 运行数据 | 默认 `%APPDATA%\GameLink`（见下节）；可用 `GAMELINK_DATA_DIR` 覆盖（隔离测试/便携运行） |
-
-### 2.4 数据目录与敏感信息
-
-默认：`client.DefaultDataDir()` → `os.UserConfigDir()/GameLink` = **`%APPDATA%\GameLink`**（当前用户的 Roaming 配置目录下的 `GameLink`）。首次启动按需创建。
-
-| 文件 | 内容 | 敏感 |
-| --- | --- | --- |
-| `secrets.dat` | 客户端核心的加密密钥库：建房密钥、邀请密钥、设备种子。Windows 下为 `GLDPAPI1` 前缀 + **DPAPI（`CryptProtectData`，当前用户作用域 + 应用固定 entropy，禁止 UI）密文**；每次读取由 `CryptUnprotectData` 解密 | **是**（仅 DPAPI 密文落盘，无明文） |
-| `config.json` | 客户端核心的非敏感档案：服务器地址、已固定证书指纹、备注名、网络/服务声明、回环地址、邀请码有效期摘要、成员记录等 | 否 |
-| `state.json` | 本地运行标志：被移出 / 需邀请码 / 房间关闭等终态标记 | 否 |
-| `desktop.json` | 桌面界面偏好：`deviceName`、`autoConnect`、邀请码档位 `inviteTtl` 与版次 `inviteVersion`（按网络 ID） | 否 |
-
-- 桌面后端 `live_backend.go` **从不读写明文密钥**：保存时把用户输入交给 `client.Manager`，展示时只读取 `HostInfo.HostKeyHint` 掩码；日志/快照/DTO 中不含明文密钥。
-- 日志仅保存在桌面后端内存（最多 500 条），重启清空。
-- 自动化证据：Go 测试在 Windows 上断言 `secrets.dat` 以 `GLDPAPI1` 开头且不包含明文建房密钥 / `glhost_`，`config.json`、`desktop.json` 与快照 JSON 同样不含明文；关闭后在同一数据目录重开可成功解密并取回同一邀请码（DPAPI 往返）。
-
----
+- **生产构建不含 Mock**：`npm run build`（production）时 `vite.config.ts` 把 `__GAMELINK_ALLOW_MOCK__` 设为 `false`，
+  `api/index.ts` 中的 TS Mock 分支与 `mock/seed.ts` 演示数据被打包器裁剪（`dist/assets/index-*.js` 约 361.6 kB，gzip 112.1 kB；
+  较 t4 含 Mock 的 398.8 kB 更小，资源中不存在 `gamelink.desktop.mock.v2`/`GLI2-demo-host`/`DESKTOP-7K3Q9M2` 等演示标记）。
+  若缺失 Wails 绑定（例如直接用浏览器打开生产 dist）会显示明确错误而不是回退演示。独立静态演示可显式
+  `$env:VITE_GAMELINK_ALLOW_MOCK='1'; npm run build`。
+- **发布候选产物（本次实建）**：`dist/GameLink.exe`（与 `desktop/build/bin/GameLink.exe` 同一文件），
+  **15,782,400 字节 / 15.05 MB**，SHA-256 `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`；
+  PE `FileVersion`/`ProductVersion` = `0.2.0`，`FileDescription` = “Game Link（鸽链）桌面客户端”。
+  `dist/GameLink.exe` 与 `desktop/build/bin/` 均被仓库 `.gitignore` 忽略，由 release 流程统一归档/校验。
+  运行要求：Windows 10 2004+ / Windows 11，已安装 Microsoft Edge WebView2 Runtime；普通用户权限即可。
+- **旧版数据不兼容**：客户端核心 v0.2 拒绝 v1 配置/密文（`client.NewManager` 返回明确错误，启动页显示）；需清空旧数据目录或用新的
+  `GAMELINK_DATA_DIR` 重新配置服务器/建房密钥（重新 `init` 服务端并导入新的 `GLI2` 邀请码）。
 
 ## 3. 目录结构
 
 ```text
 desktop/
-├─ go.mod / go.sum              # 独立 module；require 根模块 client 与 Wails v2.17.4
-├─ main.go                      # wails.Run：1320×880（最小 1080×720）、暗色标题栏、embed frontend/dist
-├─ app.go                       # Wails 绑定对象 App：15 个导出方法 + startup/shutdown（关闭核心）
-├─ backend.go                   # Backend 接口 + DTO（与 frontend/src/api/types.ts 对应）
-├─ live_backend.go              # 唯一后端：client.Manager → 界面 DTO；日志环形缓冲；desktop.json 偏好；错误本地化
-├─ live_backend_test.go         # 真实 server + client + DPAPI 集成测试与辅助单测（5 项）
-├─ wails.json                   # 输出名 GameLink / 版本元信息
-├─ build/                       # appicon.png、windows/{icon.ico, info.json, wails.exe.manifest}
-├─ scripts/{build,dev,check}.ps1
-├─ screenshots/mock-preview/    # 界面设计预览（浏览器 TS Mock；非真实运行截图）
-└─ frontend/
-   ├─ package.json / package-lock.json / tsconfig.json / vite.config.ts / index.html / public/favicon.svg
-   └─ src/
-      ├─ main.tsx / App.tsx     # 根组件：载入、live 模式 1.5s 轮询、页面切换、Toast、时钟
-      ├─ api/{types.ts,index.ts,wails/bridge.ts,mock/*}
-      ├─ app/context.tsx
-      ├─ components/            # Button、Switch、StatusPill（支持 warning 色调）、Modal、ConfirmDialog、Toast、Logo、Sidebar…
-      ├─ features/networks/     # NetworkCard、HostSections、MemberSections、Create/AddService/ImportInvite 弹窗
-      ├─ features/settings/     # ServerFormModal、FingerprintConfirmModal
-      ├─ pages/                 # NetworksPage、LogsPage、SettingsPage、AboutPage
-      ├─ hooks/useCopy.ts、lib/{validators,format,clipboard,errors}.ts
-      ├─ styles/                # tokens/base/shell/components/networks/pages
-      └─ test/                  # app.test.tsx（9 项界面交互）、live-ui.test.tsx（2 项真实模式分支渲染）
+  main.go                 Wails 选项（OnStartup / OnShutdown / OnBeforeClose）
+  app.go                  App：Wails 绑定方法、关闭拦截、托盘回调、客户端事件桥、desktop.json 偏好叠加
+  backend.go              Backend 接口与 v2 DTO（与 frontend/src/api/types.ts 一一对应）
+  live_backend.go         真实后端：client.Manager v2 映射（快照/动作/事件/托盘/服务器管理/真退出）
+  tray.go / tray_windows.go / tray_other.go     托盘控制层 + energye/systray 原生实现（TunnelSwitchState 驱动）
+  shutdown_windows.go / shutdown_other.go       OS 关机/注销放行监听
+  shell/                  平台无关纯 Go：CloseController、TrayMenu 状态模型、DesktopPrefs 原子读写 + 单测
+  tray_app_test.go        托盘状态映射、控制器缓存/应用顺序、App 托盘/关闭/autoConnect 桥接、真实核心基础测试
+  integration_v2_test.go  真实 gamelink-server v2 子进程 + 真实 client.Manager v2 的 App 绑定级集成测试
+  frontend/
+    index.html / vite.config.ts                __GAMELINK_ALLOW_MOCK__ 编译期开关（生产构建裁剪 Mock）
+    src/api/types.ts      DesktopBridge v2 契约（角色/成员/邀请/隧道/托盘/关闭偏好）
+    src/api/index.ts      桥接选择：Wails → （仅测试/dev/显式开关）TS Mock → 生产缺失绑定时明确报错
+    src/api/mock/         TS Mock（仅测试/浏览器开发预览；v2 语义与权限规则夹具；不进入生产构建）
+    src/api/wails/        Wails 绑定适配 + gamelink:event 事件规范化
+    src/lib/              permissions.ts / nickname.ts / tray.ts / validators.ts / format.ts + 单测
+    src/features/networks/ NetworkCard、TunnelsPanel、MembersPanel、InvitesPanel、TunnelFormModal、创建/导入弹窗
+    src/components/       Identity（双层显示）、RoleBadge、CloseBehaviorDialog、Modal、ConfirmDialog 等
+    src/pages/            NetworksPage / SettingsPage / LogsPage / AboutPage
+    src/styles/v2.css     v0.2 新增界面样式（沿用暗色 + 樱花粉/紫罗兰令牌）
+    src/test/app.test.tsx 19 组界面测试（昵称、权限矩阵、邀请时长、隧道、关闭弹窗、托盘菜单状态等）
 ```
 
-**已移除**：桌面 Go Mock 后端（原 `mock_backend.go` / `mock_backend_test.go`）。浏览器预览仍保留前端 TS Mock（`src/api/mock/`，仅在无 `window.go.main.App` 时使用，绝不参与 exe 运行路径）。
+## 4. 事件桥接（真实后端）
 
-> `desktop/.gitignore` 忽略 Wails CLI 生成的 `frontend/wailsjs/`、`frontend/package.json.md5` 与 `build/bin/`、`*.syso`。根 `.gitignore` 的 `build/` 规则会匹配 `desktop/build/`；其中 4 个打包资源已强制暂存跟踪（docs-dev 在 t8 处理根规则）。
-
----
-
-## 4. 架构与绑定契约
-
-```text
-React 页面 / 弹窗 ── DesktopBridge（src/api/types.ts）
-      ├─ window.go.main.App 存在 → wails/bridge.ts → Wails IPC(JSON) → App 方法（app.go，互斥锁）
-      │                                                     ↓
-      │                                             Backend 接口（backend.go）
-      │                                                     ↓ 唯一实现 LiveBackend（live_backend.go）
-      │                                             client.Manager（QUIC 控制流、TCP/UDP 回环中继、邀请码、DPAPI 存储）
-      │                                                     ↓ 真实 QUIC/TLS 1.3
-      │                                             中继服务器（server 包）
-      └─ 仅浏览器/测试无 window.go → mock/bridge.ts（TS Mock，仅界面预览与前端测试）
-```
-
-### 4.1 绑定方法（App）
-
-`GetBootstrap`、`CreateNetwork`、`AddService`、`RemoveService`、`SetNetworkEnabled`、`GenerateInvite`、`KickMember`、`ImportInvite`、`SaveServer`、`DeleteServer`、`ProbeServerFingerprint`、`ConfirmServerFingerprint`、`UpdatePreferences`、`ClearLogs`、`ResetDemoData`（真实后端返回「真实模式不支持重置演示数据」，界面 live 模式不显示入口）。另有 `startup(ctx)` 保存上下文、`shutdown(ctx)` 调用 `backend.Close()` 停止全部会话与本地监听。
-
-### 4.2 Backend → client.Manager 映射
-
-| 绑定方法 | client.Manager 调用（均经 `localizeError` 转为中文展示文案） |
-| --- | --- |
-| `GetBootstrap` | `HostInfos()` + `Statuses()` + 对可用的房主邀请码 `CurrentInvite(nid)`；映射状态胶囊、服务、成员、设备名、房主离线、监听错误；合并后端日志/偏好/About |
-| `SaveServer` | 新增/改密钥/改备注：`AddHostServer`、`RenameHostServer`；未引用改址：`ChangeHostServerAddress`；被引用改址由核心 `HOST_IN_USE` 拒绝 |
-| `DeleteServer` | `RemoveHostServer`（核心拒绝被引用服务器并清除密钥/待确认指纹） |
-| `ProbeServerFingerprint` | `ProbeHostFingerprint(ctx, addr)`（超时 15s；仅握手）→ `{serverId,address,fingerprint}` |
-| `ConfirmServerFingerprint` | `ParseFingerprint` 校验格式 → `ConfirmHostFingerprint(addr, fp)` → 返回更新后的服务器 DTO |
-| `CreateNetwork` | `CreateHostNetwork` → `ConnectNetwork(ctx,25s)` → `GenerateInvite(ttl)`；失败 `StopNetwork`+`RemoveNetwork` 回滚 |
-| `AddService` / `RemoveService` | `SetService(nid, ServiceInput{Name,Protocol,LocalPort,ExternalPort})` / `DeleteService(nid, sid)` |
-| `SetNetworkEnabled` | 开启：`StartNetwork` + `WaitReady(ctx,8s)`（超时返回当前 connecting/reconnecting 状态；终态/明确错误返回本地化错误）；关闭：`StopNetwork` |
-| `GenerateInvite` | 校验 `StateOnline` → `GenerateInvite(nid, ttl)`（新密钥，旧码失效）；更新并持久化档位/版次 |
-| `KickMember` | `KickMember(nid, mid)` → 记录成员名日志与 `KickResult.Notice` |
-| `ImportInvite` | `ImportInvite(ctx, code, ImportOptions{DeviceName})` → 读取新网络状态生成 DTO 与回环地址日志 |
-| `UpdatePreferences` | 校验并写入 `desktop.json`（`deviceName`、`autoConnect`） |
-| `ClearLogs` / `ResetDemoData` | 清空内存日志 / 返回不支持错误 |
-| `Close` | `Manager.Close()` 并等待事件循环退出 |
-
-### 4.3 桌面后端附加职责
-
-- **事件日志**：`Manager.Subscribe()` 事件循环写入内存日志（状态迁移、成员变化、踢人/房间关闭/GoingAway、房主离线/上线、监听失败、成员服务更新）。`EventInvite` 不重复记录（`GenerateInvite` 已显式记录）。
-- **邀请码档位/版次**：核心 `InviteStatus.UpdatedAt = 服务端 INVITE_SET 生效时间`，`ExpiresAt = server_time + ttl`，故 `ExpiresAt - UpdatedAt ≈ ttl`；桌面端在 `GenerateInvite` 成功时记录所选档位并递增版次到 `desktop.json`，重启后优先用持久化档位，缺失时按 `inferTTL` 就近归档。
-- **偏好**：`desktop.json` 由后端原子写入（临时文件 + rename，0600）；`autoConnect=true` 时在打开核心后调用 `StartEnabled()`，否则保持停止；`deviceName` 在导入时传给 `ImportOptions.DeviceName`（已加入成员的设备名以首次加入时为准，重新导入可更新）。
-- **错误**：`localizeError` 取 `*client.Error.Message`（中文）或 `*protocol.APIError.Message`，不回传“CODE: ”前缀；前端 `errorMessage` 直接展示 Toast 或内联错误。
-
----
+- Go 侧 `LiveBackend` 订阅 `client.Manager.Subscribe()`：事件循环把 `EventStatus/EventNetwork/EventInvite/EventProfile/EventTray/EventKicked/EventNetworkDeleted/EventNetworkRemoved/EventHostPresence/EventNotice`
+  转换为：① 内存运行日志（连接/重连/终态/角色变化/房主上下线/踢出/删除/托盘批量开关等，最多 500 条）；② `DesktopEvent` →
+  `runtime.EventsEmit(ctx, "gamelink:event", ...)`：
+  - `state-changed`：携带最新 `Bootstrap`（`LiveBackend.handleClientEvent` 在事件到达时用 `Manager.Statuses()` 构建）→ 前端立即刷新；
+  - `toast`：被踢、网络被删除、其它终态错误（如指纹变化）、角色变更通知、房主对账失败等提示；
+  - `close-requested`：偏好“每次询问”时由 `App.OnBeforeClose` 发出。
+- `App.handleBackendEvent` 收到 `state-changed` 时先用 `Manager.TunnelSwitchState()` 同步托盘菜单，再叠加本机关闭/autoConnect 偏好并推送给前端。
+- 前端 `window.runtime.EventsOn("gamelink:event", cb)`（`src/api/wails/bridge.ts`）：`App.tsx` 订阅 → 应用新 Boot / 刷新 / 弹关闭询问框 / toast。
+- 轮询兜底：真实模式每 1.5 秒 `GetBootstrap()`（窗口获得焦点立即刷新）；`GetBootstrap` 同时同步托盘状态。TS Mock 以同一 `DesktopEvent` 类型驱动界面测试。
 
 ## 5. 测试与验证
 
-| 范围 | 命令 | 结果与覆盖 |
-| --- | --- | --- |
-| 前端测试（6 文件 / **50 项**） | `cd desktop/frontend; npm test` | `validators`、`invite-codec`（含 Go 已知答案向量）、`mock/bridge`（TOFU 流程 + 全部操作）、`wails/bridge`（15 个方法映射、拒绝规范化）、`app.test.tsx`（9 项界面交互：首屏/创建/映射校验/有效期与更换确认/复制/踢人/导入/启停+离线邀请码限制/设置含指纹核对与重置/未固定指纹引导/日志）、`live-ui.test.tsx`（2 项 live 模式渲染：无演示入口、房主离线、离线房间限制、指纹三态、真实 Wails/DPAPI 信息、首次启动空状态引导） |
-| 桌面 Go 测试（**5 项**） | `cd desktop; pwsh -NoProfile -File ../scripts/go.ps1 test -count=1 -v ./...` | 全部 PASS（约 2.4s）：见下 |
-| 质量门 | `pwsh -NoProfile -File desktop/scripts/check.ps1` | exit 0：前端 typecheck → vitest → vite build；Go gofmt → vet → test |
-| 完整构建（v0.1.1 重建） | `pwsh -NoProfile -File desktop/scripts/build.ps1 -SkipInstall` | exit 0：依赖已就绪，跳过 npm ci → 前端 `tsc --noEmit && vite build` → Wails 编译（production，windows/amd64）→ 复制到 `dist/GameLink.exe`；产物大小/SHA-256/PE 版本资源（0.1.1、`ProductName` 不变）已核对 |
+| 命令（工作目录） | 内容 | 结果 |
+|---|---|---|
+| `npm run typecheck`（desktop/frontend） | tsc --noEmit（含测试文件） | 通过 |
+| `npm test`（desktop/frontend） | vitest：nickname / validators / permissions / tray / mock bridge / wails bridge / app UI 共 7 文件 **67 用例** | 全部通过 |
+| `npm run build`（desktop/frontend） | 生产构建 → `dist/`（Mock 与演示种子被裁剪；JS 361.58 kB / gzip 112.13 kB） | 通过 |
+| `..\scripts\go.ps1 test ./... -count=1`（desktop） | `desktop/shell`（关闭/托盘/偏好 13 用例）+ `desktop`：托盘/App 桥接/真实核心基础单元测试 + **2 个真实集成测试**（`TestDesktopIntegrationV2FullFlow`、`TestDesktopIntegrationV2CloseReleaseAndRestart`，自构建并启动真实 `gamelink-server` v2 子进程 + 真实 `client.Manager` v2） | 全部通过（可重复运行） |
+| `..\scripts\go.ps1 vet ./...`（desktop） | Go vet | 通过 |
+| `pwsh -NoProfile -File desktop/scripts/check.ps1` | 上述前端 + Go 全套质量门 | 通过 |
+| `pwsh -NoProfile -File desktop/scripts/build.ps1` | npm ci → 生产前端构建 → Wails production 单 exe → 复制到 `dist/GameLink.exe` | 通过（15.05 MB，SHA-256 见 §2） |
+| `pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./server/... -count=1`（仓库根） | 根模块客户端/服务端核心回归（t2/t3 交付） | 通过（见 t5 报告） |
 
-**Go 集成测试（`live_backend_test.go`）详情**：
+**真实集成测试覆盖（App 绑定层，注入合成指纹/设备名/独立回环段，真实 server v2 子进程仅监听 127.0.0.1 临时端口）**：
+- 服务器管理：`SaveServer` 新增/重复拒绝/非法建房密钥拒绝（掩码不含明文）；`ProbeServerFingerprint`（仅握手 TOFU）→ `Pending`；
+  不一致/非法格式指纹拒绝；`ConfirmServerFingerprint` 固定；`SaveServer` 编辑备注保留密钥。
+- 建房与邀请：`CreateNetwork`（非法时长/未固定指纹拒绝）→ 在线；首枚邀请码；`CreateInvite` 3 日/长期替换旧码（旧记录 `replaced`）；
+  `RevokeInvite` 撤销后本地明文清除、重复撤销拒绝；重新生成 7 日邀请码。
+- 成员与角色：`ImportInvite` 访客加入（旧 GLI1/畸形码/被拉黑拒绝）；成员/房主昵称双向实时同步；
+  访客创建邀请/隧道/改角色/踢人被拒；房主把成员 访客→玩家（固定 600 秒邀请码，非法时长拒绝）→管理员（原邀请 `invalid/role_changed`、本地明文清除、管理员可创建邀请）；
+  玩家→管理员隧道状态与权限实时生效。
+- 隧道：玩家创建 2 条（TCP+UDP）成功、第 3 条配额拒绝；外部端口冲突提示；房主隧道创建/改参数/停用/启用；
+  管理员锁定玩家隧道（admin 级）→ 玩家启用被拒（中文错误）、仍可改参数/停用/删除、解锁后需所有者重新启用；
+  房主把 admin 锁升级为 host 锁、管理员解锁 host 锁被拒、房主解锁；房主锁玩家另一条隧道后玩家仍可删除并释放配额；
+  管理员隧道仅所有者可改/启停，房主可锁定（host 级）；玩家对房主/他人隧道的一切越权操作被拒。
+- 托盘：房主 `ToggleAllTunnels` 关闭全部（1 条）→ 菜单变“开启所有隧道”→ 再开启；管理员唯一自有隧道被房主锁定且启用 → 停用后无可启用 → `TunnelSwitchState.CanToggle=false/Label=""` → 托盘菜单置灰、再次切换 `none` 不绕过锁；
+  玩家 2 条自有（其中 1 条被管理员锁定）→ 关闭 2 条 → 再开启：启用 1、**跳过 1**（锁保持、仍停用）→ 摘要含“跳过 1 条”；托盘控制器状态与 `TunnelSwitchState` 一致。
+- 踢出/删除：`KickMember` 移除成员、删除其全部隧道、作废其 active 邀请；被踢客户端终态 `KICKED`、清除邀请明文、日志含“移出网络/拉黑”，重试开启无效，用新房主邀请码再加入被拒（`DEVICE_BANNED` 中文）；
+  `DeleteNetwork` 仅房主可用；房主本地移除；在线管理员终态 `NETWORK_DELETED`、日志“房主已永久删除网络”、本地明文作废。
+- 真实退出与重启：`App.shutdown` → `Manager.Close()` 后房主离线，成员保持在线且成员自有隧道继续在线；重复 `Close` 幂等；
+  新 `LiveBackend` 打开同一数据目录恢复服务器/固定指纹/建房密钥/网络档案（未启动时 offline/已启用）；
+  `StartAutoConnect()`（与 `App.startup` 相同调用）后房主自动恢复在线、成员仍在线且成员隧道自动恢复、房主持久化邀请明文恢复。
+  （`client_test` 的 CLI/核心回归另见根模块 `go test ./client/...`。）
 
-1. `TestLiveBackendHostMemberFlowViaBindings` —— 在 127.0.0.1 临时 UDP 端口启动真实 `server.Server`（与生产同一实现），通过 `App` 绑定方法（与 GUI 同一路径）走通：真实模式空启动 → 服务器校验/添加（DPAPI 加密落盘、密文前缀 `GLDPAPI1`、无明文密钥）→ 未固定指纹拒绝建网 → 探测得服务端真实指纹（待确认）→ 错误指纹拒绝 → 确认固定 → `CreateNetwork` 真实 QUIC 连接并生成 7 日邀请码（可被 `pkg/invite` 解码且指纹/网络 ID 一致）→ 添加 TCP/UDP/临时映射、冲突与非法校验、删除、在线下发日志 → 轮换 1 日（version 2、新密钥）/ 3 日（version 3、delta 正确）→ 停止后离线保护（不能更换但可取回邀请码）与重新上线 → 第二 `App`（成员端数据目录）导入邀请码（容忍空白；格式/校验和错误被本地化）→ 自动配置回环地址与服务 → **成员经 `127.77.x.y:端口` 与真实中继把约 24 KB 数据回显到房主 `127.0.0.1` 的本地 TCP 服务** → 房主成员列表在线 → 踢人后房主列表移除/成员端进入终态错误并提示 → 关停重开（同一数据目录）自动连接、DPAPI 解密恢复同一邀请码/档位/版次/服务/服务器指纹 → 偏好校验/引用保护的删除与改址拒绝/备注与密钥编辑同步/未引用服务器探测失败与改址清除待确认指纹/删除/ResetDemoData 不支持/ClearLogs 返回 `[]`。
-2. `TestLiveBackendPreferencesAndStartupModes` —— `autoConnect=false` 重启不自动连接且偏好持久化，手动开启可用；改回 `true` 后重启自动上线。
-3. `TestNewAppUsesEnvDataDirAndReportsInitErrors` —— `GAMELINK_DATA_DIR` 生效、`NewApp()` 走真实后端；无效数据目录返回初始化错误并由绑定透传。
-4. `TestDesktopPrefsCorruptFallsBackToDefaults` —— 损坏的 `desktop.json` 回退默认值。
-5. `TestHelpersTTLInferenceValidationAndErrorMapping` —— TTL 档位推断、地址/密钥/名称/端口校验、错误本地化、指纹展示格式。
+**已知无法自动验证 / 边界（如实记录）：**
+- **未在本次自动验证中启动真实 exe 的 WebView2 窗口**：CUA 能力探测结果为 `platform=windows, accessibility=true, screenRecording=true, systemInput=false, sessionLocked=false`；
+  由于 `systemInput=false`，无法用系统鼠标操作通知区托盘图标/右键菜单；同时从子代理环境启动 release exe 会用默认 `%APPDATA%\GameLink` 或需要交互式环境变量、
+  可能干扰用户桌面，因此**未启动 exe**。真实 WebView2 界面渲染、托盘图标显示、左键/双击恢复窗口、右键菜单文案/置灰实时刷新、
+  `OnBeforeClose`/`runtime.WindowHide`/`runtime.Quit` 窗口行为、`WM_QUERYENDSESSION` 关机放行、任务栏普通最小化与托盘隐藏差异均需人工在桌面会话复核（§7 清单）。
+- **真实硬件设备指纹/Windows DPAPI**：集成测试注入合成指纹（不读取真实 MachineGuid/SMBIOS、不写真实密钥）；Windows 真实 DPAPI 与指纹采集路径沿用 `client` 包自带测试与 t3 交付，
+  本次桌面集成测试仍走 Windows 上的 DPAPI 加密存储（临时数据目录），但设备指纹为合成值。
+- **托盘菜单 `SetTitle/Enable/Disable` 运行时更新**：逻辑与状态同步已由 Go 单测/集成测试验证；energye/systray 在真实通知区的视觉更新需人工确认。
+- **SmartScreen/代码签名**：未签名、未触发/绕过 SmartScreen；发布签名由 release 流程处理。
+- 根 `dist/`/`build/bin/` 产物被 `.gitignore` 忽略，未提交；未 commit/tag/push。
 
-**未能自动化的验证（如实记录）**：真实桌面窗口的启动与人工操作截图。原因：本委派会话 CUA 应用审批不可用（`APP_APPROVAL_UNAVAILABLE`），root 侧 CUA 读取 `dist/GameLink.exe` 超时（`APP_ACCESS_TIMED_OUT`）；shell 启动未签名 exe 曾触发 Windows SmartScreen，按规则未绕过。因此**未验证**：真实 WebView2 窗口渲染、鼠标点击驱动的端到端界面流程、Wails 运行期 IPC 实机调用（绑定签名与调用路径已通过 `App` 级 Go 测试与前端 `wails/bridge` 适配器测试覆盖；构建产物已核对版本资源、图标与内嵌前端）。推荐人工在有桌面会话的环境按第 2.2 节启动 `dist\GameLink.exe` 复核。
+## 6. 真实客户端核心接入映射（t5 已完成）
 
----
+`App` 绑定方法 → `Backend`（`LiveBackend`）→ `client.Manager` v2 / 桌面壳层：
+- `GetBootstrap` ← `Manager.Statuses()` + `Nickname()`/`DeviceName()`/`HostInfos()` + 内存日志；`NetworkStatus.State`（`stopped`→`offline`）→ UI `status`；
+  `Snapshot`（Host/Members/Tunnels/Lock/QuotaDisabled/GuestRetained/Online）→ DTO；`Invites`；`OwnInvite`（仅未过期且有明文时映射）；`ListenErrors` 转中文提示。
+- `UpdateProfile` ← `SetNickname(raw)`（无 ctx）；`UpdatePreferences`/`SetCloseBehavior`/`ResolveClose` ← App 状态机 + `desktop.json`（`autoConnect` 亦持久化于此）。
+- `SaveServer/DeleteServer/ProbeServerFingerprint/ConfirmServerFingerprint` ← `HostInfo*/AddHostServer/RenameHostServer/RemoveHostServer/ChangeHostServerAddress/ProbeHostFingerprint/ConfirmHostFingerprint`；
+  `ServerProfile.ID` = 规范化服务器地址；`Fingerprint` 已固定→`ServerFingerprint`，待确认→`PendingFingerprint`。
+- `CreateNetwork` ← `CreateHostNetwork`（等待在线/终态）+ `GenerateInvite(ttl)`；`DeleteNetwork` ← `DeleteHostNetwork`；`SetNetworkEnabled` ← `SetNetworkEnabled`（Start/Stop 语义）；
+  `ImportInvite` ← `ImportInvite(ctx, code, ImportOptions{})`。
+- `SetMemberRole` ← `SetMemberRole(ctx,nid,mid,protocol.Role)`；`KickMember` ← `KickMember`。
+- `CreateInvite` ← `GenerateInvite(ctx,nid,ttl)`；`RevokeInvite` ← `RevokeInvite(ctx,nid,inviteID)`；返回后用 `Status(nid)` 组装最新 Network。
+- `CreateTunnel/UpdateTunnel/SetTunnelEnabled/DeleteTunnel/LockTunnel/UnlockTunnel` ← 同名 `Manager` 方法（`client.TunnelInput`），返回更新后的 `NetworkStatus`。
+- `ToggleAllTunnels` ← `Manager.ToggleAllTunnels(ctx)` → `{Action, Changed=SucceededCount, Skipped=SkippedCount, Failed=FailedCount, Message}`；托盘 `TrayMenuState` ← `Manager.TunnelSwitchState()`。
+- 事件：`Subscribe()` 事件循环 → 日志 + `toast`/`state-changed`（见 §4）；`Close()` ← `Manager.Close()`（幂等；隐藏托盘不调用）。
+- 错误：`errors.As(*client.Error)` 取 `Message`（中文，直接展示；剥去 `CODE:` 前缀）；`context.DeadlineExceeded` 等归一中文；操作失败写入对应网络日志（warn/error）。
+- 自动连接：`client.Options.AutoStart=false`；`App.startup` 在 `autoConnect` 为 true 时调用 `StartAutoConnect()` → `Manager.StartEnabled()`。
+- 版本：桌面 `appVersion=0.2.0`；客户端核心 `client.ClientVersion=2.0.0`（协议 `gamelink/2`）。
 
-## 6. 安全说明
+## 7. 人工验证清单（真实桌面会话，release exe）
 
-- 传输与身份验证由客户端核心实现：TLS 1.3 证书指纹固定（TOFU 需用户确认后固定）、建房密钥 Ed25519 签名认证、成员设备种子签名恢复、邀请码 256 bit 密钥；中继仅转发已声明服务。
-- 桌面端只显示核心返回的 `HostKeyHint` 掩码；密钥明文只在用户提交表单时经内存传给 `client.Manager`，随后由 DPAPI 加密落盘。
-- UI 不在日志、Toast、确认框中输出密钥、邀请码（复制除外）或设备种子。
-- `GAMELINK_DATA_DIR` 仅用于隔离测试/便携运行；指向不受信任目录时请自行确保目录权限（核心以 0700 创建数据目录）。
-- exe 未签名；发布前应代码签名并校验 SHA-256。
-
----
-
-## 7. 已知限制
-
-- **真实窗口未自动化验证**（见第 5 节），需人工/root 在有 CUA 审批或桌面交互的环境复核；`screenshots/mock-preview/` 仅为界面设计预览，不是真实运行证据。
-- **未签名 exe**：首次运行可能触发 Windows SmartScreen。
-- **无延迟显示**：真实模式不测量往返延迟（`latencyMs=null`，卡片隐藏延迟）。
-- **日志仅内存**：重启客户端后清空；最多 500 条。
-- **邀请码档位/版次由桌面端持久化推断**：核心不提供档位字段；`inferTTL` 依据 `ExpiresAt - UpdatedAt` 就近归档，极端时钟偏差下仅影响分段控件高亮。
-- **待确认指纹仅核心内存**：重启后需重新点击「验证指纹」；已固定指纹持久化。
-- **成员设备名**：以首次加入时的名称为准；之后修改本机偏好只影响新导入/重新导入的网络。
-- **创建网络回滚**：若首次连接中继或生成邀请码失败，桌面后端会回滚删除刚创建的网络档案并返回错误（不会留下无邀请码的房主网络）。若需要离线先建房的流程需后续调整。
-- **管理范围**：界面不提供删除网络/成员主动退出/关闭房间/编辑已有服务（核心 API 已具备，后续可按需扩展）；删除映射与重新添加可替代编辑。
-- **浏览器预览与真实模式差异**：TS Mock 仍有演示横幅/一键演示邀请/重置演示数据与更强的重复导入拒绝；真实模式由核心决定（被移出/房间关闭后重新导入新邀请码可恢复）。`npm run dev` 仅用于界面预览与前端测试，不代表真实核心行为。
-- **构建网络依赖**：首次构建需下载 Go 模块、Wails CLI 与 npm 依赖（默认 `GOPROXY=https://goproxy.cn,direct`）。
-
----
+1. 以隔离数据目录启动 `dist/GameLink.exe`（`$env:GAMELINK_DATA_DIR=<临时目录>`）：出现 WebView2 主窗口；无网络时显示真实模式空态与侧栏“客户端已就绪”；通知区出现 Game Link 图标。
+2. 托盘：左键单击/双击图标恢复主窗口；右键出现 显示主窗口 / 开启所有隧道（无自有隧道时置灰）/ 退出 Game Link。
+3. 设置 → 关闭主窗口时 = 每次询问：点 X → 弹询问框，默认焦点“最小化到托盘”；Esc → 隐藏到托盘、进程/连接仍在；再次 X 仍弹窗；勾选“不再询问”+“关闭客户端”→ 进程退出、托盘图标消失；偏好变“直接退出”；重启后仍生效。
+4. 分别设置“最小化到托盘”“直接退出”后点 X：前者隐藏不退出、后者直接退出不弹窗；托盘“退出 Game Link”始终直退不确认。
+5. 自动连接：设置关闭“启动时自动连接已启用的网络”→ 重启后已启用网络保持未连接，手动开启后恢复；再打开该偏好重启 → 自动上线（终态网络除外）。
+6. 真实联机：按 README 使用 `gamelink-server` 初始化 → 客户端添加服务器/探测并核对证书指纹（与服务器输出一致）→ 建网 → 其他客户端导入 GLI2 邀请码为访客 → 设置角色 → 建隧道/锁定/托盘切换 → 踢出/删除网络；核对界面提示与日志。
+7. 偏好为“每次询问/最小化到托盘”时执行 Windows 关机或注销：应用直接退出，不弹询问框、不阻止关机。
+8. 任务栏最小化按钮：普通最小化（任务栏保留窗口按钮），与“隐藏到托盘”不同。
 
 ## 8. 相关文档
 
-- 协议与共享包契约：[docs/protocol.md](../docs/protocol.md)（architect）
-- 客户端核心 API 与实现：`client/`、`cmd/gamelink-client/`（client-dev；`RemoveHostServer`、`ChangeHostServerAddress`、`hostadmin_test.go` 为 t5 协同新增）
-- 服务端实现：`server/`、`cmd/gamelink-server/`（server-dev）
-- 项目总览、部署与发布说明：根 `README.md`、`docs/`（docs-dev）
+- 协议规范：[docs/protocol.md](../docs/protocol.md)、[docs/protocol-v2-notes.md](../docs/protocol-v2-notes.md)
+- 客户端核心稳定 API：[docs/client-v2-api.md](../docs/client-v2-api.md)
+- 权限矩阵实现对照：[pkg/protocol/roles.go](../pkg/protocol/roles.go) ↔ [src/lib/permissions.ts](frontend/src/lib/permissions.ts)
+- 昵称宽度算法对照：[pkg/protocol/nickname.go](../pkg/protocol/nickname.go) ↔ [src/lib/nickname.ts](frontend/src/lib/nickname.ts)
+- 托盘批量开关语义：协议 §5.9.13 ↔ [live_backend.go](live_backend.go)、[shell/tray.go](shell/tray.go)、[src/lib/tray.ts](frontend/src/lib/tray.ts)

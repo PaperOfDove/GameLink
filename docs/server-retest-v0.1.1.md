@@ -1,4 +1,6 @@
-# Game Link（鸽链）v0.1.1 服务端 Linux 聚焦复测任务书
+# Game Link（鸽链）v0.1.1 服务端 Linux 聚焦复测任务书（历史存档）
+
+> **历史文档（v0.1.1 复测任务书）**：本文是 v0.1.1 的 Linux 复测任务书原文，仅作历史记录保留；其中 `gamelink/1`、`GLI1` 邀请码、v0.1.1 的命令/状态语义与验收项**不适用于 v0.2.0**。当前复测请使用 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)（v0.2.0 Linux 复测任务书）；v0.2.0 发布与升级见 [`release-v0.2.0.md`](release-v0.2.0.md)、[`release.md`](release.md)。
 
 > **交付对象**：能够登录/操作 Linux 测试机的测试 Agent 或工程师（与执行 v0.1.0 实机测试的是同一测试角色）  
 > **被测版本**：Game Link（鸽链）`v0.1.1`（协议 `gamelink/1`，协议与客户端核心未变）  

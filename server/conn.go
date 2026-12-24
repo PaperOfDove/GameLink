@@ -20,6 +20,15 @@ type outReq struct {
 	reason     string
 }
 
+// sessionKind 是认证后的连接身份。
+type sessionKind uint8
+
+const (
+	sessNone   sessionKind = iota // 未认证（或绑定已被剥夺）
+	sessHost                      // 房主会话：可绑定多个网络（hostNets）
+	sessMember                    // 成员会话：绑定单个网络与成员身份（memberNet/memberID）
+)
+
 // conn 表示一条已建立的 QUIC 连接及其会话状态。
 // 除原子字段与 out/closeOnce 外，所有字段由 Server.mu 保护。
 type conn struct {
@@ -44,18 +53,20 @@ type conn struct {
 	helloDone     bool
 	authenticated bool
 	authExpired   bool
-	role          string // "" | "host" | "member"
+	kind          sessionKind
 	nonce         protocol.Nonce
 	authTimer     *time.Timer
-	rooms         map[protocol.NetworkID]*room
-	memberRoom    *room
-	memberID      protocol.MemberID
+	hostNets      map[protocol.NetworkID]*network // 房主会话当前绑定的网络
+	memberNet     *network                        // 成员会话绑定网络
+	memberID      protocol.MemberID               // 成员会话身份
 
 	// 中继状态（Server.mu 保护）。
-	relayStreams map[*relayStream]struct{}
-	memberRoutes map[memberFlowKey]*route
-	hostRoutes   map[uint32]*route
-	nextRouteID  uint32
+	// relayStreams 同时包含该连接作为请求者（客户端发起）与作为所有者（服务端发起）的桥接流；
+	// 终止时按 rs.requester / rs.owner 分别选择错误码。
+	relayStreams    map[*relayStream]struct{}
+	requesterRoutes map[requesterFlowKey]*route
+	ownerRoutes     map[uint32]*route
+	nextRouteID     uint32
 
 	// 限速/畸形计数（Server.mu 保护）。
 	ctrlBucket        *tokenBucket
@@ -275,20 +286,38 @@ func (c *conn) processFrame(f protocol.Frame) bool {
 		s.handleMemberResume(c, f)
 	case protocol.TypePing:
 		s.handlePing(c, f)
-	case protocol.TypeRoomOpen:
-		s.handleRoomOpen(c, f)
-	case protocol.TypeRoomClose:
-		s.handleRoomClose(c, f)
-	case protocol.TypeRoomGet:
-		s.handleRoomGet(c, f)
-	case protocol.TypeServiceSet:
-		s.handleServiceSet(c, f)
-	case protocol.TypeServiceDelete:
-		s.handleServiceDelete(c, f)
-	case protocol.TypeInviteSet:
-		s.handleInviteSet(c, f)
+	case protocol.TypeNetworkCreate:
+		s.handleNetworkCreate(c, f)
+	case protocol.TypeNetworkOpen:
+		s.handleNetworkOpen(c, f)
+	case protocol.TypeNetworkDelete:
+		s.handleNetworkDelete(c, f)
+	case protocol.TypeNetworkGet:
+		s.handleNetworkGet(c, f)
+	case protocol.TypeProfileUpdate:
+		s.handleProfileUpdate(c, f)
+	case protocol.TypeMemberSetRole:
+		s.handleMemberSetRole(c, f)
 	case protocol.TypeMemberKick:
 		s.handleMemberKick(c, f)
+	case protocol.TypeInviteCreate:
+		s.handleInviteCreate(c, f)
+	case protocol.TypeInviteRevoke:
+		s.handleInviteRevoke(c, f)
+	case protocol.TypeInviteList:
+		s.handleInviteList(c, f)
+	case protocol.TypeTunnelCreate:
+		s.handleTunnelCreate(c, f)
+	case protocol.TypeTunnelUpdate:
+		s.handleTunnelUpdate(c, f)
+	case protocol.TypeTunnelSetEnabled:
+		s.handleTunnelSetEnabled(c, f)
+	case protocol.TypeTunnelDelete:
+		s.handleTunnelDelete(c, f)
+	case protocol.TypeTunnelLock:
+		s.handleTunnelLock(c, f)
+	case protocol.TypeTunnelUnlock:
+		s.handleTunnelUnlock(c, f)
 	default:
 		// 未知请求类型 0x01–0x3F：不执行任何动作，可解析 id 时原样回显。
 		c.sendFail(f.Type, peekRequestID(f.Payload), protocol.CodeUnsupportedMessage, "unsupported request type")
@@ -349,10 +378,11 @@ func (c *conn) stopAuthTimerLocked() {
 	}
 }
 
-// sendOK 发送成功响应；序列化失败或超限时回退为 INTERNAL 错误响应。
+// sendOK 发送成功响应；序列化失败或超过通告的 max_control_payload 时回退为 INTERNAL 错误响应。
+// 绝不发出超过帧上限的帧（OKFrame 仅保证硬上限 1 MiB，这里再按本服务端通告值核对）。
 func (c *conn) sendOK(reqType protocol.MessageType, id uint64, data any) {
 	f, err := protocol.OKFrame(reqType, id, data)
-	if err != nil {
+	if err != nil || len(f.Payload) > c.srv.limits.MaxControlPayload {
 		c.sendFail(reqType, id, protocol.CodeInternal, "internal error")
 		return
 	}
@@ -362,11 +392,6 @@ func (c *conn) sendOK(reqType protocol.MessageType, id uint64, data any) {
 // sendFail 发送失败响应。
 func (c *conn) sendFail(reqType protocol.MessageType, id uint64, code, message string) {
 	c.enqueue(protocol.ErrorFrame(reqType, id, code, message))
-}
-
-// sendFailRetry 发送带 retry_after_ms 的失败响应。
-func (c *conn) sendFailRetry(reqType protocol.MessageType, id uint64, code, message string, retryAfterMS int) {
-	c.enqueue(protocol.ErrorResponseFrame(reqType, id, &protocol.APIError{Code: code, Message: message, RetryAfterMS: retryAfterMS}))
 }
 
 // sendFailClose 发送失败响应后以 closeCode 关闭连接（先写出响应再关闭）。
@@ -379,6 +404,11 @@ func (c *conn) sendFailClose(reqType protocol.MessageType, id uint64, code, mess
 func (c *conn) sendFailCloseRetry(reqType protocol.MessageType, id uint64, code, message string, retryAfterMS int, closeCode protocol.ConnErrorCode, reason string) {
 	f := protocol.ErrorResponseFrame(reqType, id, &protocol.APIError{Code: code, Message: message, RetryAfterMS: retryAfterMS})
 	c.enqueueClose(&f, closeCode, reason)
+}
+
+// sendFailInternal 发送 INTERNAL 错误响应（不泄露内部细节）。
+func (c *conn) sendFailInternal(reqType protocol.MessageType, id uint64) {
+	c.sendFail(reqType, id, protocol.CodeInternal, "internal error")
 }
 
 // acceptStreamsLoop 接受客户端发起的全部额外双向流，并逐流启动中继处理协程。

@@ -1,6 +1,7 @@
 package client
 
 import (
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 const (
 	clientConfigFileName = "config.json"
 	localStateFileName   = "state.json"
-	localStateVersion    = 1
+	localStateVersion    = 2
 )
 
 // ErrSecretsUnavailable 表示本机密钥存储无法读取（例如 DPAPI 解密失败或文件损坏）。
@@ -25,7 +26,7 @@ var ErrSecretsUnavailable = errors.New("client: secret store unavailable")
 
 // secretCodec 是平台相关的敏感字段加解密后端：Windows 为 DPAPI，其他平台为仅测试用的文件回退。
 type secretCodec interface {
-	Name() string     // 后端名称："dpapi" | "file-test-fallback"
+	Name() string     // 后端名称："dpapi"（Windows）或 "file-test-fallback"（非 Windows 测试回退）
 	FileName() string // 敏感文件在数据目录内的文件名
 	Encrypt(plain []byte) ([]byte, error)
 	Decrypt(blob []byte) ([]byte, error)
@@ -45,40 +46,57 @@ func DefaultDataDir() (string, error) {
 	return filepath.Join(base, "game-link"), nil
 }
 
-// networkFlags 是客户端本地为单个网络保存的非敏感运行标志（持久化以跨进程生效）。
-type networkFlags struct {
-	// Removed 表示设备已被踢出/吊销：停止自动重连，需重新导入房主更换后的邀请码。
-	Removed       bool   `json:"removed,omitempty"`
-	RemovedReason string `json:"removed_reason,omitempty"` // KICKED | DEVICE_REVOKED
-	// NeedsInvite 表示邀请码已过期/失效（针对尚未加入成功的设备）：需新邀请码。
-	NeedsInvite       bool   `json:"needs_invite,omitempty"`
-	NeedsInviteReason string `json:"needs_invite_reason,omitempty"` // INVITE_EXPIRED | INVITE_INVALID
-	// RoomClosed 表示房间已被房主关闭：停止自动重连，需新邀请码。
-	RoomClosed   bool   `json:"room_closed,omitempty"`
-	ClosedReason string `json:"closed_reason,omitempty"`
+// terminalInfo 是客户端本地为单个网络保存的终态标记（持久化以跨进程停止自动重连）。
+type terminalInfo struct {
+	Code    string `json:"code"`
+	Message string `json:"message,omitempty"`
+	At      int64  `json:"at,omitempty"`
 }
 
+// localState 是客户端私有运行状态（非配置、非密钥）：
+//   - Terminals：终态网络（被踢/指纹变化/网络删除/被接管/房主未确认等），重启后不再自动重连，
+//     直到用户显式重试、重新导入邀请码或移除网络；
+//   - FallbackDeviceName：设备名采集失败时持久化的回退名（Windows-PC-xxxx），保证跨进程稳定。
 type localState struct {
-	Version  int                      `json:"version"`
-	Networks map[string]*networkFlags `json:"networks,omitempty"`
+	Version            int                      `json:"version"`
+	FallbackDeviceName string                   `json:"fallback_device_name,omitempty"`
+	Terminals          map[string]*terminalInfo `json:"terminals,omitempty"`
 }
 
 func (s *localState) normalize() {
-	if s.Version == 0 {
+	if s.Version != localStateVersion {
+		// 客户端私有运行标志；旧版（含 v1）标志不兼容，丢弃后重新建立。
 		s.Version = localStateVersion
+		s.Terminals = map[string]*terminalInfo{}
 	}
-	if s.Networks == nil {
-		s.Networks = map[string]*networkFlags{}
+	if s.Terminals == nil {
+		s.Terminals = map[string]*terminalInfo{}
 	}
 }
 
-func (s *localState) flagged(nid string) bool {
-	f := s.Networks[nid]
-	return f != nil && (f.Removed || f.NeedsInvite || f.RoomClosed)
+func (s *localState) terminal(nid string) *terminalInfo {
+	if s.Terminals == nil {
+		return nil
+	}
+	return s.Terminals[nid]
+}
+
+func (s *localState) setTerminal(nid string, t *terminalInfo) {
+	if s.Terminals == nil {
+		s.Terminals = map[string]*terminalInfo{}
+	}
+	if t == nil {
+		delete(s.Terminals, nid)
+		return
+	}
+	cp := *t
+	s.Terminals[nid] = &cp
 }
 
 func (s *localState) clear(nid string) {
-	delete(s.Networks, nid)
+	if s.Terminals != nil {
+		delete(s.Terminals, nid)
+	}
 }
 
 // localStore 负责数据目录内三类文件的读写：非敏感配置、加密敏感字段、本地状态。
@@ -156,7 +174,7 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 }
 
 func cloneConfig(c config.ClientConfig) config.ClientConfig {
-	out := config.ClientConfig{Version: c.Version, Hosts: make([]config.HostProfile, len(c.Hosts)), Networks: make([]config.NetworkProfile, len(c.Networks))}
+	out := config.ClientConfig{Version: c.Version, Nickname: c.Nickname, Hosts: make([]config.HostProfile, len(c.Hosts)), Networks: make([]config.NetworkProfile, len(c.Networks))}
 	copy(out.Hosts, c.Hosts)
 	for i := range c.Networks {
 		out.Networks[i] = cloneNetwork(c.Networks[i])
@@ -166,13 +184,13 @@ func cloneConfig(c config.ClientConfig) config.ClientConfig {
 
 func cloneNetwork(n config.NetworkProfile) config.NetworkProfile {
 	out := n
-	if n.Services != nil {
-		out.Services = make([]config.ServiceProfile, len(n.Services))
-		copy(out.Services, n.Services)
+	if n.Tunnels != nil {
+		out.Tunnels = make([]config.TunnelProfile, len(n.Tunnels))
+		copy(out.Tunnels, n.Tunnels)
 	}
-	if n.Invite != nil {
-		inv := *n.Invite
-		out.Invite = &inv
+	if n.OwnInvite != nil {
+		inv := *n.OwnInvite
+		out.OwnInvite = &inv
 	}
 	return out
 }
@@ -200,15 +218,23 @@ func cloneSecrets(s config.ClientSecrets) config.ClientSecrets {
 	return out
 }
 
-func cloneFlags(f *networkFlags) *networkFlags {
-	if f == nil {
-		return nil
+func cloneStatusSnapshot(in protocol.NetworkState) protocol.NetworkState {
+	out := in
+	out.Members = make([]protocol.Member, len(in.Members))
+	copy(out.Members, in.Members)
+	out.Tunnels = make([]protocol.Tunnel, len(in.Tunnels))
+	copy(out.Tunnels, in.Tunnels)
+	for i := range out.Tunnels {
+		if in.Tunnels[i].Lock != nil {
+			lk := *in.Tunnels[i].Lock
+			out.Tunnels[i].Lock = &lk
+		}
 	}
-	out := *f
-	return &out
+	return out
 }
 
 // loadConfig 读取并校验非敏感配置；文件不存在时返回默认空配置。
+// v0.1.x（version=1）配置被明确拒绝（不迁移）。
 func (s *localStore) loadConfig() (config.ClientConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -230,7 +256,7 @@ func (s *localStore) loadConfig() (config.ClientConfig, error) {
 	return cfg, nil
 }
 
-func (s *localStore) saveConfig(cfg config.ClientConfig, now time.Time) error {
+func (s *localStore) saveConfig(cfg config.ClientConfig, _ time.Time) error {
 	cfg.Version = config.ConfigVersion
 	if cfg.Networks == nil {
 		cfg.Networks = []config.NetworkProfile{}
@@ -264,7 +290,7 @@ func (s *localStore) loadSecrets() (config.ClientSecrets, error) {
 	}
 	plain, err := s.codec.Decrypt(blob)
 	if err != nil {
-		return config.ClientSecrets{}, fmt.Errorf("%w: %v", ErrSecretsUnavailable, err)
+		return config.ClientSecrets{}, fmt.Errorf("%w: %v（若来自不兼容的旧版本，请备份并清空数据目录后重新配置）", ErrSecretsUnavailable, err)
 	}
 	var sec config.ClientSecrets
 	if err := json.Unmarshal(plain, &sec); err != nil {
@@ -296,19 +322,20 @@ func (s *localStore) secretsFileExists() bool {
 	return err == nil
 }
 
+// loadState 读取客户端私有运行状态；文件不存在或旧版本/损坏时返回空状态（仅丢失终态标记与回退设备名）。
 func (s *localStore) loadState() (localState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	raw, err := os.ReadFile(s.statePath())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return localState{Version: localStateVersion, Networks: map[string]*networkFlags{}}, nil
+			return localState{Version: localStateVersion, Terminals: map[string]*terminalInfo{}}, nil
 		}
 		return localState{}, fmt.Errorf("client: read local state: %w", err)
 	}
 	var st localState
 	if err := json.Unmarshal(raw, &st); err != nil {
-		return localState{}, fmt.Errorf("client: parse local state: %w", err)
+		return localState{Version: localStateVersion, Terminals: map[string]*terminalInfo{}}, nil
 	}
 	st.normalize()
 	return st, nil
@@ -327,4 +354,17 @@ func (s *localStore) saveState(st localState) error {
 		return fmt.Errorf("client: save local state: %w", err)
 	}
 	return nil
+}
+
+// randomHexSuffix 返回 n 位小写十六进制随机串（用于 Windows-PC-xxxx 回退设备名）。
+func randomHexSuffix(n int) string {
+	b := make([]byte, (n+1)/2)
+	if _, err := cryptorand.Read(b); err != nil {
+		return "0000"[:n]
+	}
+	s := fmt.Sprintf("%x", b)
+	if len(s) < n {
+		return s
+	}
+	return s[:n]
 }

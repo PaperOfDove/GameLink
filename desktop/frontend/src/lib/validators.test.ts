@@ -1,170 +1,146 @@
 import { describe, expect, it } from 'vitest';
-import type { Service } from '../api/types';
+import type { Tunnel } from '../api/types';
 import {
   hostKeyHint,
   normalizeHostKey,
   normalizeServerAddress,
   parsePort,
-  ttlToExpiresAt,
-  utf8ByteLength,
   validateDisplayName,
-  validateServiceForm,
+  validateTunnelForm,
 } from './validators';
 
 const ZBASE = 'ybndrfg8ejkmcpqxot1uwisza345h769';
-function mockHostKey(fill = 'n'): string {
-  return `glhost_${fill.repeat(52)}`;
+const VALID_HOST_KEY = `glhost_${`n${ZBASE.repeat(2)}`.slice(0, 52)}`;
+
+function tunnel(partial: Partial<Tunnel>): Tunnel {
+  return {
+    serviceId: 'existing',
+    name: '既有隧道',
+    protocol: 'tcp',
+    localPort: 25565,
+    externalPort: 25565,
+    ownerType: 'member',
+    ownerId: 'me',
+    enabled: true,
+    lock: null,
+    quotaDisabled: false,
+    guestRetained: false,
+    online: true,
+    createdAt: 1,
+    updatedAt: 1,
+    ...partial,
+  };
 }
 
-describe('validateDisplayName', () => {
-  it('接受中英文与符号，拒绝空白、控制字符与超长名称', () => {
+const baseCtx = {
+  tunnels: [] as Tunnel[],
+  maxTunnels: 32,
+  playerQuota: 2,
+  actorRole: 1,
+  actorMemberId: '',
+};
+
+describe('显示名称与端口校验', () => {
+  it('名称：非空、无控制字符、UTF-8 ≤ 96 字节', () => {
     expect(validateDisplayName('周末开黑', '网络名称')).toBeNull();
-    expect(validateDisplayName('Minecraft 生存服 v2', '服务名称')).toBeNull();
-    expect(validateDisplayName('   ', '网络名称')).toBe('请输入网络名称。');
-    expect(validateDisplayName('a\u0001b', '服务名称')).toBe('服务名称不能包含控制字符。');
-    expect(validateDisplayName('鸽'.repeat(32), '网络名称')).toBeNull(); // 96 字节
-    expect(validateDisplayName('鸽'.repeat(33), '网络名称')).toContain('网络名称过长（最多 96 字节');
-    expect(utf8ByteLength('Minecraft 生存服')).toBe(9 + 1 + 9);
+    expect(validateDisplayName('   ', '网络名称')).toContain('请输入');
+    expect(validateDisplayName('a\u0000b', '网络名称')).toContain('控制字符');
+    expect(validateDisplayName('汉'.repeat(32), '网络名称')).toBeNull();
+    expect(validateDisplayName('汉'.repeat(33), '网络名称')).toContain('96 字节');
   });
 
-  it('支持自定义字节上限', () => {
-    expect(validateDisplayName('abcdef', '备注', 5)).toContain('最多 5 字节');
-    expect(validateDisplayName('abcde', '备注', 5)).toBeNull();
-  });
-});
-
-describe('parsePort', () => {
-  it('仅接受 1–65535 的十进制整数', () => {
+  it('端口：1–65535 整数', () => {
     expect(parsePort('25565', '端口')).toEqual({ value: 25565, error: null });
-    expect(parsePort('1', '端口')).toEqual({ value: 1, error: null });
-    expect(parsePort('65535', '端口')).toEqual({ value: 65535, error: null });
-    expect(parsePort('', '对外端口')).toEqual({ value: null, error: '请输入对外端口。' });
-    expect(parsePort('0', '对外端口')?.error).toContain('1–65535');
-    expect(parsePort('65536', '对外端口')).toEqual({ value: null, error: '对外端口超出范围，应为 1–65535。' });
-    expect(parsePort('12a', '本地目标端口')).toEqual({ value: null, error: '本地目标端口必须是 1–65535 之间的整数。' });
-    expect(parsePort('-1', '本地目标端口')?.error).toContain('整数');
-    expect(parsePort('25.5', '本地目标端口')?.error).toContain('整数');
+    expect(parsePort('0', '端口').error).toContain('超出范围');
+    expect(parsePort('65536', '端口').error).toContain('超出范围');
+    expect(parsePort('12a', '端口').error).toContain('整数');
+    expect(parsePort('', '端口').error).toContain('请输入');
   });
 });
 
-describe('validateServiceForm', () => {
-  const services: Service[] = [
-    { id: 's1', name: 'Minecraft 生存服', protocol: 'tcp', localPort: 25565, externalPort: 25565 },
-    { id: 's2', name: '基岩版', protocol: 'udp', localPort: 19132, externalPort: 19132 },
-  ];
-  const ctx = { services, maxServices: 32 };
-
-  it('生成规范化输入', () => {
-    const result = validateServiceForm(
-      { name: '  新服务  ', protocol: 'tcp', localPort: '8080', externalPort: '18080' },
-      ctx,
-      'net-1',
-    );
-    expect(result.errors).toEqual({});
-    expect(result.input).toEqual({
-      networkId: 'net-1',
-      name: '新服务',
-      protocol: 'tcp',
-      localPort: 8080,
-      externalPort: 18080,
-    });
+describe('隧道表单校验（端口冲突 / 配额 / 总上限）', () => {
+  it('合法创建返回参数', () => {
+    const result = validateTunnelForm({ name: ' 新隧道 ', protocol: 'udp', localPort: '27015', externalPort: '27015' }, baseCtx);
+    expect(result.params).toEqual({ name: '新隧道', protocol: 'udp', localPort: 27015, externalPort: 27015 });
   });
 
-  it('同一协议下对外端口重复时报错，不同协议允许相同端口', () => {
-    const conflict = validateServiceForm(
-      { name: '冲突', protocol: 'tcp', localPort: '8080', externalPort: '25565' },
-      ctx,
-      'net-1',
-    );
-    expect(conflict.input).toBeNull();
-    expect(conflict.errors.externalPort).toBe(
-      '对外端口 25565 已被「Minecraft 生存服」占用（TCP），请更换对外端口。',
-    );
-
-    const udpSame = validateServiceForm(
-      { name: 'UDP 同端口', protocol: 'udp', localPort: '25565', externalPort: '25565' },
-      ctx,
-      'net-1',
-    );
-    expect(udpSame.errors).toEqual({});
-    expect(udpSame.input?.externalPort).toBe(25565);
+  it('外部端口冲突：同协议同 externalPort 被占用；TCP 与 UDP 可共用', () => {
+    const ctx = { ...baseCtx, tunnels: [tunnel({ protocol: 'tcp', externalPort: 25565 })] };
+    const conflict = validateTunnelForm({ name: '新隧道', protocol: 'tcp', localPort: '25565', externalPort: '25565' }, ctx);
+    expect(conflict.params).toBeNull();
+    expect(conflict.errors.externalPort).toContain('外部端口 25565 冲突');
+    expect(conflict.errors.externalPort).toContain('既有隧道');
+    const udpOk = validateTunnelForm({ name: '新隧道', protocol: 'udp', localPort: '25565', externalPort: '25565' }, ctx);
+    expect(udpOk.params?.protocol).toBe('udp');
   });
 
-  it('汇总名称、端口与数量上限错误', () => {
-    const result = validateServiceForm(
-      { name: ' ', protocol: 'tcp', localPort: '', externalPort: '70000' },
-      { services: [], maxServices: 0 },
-      'net-1',
+  it('编辑自身隧道时排除自身，不检查配额与总上限', () => {
+    const mine = tunnel({ serviceId: 'mine', protocol: 'tcp', externalPort: 25565 });
+    const ctx = {
+      ...baseCtx,
+      tunnels: [mine, tunnel({ serviceId: 'other1', externalPort: 11111 }), tunnel({ serviceId: 'other2', externalPort: 1234 })],
+      actorRole: 3,
+      actorMemberId: 'me',
+      editingServiceId: 'mine',
+    };
+    const result = validateTunnelForm({ name: '改名', protocol: 'tcp', localPort: '25565', externalPort: '25565' }, ctx);
+    expect(result.params).toEqual({ name: '改名', protocol: 'tcp', localPort: 25565, externalPort: 25565 });
+    const conflict = validateTunnelForm({ name: '抢占', protocol: 'tcp', localPort: '1', externalPort: '1234' }, ctx);
+    expect(conflict.errors.externalPort).toContain('外部端口 1234 冲突');
+  });
+
+  it('玩家配额：已有 2 条自有（含停用/锁定）时创建被拒；管理员/房主不受 2 条限制', () => {
+    const owned = [
+      tunnel({ serviceId: 'a', ownerId: 'me', enabled: false }),
+      tunnel({ serviceId: 'b', ownerId: 'me', lock: { level: 'admin', actorId: 'x', actorRole: 2, lockedAt: 1 } }),
+    ];
+    const ctx = {
+      ...baseCtx,
+      tunnels: owned,
+      actorRole: 3,
+      actorMemberId: 'me',
+    };
+    const player = validateTunnelForm({ name: '第三条', protocol: 'tcp', localPort: '1', externalPort: '30000' }, ctx);
+    expect(player.params).toBeNull();
+    expect(player.errors.quota).toContain('最多创建 2 条');
+    const playerOthers = validateTunnelForm(
+      { name: '只有他人隧道', protocol: 'tcp', localPort: '1', externalPort: '30000' },
+      { ...ctx, tunnels: [tunnel({ serviceId: 'x', ownerId: 'other' }), tunnel({ serviceId: 'y', ownerId: 'other', externalPort: 2 })] },
     );
-    expect(result.input).toBeNull();
-    expect(result.errors.name).toBe('请输入服务名称。');
-    expect(result.errors.localPort).toBe('请输入本地目标端口。');
-    expect(result.errors.externalPort).toBe('对外端口超出范围，应为 1–65535。');
-    expect(result.errors.limit).toContain('服务数量上限（0 个）');
+    expect(playerOthers.params).not.toBeNull();
+    // 管理员 / 房主即使已有 2 条也不受配额限制
+    for (const role of [1, 2]) {
+      const ok = validateTunnelForm(
+        { name: '第三条', protocol: 'tcp', localPort: '1', externalPort: '30000' },
+        { ...ctx, actorRole: role },
+      );
+      expect(ok.params).not.toBeNull();
+    }
+  });
+
+  it('网络总上限 32 条', () => {
+    const full = Array.from({ length: 32 }, (_, i) => tunnel({ serviceId: `s${i}`, externalPort: i + 1 }));
+    const result = validateTunnelForm({ name: '第 33 条', protocol: 'tcp', localPort: '1', externalPort: '40000' }, { ...baseCtx, tunnels: full });
+    expect(result.params).toBeNull();
+    expect(result.errors.limit).toContain('总上限（32 条）');
   });
 });
 
-describe('normalizeServerAddress', () => {
-  it('补默认端口 443 并规范化', () => {
+describe('服务器地址与建房密钥', () => {
+  it('地址规范化为 host:port', () => {
     expect(normalizeServerAddress('relay.example.com')).toEqual({ address: 'relay.example.com:443' });
-    expect(normalizeServerAddress('  relay.example.com:8443  ')).toEqual({ address: 'relay.example.com:8443' });
-    expect(normalizeServerAddress('203.0.113.10')).toEqual({ address: '203.0.113.10:443' });
-    expect(normalizeServerAddress('[2001:db8::1]:443')).toEqual({ address: '[2001:db8::1]:443' });
-    expect(normalizeServerAddress('2001:db8::1')).toEqual({ address: '[2001:db8::1]:443' });
+    expect(normalizeServerAddress(' 203.0.113.10:8443 ')).toEqual({ address: '203.0.113.10:8443' });
+    expect(normalizeServerAddress('https://relay.example.com').error).toContain('host:port');
+    expect(normalizeServerAddress('relay.example.com:70000').error).toContain('超出范围');
+    expect(normalizeServerAddress('').error).toContain('请输入');
   });
 
-  it('拒绝协议前缀、空白、非法端口与非法字符', () => {
-    expect(normalizeServerAddress('')?.error).toBe('请输入服务器地址。');
-    expect(normalizeServerAddress('https://relay.example.com')?.error).toContain('无需填写 https:// 等前缀');
-    expect(normalizeServerAddress('relay example.com')?.error).toContain('不能包含空格');
-    expect(normalizeServerAddress('relay.example.com:0')?.error).toContain('端口号超出范围');
-    expect(normalizeServerAddress('relay.example.com:65536')?.error).toContain('端口号超出范围');
-    expect(normalizeServerAddress('relay.example.com:abc')?.error).toContain('端口号必须是数字');
-    expect(normalizeServerAddress('relay.example.com:')?.error).toBe('端口号不能为空，应为 1–65535。');
-    expect(normalizeServerAddress('relay.example.com:443:1')?.error).toContain('服务器地址格式不正确');
-    expect(normalizeServerAddress(':443')?.error).toBe('服务器地址缺少主机名或 IP。');
-    expect(normalizeServerAddress('relay/path:443')?.error).toContain('服务器主机名包含不允许的字符');
-    expect(normalizeServerAddress('relay@home:443')?.error).toContain('服务器主机名包含不允许的字符');
-    expect(normalizeServerAddress(`[2001:db8::1`).error).toContain('IPv6 地址格式');
-    expect(normalizeServerAddress('[relay.example.com]:443')?.error).toContain('纯 IPv6');
-    expect(normalizeServerAddress(`${'a'.repeat(260)}`)?.error).toContain('过长');
-    const longHost = `${'a'.repeat(254)}:443`;
-    expect(normalizeServerAddress(longHost)?.error).toContain('过长');
-  });
-});
-
-describe('normalizeHostKey', () => {
-  it('接受 glhost_ + 52 位 z-base-32 字符（大小写与首尾空白不敏感）', () => {
-    const text = mockHostKey('n');
-    expect(normalizeHostKey(`  ${text.toUpperCase()}  `)).toEqual({ key: text });
-    const alphabet = `glhost_${ZBASE}${ZBASE.slice(0, 20)}`;
-    expect(alphabet.length).toBe(7 + 52);
-    const ok = normalizeHostKey(alphabet);
-    expect(ok.key).toBe(alphabet);
-    expect(ok.error).toBeUndefined();
-  });
-
-  it('给出针对性的格式错误', () => {
-    expect(normalizeHostKey('')?.error).toBe('请输入建房密钥。');
-    expect(normalizeHostKey('abc')?.error).toContain('应以 glhost_ 开头');
-    expect(normalizeHostKey('glhost_abc')?.error).toBe('建房密钥长度不正确：glhost_ 后应恰好为 52 位字符（当前 3 位）。');
-    expect(normalizeHostKey(`glhost_${'n'.repeat(51)}0`)?.error).toContain('包含无效字符');
-    expect(normalizeHostKey(`glhost_${'y'.repeat(52)}`)?.error).toBe('建房密钥无效：不能使用全零密钥。');
-  });
-
-  it('掩码只保留末尾 4 位', () => {
-    const key = `glhost_${'n'.repeat(48)}ab12`;
-    expect(hostKeyHint(key)).toBe(`glhost_${'•'.repeat(12)}ab12`);
-    expect(hostKeyHint(key)).not.toContain('nnnn');
-  });
-});
-
-describe('ttlToExpiresAt', () => {
-  it('按当前时间换算有效期档位，长期有效返回 0', () => {
-    const now = Date.UTC(2026, 11, 23, 2, 0, 0);
-    expect(ttlToExpiresAt('never', now)).toBe(0);
-    expect(ttlToExpiresAt('1d', now)).toBe(Math.floor(now / 1000) + 86400);
-    expect(ttlToExpiresAt('3d', now)).toBe(Math.floor(now / 1000) + 3 * 86400);
-    expect(ttlToExpiresAt('7d', now)).toBe(Math.floor(now / 1000) + 7 * 86400);
+  it('建房密钥：glhost_ + 52 位 z-base-32；掩码仅保留末 4 位', () => {
+    const ok = normalizeHostKey(`  ${VALID_HOST_KEY.toUpperCase()}  `);
+    expect(ok.key).toBe(VALID_HOST_KEY);
+    expect(hostKeyHint(VALID_HOST_KEY)).toBe(`glhost_${'•'.repeat(12)}${VALID_HOST_KEY.slice(-4)}`);
+    expect(normalizeHostKey('glhost_short').error).toContain('长度不正确');
+    expect(normalizeHostKey(`glhost_${'0'.repeat(52)}`).error).toContain('无效字符');
+    expect(normalizeHostKey(`glhost_${'y'.repeat(52)}`).error).toContain('全零');
   });
 });

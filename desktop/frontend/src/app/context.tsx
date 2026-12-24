@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { AppMode, Bootstrap, LogEntry, PageKey } from '../api/types';
+import type { AppMode, Bootstrap, DesktopBridge, LogEntry, PageKey } from '../api/types';
 
 export type ToastKind = 'success' | 'error' | 'info' | 'warning';
 
@@ -11,6 +11,8 @@ export interface ToastItem {
 }
 
 export interface AppContextValue {
+  /** 当前使用的桌面桥接（Wails 绑定或 TS Mock；测试可注入）。 */
+  bridge: DesktopBridge;
   /** 最近一次从桥接层获取的完整状态。 */
   boot: Bootstrap;
   logs: LogEntry[];

@@ -28,7 +28,7 @@ export function ServerFormModal({ server, onClose }: ServerFormModalProps) {
   const { boot, refresh, toast } = useApp();
   const isEdit = Boolean(server);
   const refCount = server
-    ? boot.networks.filter((n) => n.role === 'host' && n.serverId === server.id).length
+    ? boot.networks.filter((n) => n.role === 1 && n.serverId === server.id).length
     : 0;
   const addressLocked = Boolean(server && refCount > 0);
 

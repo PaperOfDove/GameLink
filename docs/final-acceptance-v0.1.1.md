@@ -1,6 +1,8 @@
 # Game Link（鸽链）v0.1.1 最终集成验收报告
 
-> **当前版本：v0.1.1（发布候选）**　**验收日期：2026-12-23（Asia/Shanghai）**　**任务：`t7 [release-integrate]`**（Timeline `tree-cf0e116a19f0d05a`）　**执行：`architect`（集成架构师）**
+> **历史文档（v0.1.1 最终验收）**：本报告仅记录 v0.1.1 的验收结果，不适用于 v0.2.0。v0.2.0 的发布说明、升级与验证边界见 [`release-v0.2.0.md`](release-v0.2.0.md)、[`release.md`](release.md)，独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md)，Linux 复测任务书见 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)。
+>
+> **当时版本：v0.1.1（发布候选）**　**验收日期：2026-12-23（Asia/Shanghai）**　**任务：`t7 [release-integrate]`**（Timeline `tree-cf0e116a19f0d05a`）　**执行：`architect`（集成架构师）**
 >
 > **适用范围**：本报告只针对 **v0.1.1**。v0.1.0 的 t9 最终集成验收报告原文保留在 [`final-acceptance.md`](final-acceptance.md)（历史文档；其中 exe 哈希 `e7cef248…df90`、Docker 默认 `443/udp` + `cap_add`、测试计数等均为 v0.1.0 当时的事实，**不适用于 v0.1.1**）。v0.1.1 发布清单与验证边界见 [`release.md`](release.md) 与 [`release-v0.1.1.md`](release-v0.1.1.md)，Linux 实机复测任务书见 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)。
 >

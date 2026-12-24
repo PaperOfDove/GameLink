@@ -11,16 +11,16 @@ import (
 	"unsafe"
 )
 
-// Windows 下敏感字段（建房密钥、邀请密钥、设备种子）只经 DPAPI 加密落盘：
+// Windows 下敏感字段（建房密钥、自己的邀请密钥明文、设备种子）只经 DPAPI 加密落盘：
 // CryptProtectData 使用当前用户作用域（CRYPTPROTECT_UI_FORBIDDEN，不弹 UI），
 // 并附加固定的应用级 entropy，使密文难以被其他程序直接解密后滥用。
-// 密文文件 secrets.dat = ASCII("GLDPAPI1") || DPAPI blob。
+// 密文文件 secrets.dat = ASCII("GLDPAPI2") || DPAPI blob（v2 与新 entropy 绑定；旧 v1 密文不兼容）。
 const (
-	dpapiMagic              = "GLDPAPI1"
+	dpapiMagic              = "GLDPAPI2"
 	cryptProtectUIForbidden = 0x1
 )
 
-var secretEntropy = []byte("game-link/v1/client-secrets")
+var secretEntropy = []byte("game-link/v2/client-secrets")
 
 type dataBlob struct {
 	cbData uint32
@@ -84,7 +84,7 @@ func (dpapiCodec) Encrypt(plain []byte) ([]byte, error) {
 
 func (dpapiCodec) Decrypt(blob []byte) ([]byte, error) {
 	if !bytes.HasPrefix(blob, []byte(dpapiMagic)) {
-		return nil, errors.New("unrecognized secret store format (expected DPAPI blob)")
+		return nil, errors.New("unrecognized secret store format (expected gamelink/2 DPAPI blob)")
 	}
 	return dpapiCrypt(procCryptUnprotectData, blob[len(dpapiMagic):])
 }

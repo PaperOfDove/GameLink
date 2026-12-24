@@ -2,6 +2,7 @@ package invite
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
@@ -11,357 +12,350 @@ import (
 	"github.com/game-link/game-link/pkg/zbase32"
 )
 
-// sampleInvite 返回仅用于测试的合成邀请数据（不是任何真实服务器信息）。
-func sampleInvite() Invite {
-	var inv Invite
-	inv.ServerAddress = "relay.example.com:443"
-	for i := 0; i < 32; i++ {
-		inv.CertFingerprint[i] = byte(i + 1)
-		inv.InviteKey[i] = byte(0x40 + i)
-	}
-	for i := 0; i < 16; i++ {
-		inv.NetworkID[i] = byte(0xa0 + i)
-	}
-	inv.ExpiresAt = 1800000000
-	return inv
-}
+// knownAnswer 是协议文档 §10.4 记录的合成已知答案向量；由 TestEncodeKnownAnswer 核对。
+const knownAnswer = "GLI2-yekzr-3mccf-h1h3m-acfsz-y5dff-3ts65-j4go4-dgyen-ycnyk-bo8by-rowna-cbw8y-6rytn-ejtef-esnhc-b1go5-doqth-83ywn-o4fe7-rwsuk-xkfji-ki43m-pqi7y-rno1d-etnwc-t4ejf-frsun-pj38i-ywk1k-pkfki-1zmbc-iws4h-mixf6-yyyyy-ygs1q-1yd54-f9c13-y"
 
-// 已知答案向量：合成数据经 Encode 得到的规范邀请码。格式一旦变更必须升级版本。
-const knownVector = "GLI1-yrkzr-3mccf-h1h3m-acfsz-y5dff-3ts65-j4go4-dgyen-ycnyk-bo8by-rowna-cbw8y-6rytn-ejtef-esnhc-b1go5-doqth-83ywn-o4fe7-rwsuk-xkfji-ki43m-pqi7y-rno1d-etnwc-t4ejf-frsun-pj38i-ywk1k-pkfki-1zmbc-iws4h-mixf6-yyyyy-ygs1q-1ydb4-agc44-c"
-
-func TestKnownVector(t *testing.T) {
-	code, err := Encode(sampleInvite())
-	if err != nil {
-		t.Fatal(err)
+func testInvite() Invite {
+	var fp protocol.Fingerprint
+	for i := range fp {
+		fp[i] = byte(i + 1)
 	}
-	t.Logf("known vector: %s (len %d)", code, len(code))
-	if code != knownVector {
-		t.Fatalf("Encode(sampleInvite()) =\n%s\nwant\n%s", code, knownVector)
+	netID := protocol.NetworkID{0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf}
+	var key protocol.InviteKey
+	for i := range key {
+		key[i] = byte(0x40 + i)
 	}
-	inv, err := Decode(knownVector)
-	if err != nil {
-		t.Fatalf("Decode(knownVector): %v", err)
-	}
-	if inv != sampleInvite() {
-		t.Fatalf("decoded known vector mismatch: %+v", inv)
+	return Invite{
+		ServerAddress:   "relay.example.com:443",
+		CertFingerprint: fp,
+		NetworkID:       netID,
+		InviteKey:       key,
+		ExpiresAt:       1800000000,
 	}
 }
 
-func TestEncodeCanonicalFormat(t *testing.T) {
-	code, err := Encode(sampleInvite())
+func TestInviteV2Constants(t *testing.T) {
+	if FormatVersion != 2 || CodePrefix != "GLI2" {
+		t.Fatalf("FormatVersion=%d CodePrefix=%q, want 2/GLI2", FormatVersion, CodePrefix)
+	}
+	if checksumDomain != "gamelink/v2/invite-checksum" {
+		t.Fatalf("checksum domain = %q", checksumDomain)
+	}
+	if TTLNever != 0 || TTL1Day != 24*time.Hour || TTL3Days != 72*time.Hour || TTL7Days != 168*time.Hour || TTLPlayer != 600*time.Second {
+		t.Fatalf("TTL presets wrong")
+	}
+	// TTL 与 protocol 的角色预设一致。
+	cases := []struct {
+		role protocol.Role
+		ttl  time.Duration
+		ok   bool
+	}{
+		{protocol.RoleHost, TTLNever, true}, {protocol.RoleHost, TTL1Day, true}, {protocol.RoleHost, TTL3Days, true}, {protocol.RoleHost, TTL7Days, true}, {protocol.RoleHost, TTLPlayer, false},
+		{protocol.RoleAdmin, TTLNever, true}, {protocol.RoleAdmin, TTL7Days, true}, {protocol.RoleAdmin, TTLPlayer, false},
+		{protocol.RolePlayer, TTLPlayer, true}, {protocol.RolePlayer, TTLNever, false}, {protocol.RolePlayer, TTL1Day, false},
+		{protocol.RoleGuest, TTLNever, false}, {protocol.RoleGuest, TTLPlayer, false},
+	}
+	for _, tc := range cases {
+		if got := ValidTTLSeconds(tc.role, int64(tc.ttl/time.Second)); got != tc.ok {
+			t.Errorf("ValidTTLSeconds(%s, %s) = %v, want %v", tc.role, tc.ttl, got, tc.ok)
+		}
+		if got := protocol.InviteTTLAllowed(tc.role, int64(tc.ttl/time.Second)); got != tc.ok {
+			t.Errorf("protocol.InviteTTLAllowed(%s, %s) = %v, want %v", tc.role, tc.ttl, got, tc.ok)
+		}
+	}
+}
+
+func TestExpiryHelpers(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	if got := ExpiryFromTTL(now, TTLPlayer); got != 1800000600 {
+		t.Errorf("ExpiryFromTTL(TTLPlayer) = %d", got)
+	}
+	if got := ExpiryFromTTL(now, TTLNever); got != 0 {
+		t.Errorf("ExpiryFromTTL(TTLNever) = %d, want 0", got)
+	}
+	if got := ExpiryFromTTL(now, -time.Second); got != 0 {
+		t.Errorf("ExpiryFromTTL(negative) = %d, want 0", got)
+	}
+	if got := ExpiryFromSeconds(now, 86400); got != 1800086400 {
+		t.Errorf("ExpiryFromSeconds = %d", got)
+	}
+	if got := ExpiryFromSeconds(now, 0); got != 0 {
+		t.Errorf("ExpiryFromSeconds(0) = %d, want 0", got)
+	}
+	inv := testInvite()
+	if inv.IsExpired(time.Unix(1799999999, 0)) {
+		t.Errorf("invite reported expired before expires_at")
+	}
+	if !inv.IsExpired(now) {
+		t.Errorf("invite must be expired at now == expires_at")
+	}
+	if !inv.IsExpired(time.Unix(1800000001, 0)) {
+		t.Errorf("invite must be expired after expires_at")
+	}
+	never := inv
+	never.ExpiresAt = 0
+	if never.IsExpired(time.Unix(4102444800, 0)) {
+		t.Errorf("never-expiring invite reported expired")
+	}
+}
+
+func TestEncodeDecodeRoundTrip(t *testing.T) {
+	inv := testInvite()
+	code, err := Encode(inv)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Encode: %v", err)
 	}
-	if !strings.HasPrefix(code, "GLI1-") {
-		t.Fatalf("missing GLI1- prefix: %q", code)
+	if !strings.HasPrefix(code, "GLI2-") {
+		t.Fatalf("code prefix = %q", code[:min(8, len(code))])
 	}
-	if code != strings.ToUpper(code) && strings.ToLower(code[5:]) != code[5:] {
-		t.Fatalf("body must be lowercase: %q", code)
+	if strings.HasPrefix(code, "GLI1") {
+		t.Fatalf("v2 code must not start with GLI1")
 	}
-	groups := strings.Split(code[len("GLI1-"):], "-")
-	if len(groups) < 10 {
-		t.Fatalf("expected many groups, got %d", len(groups))
-	}
+	// 分组格式：前缀后每 5 字符一组，'-' 分隔；最后一组可不足 5 字符。
+	payloadPart := code[len(CodePrefix)+1:]
+	groups := strings.Split(payloadPart, "-")
 	for i, g := range groups {
 		if len(g) == 0 || len(g) > groupSize {
-			t.Fatalf("group %d has invalid length %d", i, len(g))
+			t.Errorf("group %d length %d invalid", i, len(g))
 		}
 		if i < len(groups)-1 && len(g) != groupSize {
-			t.Fatalf("non-final group %d has length %d, want %d", i, len(g), groupSize)
+			t.Errorf("non-final group %d length %d, want %d", i, len(g), groupSize)
 		}
-		for _, r := range g {
-			if !strings.ContainsRune(zbase32.Alphabet, r) {
-				t.Fatalf("group %d contains non-alphabet character %q", i, r)
+		for j := 0; j < len(g); j++ {
+			if strings.IndexByte("ybndrfg8ejkmcpqxot1uwisza345h769", g[j]) < 0 {
+				t.Errorf("group %d contains non-alphabet lowercase char %q", i, g[j])
 			}
 		}
 	}
-	// 确定性。
-	code2, _ := Encode(sampleInvite())
-	if code != code2 {
-		t.Fatalf("Encode is not deterministic")
+	dec, err := Decode(code)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
 	}
-	// 长字符串：远大于 128 字符。
-	if len(code) < 128 {
-		t.Fatalf("invite code unexpectedly short: %d", len(code))
+	if dec != inv {
+		t.Fatalf("round trip mismatch:\n got %+v\nwant %+v", dec, inv)
+	}
+	// 复制粘贴容错：大小写、空白、换行与 '-' 分组。
+	messy := "  \n" + strings.ToLower(code[:8]) + " \t" + strings.ToUpper(strings.ReplaceAll(code[8:], "-", " - ")) + "\n"
+	dec2, err := Decode(messy)
+	if err != nil || dec2 != inv {
+		t.Fatalf("Decode(messy) = %+v, %v", dec2, err)
+	}
+	// 去掉所有 '-' 与空白亦可解码。
+	dec3, err := Decode(strings.NewReplacer("-", "", " ", "", "\n", "").Replace(code))
+	if err != nil || dec3 != inv {
+		t.Fatalf("Decode(ungrouped) = %+v, %v", dec3, err)
 	}
 }
 
-func TestDecodeAcceptsMessyInput(t *testing.T) {
-	inv := sampleInvite()
+func TestEncodeKnownAnswer(t *testing.T) {
+	inv := testInvite()
 	code, err := Encode(inv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := strings.ToLower(code[len("GLI1-"):])
-	noHyphens := "GLI1" + strings.ReplaceAll(body, "-", "")
-	variants := []string{
-		code,
-		strings.ToLower(code),
-		strings.ToUpper(code),
-		"  " + code + "  \n",
-		"GLI1-" + strings.ReplaceAll(body, "-", " ") + "\r\n",
-		noHyphens,
-		strings.ToLower(noHyphens),
-		// 模拟聊天软件按固定宽度折行：在任意位置插入换行和空格。
-		wrap(code, 37),
-		wrap(code, 11),
-		"\t" + strings.ReplaceAll(code, "-", "-\n") + "\n",
+	t.Logf("GLI2 known answer (%d chars): %s", len(code), code)
+	if knownAnswer != "" && code != knownAnswer {
+		t.Fatalf("known answer mismatch:\n got %s\nwant %s", code, knownAnswer)
 	}
-	for i, v := range variants {
-		got, err := Decode(v)
-		if err != nil {
-			t.Errorf("variant %d: Decode error: %v", i, err)
-			continue
-		}
-		if got != inv {
-			t.Errorf("variant %d: decoded invite mismatch", i)
-		}
+	dec, err := Decode(code)
+	if err != nil || dec != inv {
+		t.Fatalf("known answer decode: %v", err)
 	}
 }
 
-func wrap(s string, width int) string {
-	var b strings.Builder
-	for i, r := range s {
-		if i > 0 && i%width == 0 {
-			b.WriteString("\r\n ")
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-func TestDecodeChecksumAndTruncation(t *testing.T) {
-	code, _ := Encode(sampleInvite())
-	norm := strings.ToLower(strings.ReplaceAll(code, "-", ""))
-	body := norm[len("gli1"):]
-
-	// 翻转载荷中部一个字符（保持在字母表内）→ 校验和不匹配。
-	for _, pos := range []int{0, 10, len(body) / 2, len(body) - 12} {
-		repl := byte('y')
-		if body[pos] == 'y' {
-			repl = 'b'
-		}
-		mutated := body[:pos] + string(repl) + body[pos+1:]
-		_, err := Decode("GLI1" + mutated)
-		if !errors.Is(err, ErrChecksum) {
-			t.Errorf("mutating body[%d]: error = %v, want ErrChecksum", pos, err)
-		}
-	}
-
-	// 截断若干字符：应被拒绝（校验和不匹配或结构非法）。
-	for _, cut := range []int{1, 5, 11, 50, len(body) - 1} {
-		_, err := Decode("GLI1" + body[:len(body)-cut])
-		if err == nil {
-			t.Errorf("truncating %d chars was accepted", cut)
-			continue
-		}
-		if !errors.Is(err, ErrChecksum) && !errors.Is(err, ErrMalformed) {
-			t.Errorf("truncating %d chars: unexpected error %v", cut, err)
-		}
-	}
-	// 追加一个字符：应被拒绝。
-	for _, extra := range []string{"y", "b", "3"} {
-		if _, err := Decode("GLI1" + body + extra); err == nil {
-			t.Errorf("appending %q was accepted", extra)
-		}
-	}
-	// 大量随机单字符替换中，绝大多数应报错（允许极少数落在合法 padding 上但校验必失败）。
-	accepted := 0
-	for i := 0; i < len(body); i++ {
-		repl := byte('y')
-		if body[i] == 'y' {
-			repl = 'b'
-		}
-		if _, err := Decode("GLI1" + body[:i] + string(repl) + body[i+1:]); err == nil {
-			accepted++
-		}
-	}
-	if accepted != 0 {
-		t.Errorf("%d single-character mutations were accepted", accepted)
-	}
-}
-
-func buildRaw(payload []byte) string {
-	sum := checksum(payload)
-	raw := append(append([]byte{}, payload...), sum[:]...)
-	return "GLI1-" + zbase32.Encode(raw)
-}
-
-func TestDecodeRejectsBadPrefixAndGarbage(t *testing.T) {
-	cases := []struct {
-		in   string
-		want error
-	}{
-		{"", ErrMalformed},
-		{"   \n\t", ErrMalformed},
-		{"hello world", ErrMalformed},
-		{"GLI2-" + strings.Repeat("y", 100), ErrUnsupportedVersion},
-		{"GLX1-" + strings.Repeat("y", 100), ErrMalformed},
-		{"GLI1-" + strings.Repeat("0", 100), ErrMalformed}, // '0' 不在字母表
-		{"GLI1-é" + strings.Repeat("y", 100), ErrMalformed},
-		{"GLI1-yy", ErrMalformed}, // 解码过短
-	}
-	for _, tc := range cases {
-		_, err := Decode(tc.in)
-		if !errors.Is(err, tc.want) {
-			t.Errorf("Decode(%q...) error = %v, want %v", truncate(tc.in, 16), err, tc.want)
-		}
-	}
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
-}
-
-func TestDecodeCraftedValidChecksum(t *testing.T) {
-	inv := sampleInvite()
-	goodPayload := func() []byte {
-		code, err := Encode(inv)
-		if err != nil {
-			t.Fatal(err)
-		}
-		norm := strings.ReplaceAll(strings.ToLower(code[len("GLI1-"):]), "-", "")
-		raw, err := zbase32.Decode(norm)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return append([]byte{}, raw[:len(raw)-ChecksumSize]...)
-	}()
-
-	// 1) 结构完整、校验和正确，但版本字节为 2 → ErrUnsupportedVersion。
-	future := append([]byte{}, goodPayload...)
-	future[0] = 2
-	if _, err := Decode(buildRaw(future)); !errors.Is(err, ErrUnsupportedVersion) {
-		t.Errorf("crafted version 2: error = %v, want ErrUnsupportedVersion", err)
-	}
-
-	// 2) 地址长度合法但内容非法（含空格）→ ErrInvalidAddress。
-	badAddr := []byte("bad address:443")
-	payload := []byte{FormatVersion, byte(len(badAddr))}
-	payload = append(payload, badAddr...)
-	payload = append(payload, inv.CertFingerprint[:]...)
-	payload = append(payload, inv.NetworkID[:]...)
-	payload = append(payload, inv.InviteKey[:]...)
-	payload = append(payload, make([]byte, 8)...)
-	if _, err := Decode(buildRaw(payload)); !errors.Is(err, ErrInvalidAddress) {
-		t.Errorf("crafted bad address: error = %v, want ErrInvalidAddress", err)
-	}
-
-	// 3) 字段长度不符（地址长度字段多 1）→ ErrMalformed（校验和正确）。
-	lenMismatch := append([]byte{}, goodPayload...)
-	lenMismatch[1]++
-	if _, err := Decode(buildRaw(lenMismatch)); !errors.Is(err, ErrMalformed) {
-		t.Errorf("crafted length mismatch: error = %v, want ErrMalformed", err)
-	}
-
-	// 4) 零邀请密钥（校验和正确）→ ErrMalformed。
-	zeroKey := append([]byte{}, goodPayload...)
-	keyStart := 2 + len(inv.ServerAddress) + 32 + 16
-	for i := keyStart; i < keyStart+32; i++ {
-		zeroKey[i] = 0
-	}
-	if _, err := Decode(buildRaw(zeroKey)); !errors.Is(err, ErrMalformed) {
-		t.Errorf("crafted zero invite key: error = %v, want ErrMalformed", err)
-	}
-
-	// 5) 重新编码同长度但不同地址内容 → 解析出的地址应来自载荷。
-	addr2 := "relay.example.org:443"
-	if len(addr2) != len(inv.ServerAddress) {
-		t.Fatalf("test addresses must have equal length")
-	}
-	other := append([]byte{}, goodPayload...)
-	copy(other[2:2+len(addr2)], addr2)
-	got, err := Decode(buildRaw(other))
+func TestDecodeWireLayout(t *testing.T) {
+	inv := testInvite()
+	code, err := Encode(inv)
 	if err != nil {
-		t.Fatalf("crafted valid invite with modified address: %v", err)
+		t.Fatal(err)
 	}
-	if got.ServerAddress != addr2 {
-		t.Errorf("address = %q, want %q", got.ServerAddress, addr2)
+	norm := strings.ToLower(strings.NewReplacer("-", "", " ", "", "\n", "").Replace(code))
+	raw, err := zbase32.Decode(norm[len(CodePrefix):])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 载荷长度：1 version + 1 addr_len + len(addr) + 32 fp + 16 net + 32 key + 8 exp + 5 checksum。
+	if want := 2 + len(inv.ServerAddress) + 32 + 16 + 32 + 8 + 5; len(raw) != want {
+		t.Fatalf("decoded binary length = %d, want %d", len(raw), want)
+	}
+	body := raw[:len(raw)-ChecksumSize]
+	wantSum := raw[len(raw)-ChecksumSize:]
+	if body[0] != 0x02 {
+		t.Errorf("payload version byte = 0x%02X, want 0x02", body[0])
+	}
+	if int(body[1]) != len(inv.ServerAddress) {
+		t.Errorf("addr_len byte = %d", body[1])
+	}
+	pos := 2
+	if got := string(body[pos : pos+len(inv.ServerAddress)]); got != inv.ServerAddress {
+		t.Errorf("address in payload = %q", got)
+	}
+	pos += len(inv.ServerAddress)
+	if string(body[pos:pos+32]) != string(inv.CertFingerprint[:]) {
+		t.Errorf("cert fingerprint bytes mismatch")
+	}
+	pos += 32
+	if string(body[pos:pos+16]) != string(inv.NetworkID[:]) {
+		t.Errorf("network id bytes mismatch")
+	}
+	pos += 16
+	if string(body[pos:pos+32]) != string(inv.InviteKey[:]) {
+		t.Errorf("invite key bytes mismatch")
+	}
+	pos += 32
+	if got := binary.BigEndian.Uint64(body[pos : pos+8]); got != uint64(inv.ExpiresAt) {
+		t.Errorf("expires_at in payload = %d, want %d", got, inv.ExpiresAt)
+	}
+	h := sha256.New()
+	h.Write([]byte("gamelink/v2/invite-checksum"))
+	h.Write(body)
+	sum := h.Sum(nil)
+	if string(wantSum) != string(sum[:ChecksumSize]) {
+		t.Errorf("checksum is not v2 domain-separated truncated SHA-256")
+	}
+	// 同输入固定输出。
+	code2, _ := Encode(inv)
+	if code != code2 {
+		t.Errorf("Encode not deterministic")
 	}
 }
 
-func TestEncodeRejectsInvalid(t *testing.T) {
-	base := sampleInvite()
-	cases := []struct {
-		name string
-		mut  func(*Invite)
-		want error
-	}{
-		{"empty address", func(i *Invite) { i.ServerAddress = "" }, ErrInvalidAddress},
-		{"bad address", func(i *Invite) { i.ServerAddress = "relay.example.com" }, ErrInvalidAddress},
-		{"address with space", func(i *Invite) { i.ServerAddress = "relay example.com:443" }, ErrInvalidAddress},
-		{"too long address", func(i *Invite) { i.ServerAddress = strings.Repeat("a", 260) + ":443" }, ErrInvalidAddress},
-		{"zero fingerprint", func(i *Invite) { i.CertFingerprint = protocol.Fingerprint{} }, ErrMalformed},
-		{"zero network id", func(i *Invite) { i.NetworkID = protocol.NetworkID{} }, ErrMalformed},
-		{"zero invite key", func(i *Invite) { i.InviteKey = protocol.InviteKey{} }, ErrMalformed},
-		{"negative expiry", func(i *Invite) { i.ExpiresAt = -1 }, ErrMalformed},
+func TestDecodeRejectsOldAndBadCodes(t *testing.T) {
+	inv := testInvite()
+	code, _ := Encode(inv)
+
+	// GLI1（v0.1.x）前缀必须明确报不支持版本，不得被误解析。
+	old := "GLI1-" + code[len("GLI2-"):]
+	if _, err := Decode(old); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Errorf("GLI1 code error = %v, want ErrUnsupportedVersion", err)
 	}
-	for _, tc := range cases {
-		inv := base
-		tc.mut(&inv)
-		code, err := Encode(inv)
-		if !errors.Is(err, tc.want) {
-			t.Errorf("%s: error = %v, want %v (code=%q)", tc.name, err, tc.want, code)
+	if _, err := Decode("GLI3-abcdef"); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Errorf("GLI3 code error = %v, want ErrUnsupportedVersion", err)
+	}
+	if _, err := Decode("XYZ2-abcdef"); !errors.Is(err, ErrMalformed) {
+		t.Errorf("missing prefix error = %v, want ErrMalformed", err)
+	}
+	if _, err := Decode(""); !errors.Is(err, ErrMalformed) {
+		t.Errorf("empty code error = %v, want ErrMalformed", err)
+	}
+	if _, err := Decode("GLI2-例子"); !errors.Is(err, ErrMalformed) {
+		t.Errorf("non-ASCII code error = %v, want ErrMalformed", err)
+	}
+	if _, err := Decode(code[:len(code)-1]); !errors.Is(err, ErrChecksum) && !errors.Is(err, ErrMalformed) {
+		t.Errorf("truncated code error = %v, want ErrChecksum/ErrMalformed", err)
+	}
+
+	// 篡改明文（翻转一个字符）→ 校验和/解码错误。
+	norm := strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(code))
+	// 找一个可替换为另一合法字母表字符的位置（在分组载荷中段），保证仍是规范 zbase32。
+	idx := len(CodePrefix) + 10
+	alt := byte('y')
+	if norm[idx] == 'y' {
+		alt = 'b'
+	}
+	tampered := norm[:idx] + string(alt) + norm[idx+1:]
+	if _, err := Decode(tampered); err == nil {
+		t.Errorf("tampered code decoded successfully")
+	}
+
+	// 校验和正确但 payload version != 2 → ErrUnsupportedVersion。
+	raw, _ := zbase32.Decode(norm[len(CodePrefix):])
+	badVersion := append([]byte{}, raw...)
+	badVersion[0] = 0x01
+	reSummed := resealPayloadForTest(badVersion[:len(badVersion)-ChecksumSize])
+	if _, err := Decode("GLI2-" + zbase32.Encode(reSummed)); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Errorf("payload version 1 error = %v, want ErrUnsupportedVersion", err)
+	}
+	// 校验和正确但载荷末尾有多余字节 → ErrMalformed。
+	extra := resealPayloadForTest(append(append([]byte{}, raw[:len(raw)-ChecksumSize]...), 0x00))
+	if _, err := Decode("GLI2-" + zbase32.Encode(extra)); !errors.Is(err, ErrMalformed) {
+		t.Errorf("extra payload byte error = %v, want ErrMalformed", err)
+	}
+	// 非规范 z-base-32（尾组非零填充位/多余字符）→ ErrMalformed。
+	enc := norm[len(CodePrefix):]
+	if _, err := Decode("GLI2-" + enc + "y"); !errors.Is(err, ErrMalformed) {
+		t.Errorf("extra zbase32 char error = %v, want ErrMalformed", err)
+	}
+	// 校验和正确但内嵌字段全零 → ErrMalformed。
+	zeroBody := append([]byte{}, raw[:len(raw)-ChecksumSize]...)
+	for i := len(zeroBody) - 8 - 32; i < len(zeroBody)-8; i++ {
+		zeroBody[i] = 0
+	}
+	if _, err := Decode("GLI2-" + zbase32.Encode(resealPayloadForTest(zeroBody))); !errors.Is(err, ErrMalformed) {
+		t.Errorf("zero invite key error = %v, want ErrMalformed", err)
+	}
+	// 校验和正确但地址非法 → ErrInvalidAddress。
+	badAddrBody := append([]byte{}, raw[:len(raw)-ChecksumSize]...)
+	badAddr := []byte("bad host:0")
+	// 重新构造地址部分：version, len, addr, fp...（长度变化需要重排）。
+	rest := raw[2+len(inv.ServerAddress) : len(raw)-ChecksumSize-8]
+	// 保留 expires 字段。
+	expBytes := raw[len(raw)-ChecksumSize-8 : len(raw)-ChecksumSize]
+	badAddrBody = append([]byte{0x02, byte(len(badAddr))}, badAddr...)
+	badAddrBody = append(badAddrBody, rest...)
+	badAddrBody = append(badAddrBody, expBytes...)
+	if _, err := Decode("GLI2-" + zbase32.Encode(resealPayloadForTest(badAddrBody))); !errors.Is(err, ErrInvalidAddress) {
+		t.Errorf("bad address error = %v, want ErrInvalidAddress", err)
+	}
+}
+
+func TestEncodeValidation(t *testing.T) {
+	good := testInvite()
+	mut := []func(*Invite){
+		func(i *Invite) { i.ServerAddress = "" },
+		func(i *Invite) { i.ServerAddress = "no-port" },
+		func(i *Invite) { i.ServerAddress = "relay.example.com:0" },
+		func(i *Invite) { i.ServerAddress = strings.Repeat("a", 256) + ".com:443" },
+	}
+	for _, m := range mut {
+		inv := good
+		m(&inv)
+		// 地址错误归为 ErrInvalidAddress。
+		if _, err := Encode(inv); !errors.Is(err, ErrInvalidAddress) {
+			t.Errorf("bad address %q: error = %v, want ErrInvalidAddress", inv.ServerAddress, err)
 		}
 	}
-}
-
-func TestExpiry(t *testing.T) {
-	now := time.Unix(1800000000, 0)
-	inv := sampleInvite()
-	inv.ExpiresAt = 0
-	if inv.IsExpired(now) || inv.IsExpired(now.Add(100*365*24*time.Hour)) {
-		t.Errorf("ExpiresAt=0 must never expire")
+	more := []func(*Invite){
+		func(i *Invite) { i.CertFingerprint = protocol.Fingerprint{} },
+		func(i *Invite) { i.NetworkID = protocol.NetworkID{} },
+		func(i *Invite) { i.InviteKey = protocol.InviteKey{} },
+		func(i *Invite) { i.ExpiresAt = -1 },
 	}
-	inv.ExpiresAt = now.Unix() + 10
-	if inv.IsExpired(now) || inv.IsExpired(now.Add(9*time.Second)) {
-		t.Errorf("invite reported expired before deadline")
+	for i, m := range more {
+		inv := good
+		m(&inv)
+		if _, err := Encode(inv); !errors.Is(err, ErrMalformed) {
+			t.Errorf("malformed case %d: error = %v, want ErrMalformed", i, err)
+		}
 	}
-	if !inv.IsExpired(now.Add(10*time.Second)) || !inv.IsExpired(now.Add(11*time.Second)) {
-		t.Errorf("invite not expired at/after deadline (boundary must be inclusive)")
+	// never 有效期（0）可编码并解码。
+	never := good
+	never.ExpiresAt = 0
+	code, err := Encode(never)
+	if err != nil {
+		t.Fatalf("Encode never-expiring invite: %v", err)
 	}
-	inv.ExpiresAt = now.Unix() - 1
-	if !inv.IsExpired(now) {
-		t.Errorf("past deadline not expired")
+	dec, err := Decode(code)
+	if err != nil || dec.ExpiresAt != 0 {
+		t.Fatalf("Decode never-expiring invite: %+v, %v", dec, err)
 	}
-
-	if got := ExpiryFromTTL(now, TTLNever); got != 0 {
-		t.Errorf("ExpiryFromTTL(TTLNever) = %d, want 0", got)
-	}
-	if got := ExpiryFromTTL(now, -time.Hour); got != 0 {
-		t.Errorf("ExpiryFromTTL(negative) = %d, want 0", got)
-	}
-	if got := ExpiryFromTTL(now, TTL1Day); got != now.Add(24*time.Hour).Unix() {
-		t.Errorf("TTL1Day = %d", got)
-	}
-	if got := ExpiryFromTTL(now, TTL3Days); got != now.Add(72*time.Hour).Unix() {
-		t.Errorf("TTL3Days = %d", got)
-	}
-	if got := ExpiryFromTTL(now, TTL7Days); got != now.Add(168*time.Hour).Unix() {
-		t.Errorf("TTL7Days = %d", got)
-	}
-	// 往返：由 TTL 得到的过期时间恰好在该时刻过期。
-	exp := ExpiryFromTTL(now, TTL7Days)
-	inv.ExpiresAt = exp
-	if inv.IsExpired(now) || inv.IsExpired(now.Add(7*24*time.Hour-time.Second)) {
-		t.Errorf("TTL7 invite expired early")
-	}
-	if !inv.IsExpired(now.Add(7 * 24 * time.Hour)) {
-		t.Errorf("TTL7 invite not expired at deadline")
+	// IPv6 地址可编码。
+	v6 := good
+	v6.ServerAddress = "[2001:db8::1]:8443"
+	if code, err := Encode(v6); err != nil {
+		t.Fatalf("Encode ipv6 invite: %v", err)
+	} else if dec, err := Decode(code); err != nil || dec.ServerAddress != v6.ServerAddress {
+		t.Fatalf("Decode ipv6 invite: %+v, %v", dec, err)
 	}
 }
 
-func TestInviteKeyHashMatchesDocumentedFormula(t *testing.T) {
-	inv := sampleInvite()
-	sum := sha256.New()
-	sum.Write([]byte("gamelink/v1/invite-key"))
-	sum.Write(inv.InviteKey[:])
-	var want protocol.InviteKeyHash
-	copy(want[:], sum.Sum(nil))
-	if inv.InviteKey.Hash() != want {
-		t.Fatalf("InviteKey.Hash() does not match documented formula")
-	}
+// resealPayloadForTest 为给定 payload 追加 v2 校验和，返回完整的二进制载荷。
+func resealPayloadForTest(body []byte) []byte {
+	h := sha256.New()
+	h.Write([]byte("gamelink/v2/invite-checksum"))
+	h.Write(body)
+	sum := h.Sum(nil)
+	out := append([]byte{}, body...)
+	out = append(out, sum[:ChecksumSize]...)
+	return out
 }

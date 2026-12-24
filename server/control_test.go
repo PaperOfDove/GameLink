@@ -14,8 +14,8 @@ func TestHelloAndPing(t *testing.T) {
 	env := newTestEnv(t, nil)
 	c1 := env.dial(t)
 	sh1 := c1.hello()
-	if sh1.Protocol != protocol.ProtocolVersion {
-		t.Fatalf("protocol = %d, want %d", sh1.Protocol, protocol.ProtocolVersion)
+	if sh1.Protocol != 2 || protocol.ProtocolVersion != 2 {
+		t.Fatalf("protocol = %d, want 2 (ProtocolVersion=%d)", sh1.Protocol, protocol.ProtocolVersion)
 	}
 	if sh1.Nonce.IsZero() {
 		t.Fatal("server nonce is zero")
@@ -28,6 +28,9 @@ func TestHelloAndPing(t *testing.T) {
 	}
 	if sh1.Limits != env.srv.limits {
 		t.Fatalf("advertised limits differ: %+v vs %+v", sh1.Limits, env.srv.limits)
+	}
+	if sh1.Limits.MaxControlPayload != 131072 || sh1.Limits.MaxNetworks != 16 || sh1.Limits.MaxMembersPerNetwork != 32 {
+		t.Fatalf("unexpected default limits: %+v", sh1.Limits)
 	}
 
 	// 认证前的 PING 允许，且时间来自服务端时钟。
@@ -47,8 +50,29 @@ func TestHelloAndPing(t *testing.T) {
 	if sh2.Nonce == sh1.Nonce {
 		t.Fatal("two connections received the same nonce")
 	}
-	if sh2.Nonce.IsZero() {
+	if sh2.Nonce.IsZero() || sh1.Nonce.IsZero() {
 		t.Fatal("zero nonce")
+	}
+}
+
+func TestHelloRejectsUnsupportedProtocol(t *testing.T) {
+	env := newTestEnv(t, nil)
+	for _, proto := range []int{1, 3, 99} {
+		c := env.dial(t)
+		resp, err := c.call(protocol.TypeHello, &protocol.HelloRequest{Protocol: proto})
+		if err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		if resp.OK || resp.Error == nil || resp.Error.Code != protocol.CodeUnsupportedVersion {
+			t.Fatalf("HELLO protocol=%d: want UNSUPPORTED_VERSION, got %+v", proto, resp)
+		}
+		c.waitClosed(protocol.ConnErrProtocolError, 3*time.Second)
+	}
+	// protocol=0 视为未携带（由 ALPN 保证），允许。
+	c := env.dial(t)
+	sh := callOK[protocol.ServerHelloData](t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: 0})
+	if sh.Protocol != protocol.ProtocolVersion {
+		t.Fatalf("SERVER_HELLO protocol = %d", sh.Protocol)
 	}
 }
 
@@ -82,7 +106,8 @@ func TestProtocolViolationsCloseConnection(t *testing.T) {
 
 	t.Run("non_request_frame_types", func(t *testing.T) {
 		for _, typ := range []protocol.MessageType{
-			protocol.TypeEventRoomState, protocol.TypeEventKicked, protocol.TypeEventRoomClosed, protocol.TypeEventGoingAway,
+			protocol.TypeEventNetworkState, protocol.TypeEventKicked, protocol.TypeEventGoingAway,
+			protocol.TypeEventNetworkDeleted, protocol.TypeEventHostPresence, protocol.TypeEventInviteState,
 			protocol.TypeStreamHello, protocol.TypeHello.ResponseType(), protocol.MessageType(0x00), protocol.MessageType(0xFF),
 		} {
 			env := newTestEnv(t, nil)
@@ -129,9 +154,7 @@ func TestProtocolViolationsCloseConnection(t *testing.T) {
 
 	t.Run("postauth_oversized_frame", func(t *testing.T) {
 		env := newTestEnv(t, nil)
-		c := env.dial(t)
-		sh := c.hello()
-		loginAfterHello(t, c, env, sh.Nonce)
+		c := newHostClient(t, env)
 		raw := make([]byte, 8)
 		raw[0] = byte(protocol.TypePing)
 		binary.BigEndian.PutUint32(raw[4:8], uint32(env.srv.limits.MaxControlPayload)+1)
@@ -206,17 +229,20 @@ func TestHostAuth(t *testing.T) {
 		if data.ServerTime != env.clock.Now().Unix() {
 			t.Fatalf("server_time = %d", data.ServerTime)
 		}
-		// 再次认证 → ALREADY_AUTHENTICATED，角色保持为 host。
+		// 再次认证 → ALREADY_AUTHENTICATED，身份保持为房主。
 		callErr(t, c, protocol.TypeHostAuth, &protocol.HostAuthRequest{Signature: protocol.SignHostAuth(env.hostPriv, sh.Nonce)}, protocol.CodeAlreadyAuthenticated)
 		netID := newNetworkID(t)
-		st := openRoom(t, c, netID, "still-host")
-		if st.Name != "still-host" {
+		st := createNetwork(t, c, netID, "still-host", "HostPC", "")
+		if st.Name != "still-host" || !st.Host.Online {
 			t.Fatalf("role lost after ALREADY_AUTHENTICATED: %+v", st)
 		}
-		// 已认证后再次 MEMBER_JOIN → ALREADY_AUTHENTICATED。
-		key, _ := protocol.NewInviteKey()
+		// 已认证后再次 MEMBER_JOIN / MEMBER_RESUME → ALREADY_AUTHENTICATED。
+		key := newInviteKey(t)
 		callErr(t, c, protocol.TypeMemberJoin, &protocol.MemberJoinRequest{
-			NetworkID: netID, InviteKey: key, DevicePublicKey: protocol.PublicKey{1}, DeviceName: "x",
+			NetworkID: netID, InviteKey: key, DevicePublicKey: protocol.PublicKey{1}, FingerprintHash: protocol.DeviceFingerprintHash{1}, DeviceName: "x",
+		}, protocol.CodeAlreadyAuthenticated)
+		callErr(t, c, protocol.TypeMemberResume, &protocol.MemberResumeRequest{
+			NetworkID: netID, MemberID: protocol.MemberID{1}, FingerprintHash: protocol.DeviceFingerprintHash{1}, Signature: protocol.Signature{1},
 		}, protocol.CodeAlreadyAuthenticated)
 	})
 }
@@ -266,7 +292,7 @@ func TestUnknownAndMalformedRequests(t *testing.T) {
 		c := env.dial(t)
 		c.hello()
 		// 第 1 次：非法 JSON → BAD_REQUEST，id=0。
-		resp, err := c.callFrameWithID(protocol.TypeRoomOpen, 0, protocol.Frame{Type: protocol.TypeRoomOpen, Payload: []byte("{not json")})
+		resp, err := c.callFrameWithID(protocol.TypeNetworkOpen, 0, protocol.Frame{Type: protocol.TypeNetworkOpen, Payload: []byte("{not json")})
 		if err != nil {
 			t.Fatalf("call 1: %v", err)
 		}
@@ -274,7 +300,7 @@ func TestUnknownAndMalformedRequests(t *testing.T) {
 			t.Fatalf("want BAD_REQUEST id=0, got %+v", resp)
 		}
 		// 第 2 次：id == 0 → BAD_REQUEST，回显 id=0。
-		resp, err = c.callFrameWithID(protocol.TypeRoomOpen, 0, protocol.Frame{Type: protocol.TypeRoomOpen, Payload: []byte(`{"id":0,"network_id":"zz"}`)})
+		resp, err = c.callFrameWithID(protocol.TypeNetworkOpen, 0, protocol.Frame{Type: protocol.TypeNetworkOpen, Payload: []byte(`{"id":0,"network_id":"zz"}`)})
 		if err != nil {
 			t.Fatalf("call 2: %v", err)
 		}
@@ -293,22 +319,22 @@ func TestUnknownAndMalformedRequests(t *testing.T) {
 	})
 
 	t.Run("invalid_hex_and_semantic_bad_request", func(t *testing.T) {
-		c := env.dial(t)
-		sh := c.hello()
-		loginAfterHello(t, c, env, sh.Nonce)
+		c := newHostClient(t, env)
 		// 非法十六进制 → BAD_REQUEST（不关闭连接）。
-		f, _ := protocol.RequestFrame(protocol.TypeRoomOpen, map[string]any{"id": 5, "network_id": "xyz", "name": "ok"})
-		resp, err := c.callFrameWithID(protocol.TypeRoomOpen, 5, f)
+		f, _ := protocol.RequestFrame(protocol.TypeNetworkOpen, map[string]any{"id": 5, "network_id": "xyz", "device_name": "HostPC"})
+		resp, err := c.callFrameWithID(protocol.TypeNetworkOpen, 5, f)
 		if err != nil {
 			t.Fatalf("call: %v", err)
 		}
 		if resp.OK || resp.Error == nil || resp.Error.Code != protocol.CodeBadRequest || resp.ID != 5 {
 			t.Fatalf("want BAD_REQUEST id=5, got %+v", resp)
 		}
-		// 语义校验失败（零 network_id、非法名称）→ BAD_REQUEST，也不计入畸形请求关闭。
-		callErr(t, c, protocol.TypeRoomOpen, &protocol.RoomOpenRequest{Name: "valid"}, protocol.CodeBadRequest)
-		callErr(t, c, protocol.TypeRoomOpen, &protocol.RoomOpenRequest{NetworkID: newNetworkID(t), Name: "   "}, protocol.CodeBadRequest)
-		callErr(t, c, protocol.TypeRoomOpen, &protocol.RoomOpenRequest{NetworkID: newNetworkID(t), Name: "bad\nname"}, protocol.CodeBadRequest)
+		// 语义校验失败（零 network_id、非法名称/设备名/昵称）→ BAD_REQUEST，也不计入畸形请求关闭。
+		callErr(t, c, protocol.TypeNetworkCreate, &protocol.NetworkCreateRequest{Name: "valid", DeviceName: "HostPC"}, protocol.CodeBadRequest)
+		callErr(t, c, protocol.TypeNetworkCreate, &protocol.NetworkCreateRequest{NetworkID: newNetworkID(t), Name: "   ", DeviceName: "HostPC"}, protocol.CodeBadRequest)
+		callErr(t, c, protocol.TypeNetworkCreate, &protocol.NetworkCreateRequest{NetworkID: newNetworkID(t), Name: "ok", DeviceName: "bad\nname"}, protocol.CodeBadRequest)
+		callErr(t, c, protocol.TypeNetworkCreate, &protocol.NetworkCreateRequest{NetworkID: newNetworkID(t), Name: "ok", DeviceName: "HostPC", Nickname: "12345678901234567"}, protocol.CodeBadRequest)
+		callErr(t, c, protocol.TypeNetworkOpen, &protocol.NetworkOpenRequest{NetworkID: newNetworkID(t), DeviceName: "HostPC"}, protocol.CodeNetworkNotFound)
 		callOK[protocol.PingData](t, c, protocol.TypePing, &protocol.PingRequest{})
 	})
 }
@@ -318,30 +344,51 @@ func TestUnauthenticatedRequests(t *testing.T) {
 	c := env.dial(t)
 	c.hello()
 	netID := newNetworkID(t)
-	key, _ := protocol.NewInviteKey()
-
-	// HELLO 之后、认证之前：管理请求 → NOT_AUTHENTICATED；PING 仍允许。
-	callErr(t, c, protocol.TypeRoomOpen, &protocol.RoomOpenRequest{NetworkID: netID, Name: "x"}, protocol.CodeNotAuthenticated)
-	callErr(t, c, protocol.TypeRoomClose, &protocol.RoomCloseRequest{NetworkID: netID}, protocol.CodeNotAuthenticated)
-	callErr(t, c, protocol.TypeRoomGet, &protocol.RoomGetRequest{NetworkID: netID}, protocol.CodeNotAuthenticated)
-	callErr(t, c, protocol.TypeServiceSet, &protocol.ServiceSetRequest{NetworkID: netID, Service: newService(t, "s", "tcp", 1, 1)}, protocol.CodeNotAuthenticated)
-	callErr(t, c, protocol.TypeServiceDelete, &protocol.ServiceDeleteRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeNotAuthenticated)
-	callErr(t, c, protocol.TypeInviteSet, &protocol.InviteSetRequest{NetworkID: netID, KeyHash: key.Hash()}, protocol.CodeNotAuthenticated)
+	key := newInviteKey(t)
+	// HELLO 之后、认证之前：一切需认证的请求 → NOT_AUTHENTICATED；PING 仍允许。
+	callErr(t, c, protocol.TypeNetworkCreate, &protocol.NetworkCreateRequest{NetworkID: netID, Name: "x", DeviceName: "PC"}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeNetworkOpen, &protocol.NetworkOpenRequest{NetworkID: netID, Name: "x", DeviceName: "PC"}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeNetworkDelete, &protocol.NetworkDeleteRequest{NetworkID: netID}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeNetworkGet, &protocol.NetworkGetRequest{NetworkID: netID}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeProfileUpdate, &protocol.ProfileUpdateRequest{NetworkID: netID, Nickname: "n"}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeMemberSetRole, &protocol.MemberSetRoleRequest{NetworkID: netID, MemberID: protocol.MemberID{1}, Role: protocol.RolePlayer}, protocol.CodeNotAuthenticated)
 	callErr(t, c, protocol.TypeMemberKick, &protocol.MemberKickRequest{NetworkID: netID, MemberID: protocol.MemberID{1}}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeInviteCreate, &protocol.InviteCreateRequest{NetworkID: netID, KeyHash: key.Hash(), TTLSeconds: 86400}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeInviteRevoke, &protocol.InviteRevokeRequest{NetworkID: netID, InviteID: protocol.InviteID{1}}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeInviteList, &protocol.InviteListRequest{NetworkID: netID}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeTunnelCreate, &protocol.TunnelCreateRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}, Name: "s", Protocol: "tcp", LocalPort: 1, ExternalPort: 1}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeTunnelUpdate, &protocol.TunnelUpdateRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}, Name: "s", Protocol: "tcp", LocalPort: 1, ExternalPort: 1}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeTunnelSetEnabled, &protocol.TunnelSetEnabledRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}, Enabled: true}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeTunnelDelete, &protocol.TunnelDeleteRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeTunnelLock, &protocol.TunnelLockRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeNotAuthenticated)
+	callErr(t, c, protocol.TypeTunnelUnlock, &protocol.TunnelUnlockRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeNotAuthenticated)
 	callOK[protocol.PingData](t, c, protocol.TypePing, &protocol.PingRequest{})
 }
 
-func TestUnauthenticatedHostRequestsBeforeRoomOpen(t *testing.T) {
+func TestHostRequestsBeforeNetworkBinding(t *testing.T) {
 	env := newTestEnv(t, nil)
-	c := env.dial(t)
-	sh := c.hello()
-	loginAfterHello(t, c, env, sh.Nonce)
+	c := newHostClient(t, env)
 	netID := newNetworkID(t)
-	key, _ := protocol.NewInviteKey()
-	callErr(t, c, protocol.TypeRoomClose, &protocol.RoomCloseRequest{NetworkID: netID}, protocol.CodeRoomNotFound)
-	callErr(t, c, protocol.TypeRoomGet, &protocol.RoomGetRequest{NetworkID: netID}, protocol.CodeRoomNotFound)
-	callErr(t, c, protocol.TypeServiceSet, &protocol.ServiceSetRequest{NetworkID: netID, Service: newService(t, "s", "tcp", 1, 1)}, protocol.CodeRoomNotFound)
-	callErr(t, c, protocol.TypeServiceDelete, &protocol.ServiceDeleteRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeRoomNotFound)
-	callErr(t, c, protocol.TypeInviteSet, &protocol.InviteSetRequest{NetworkID: netID, KeyHash: key.Hash()}, protocol.CodeRoomNotFound)
-	callErr(t, c, protocol.TypeMemberKick, &protocol.MemberKickRequest{NetworkID: netID, MemberID: protocol.MemberID{1}}, protocol.CodeRoomNotFound)
+	key := newInviteKey(t)
+	// 房主尚未 CREATE/OPEN 该网络：一切带 network_id 的请求 → NETWORK_NOT_FOUND。
+	callErr(t, c, protocol.TypeNetworkDelete, &protocol.NetworkDeleteRequest{NetworkID: netID}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeNetworkGet, &protocol.NetworkGetRequest{NetworkID: netID}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeNetworkOpen, &protocol.NetworkOpenRequest{NetworkID: netID, DeviceName: "HostPC"}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeProfileUpdate, &protocol.ProfileUpdateRequest{NetworkID: netID, Nickname: "n"}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeMemberSetRole, &protocol.MemberSetRoleRequest{NetworkID: netID, MemberID: protocol.MemberID{1}, Role: protocol.RolePlayer}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeMemberKick, &protocol.MemberKickRequest{NetworkID: netID, MemberID: protocol.MemberID{1}}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeInviteCreate, &protocol.InviteCreateRequest{NetworkID: netID, KeyHash: key.Hash(), TTLSeconds: 86400}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeInviteRevoke, &protocol.InviteRevokeRequest{NetworkID: netID, InviteID: protocol.InviteID{1}}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeInviteList, &protocol.InviteListRequest{NetworkID: netID}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeTunnelCreate, &protocol.TunnelCreateRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}, Name: "s", Protocol: "tcp", LocalPort: 1, ExternalPort: 1}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeTunnelUpdate, &protocol.TunnelUpdateRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}, Name: "s", Protocol: "tcp", LocalPort: 1, ExternalPort: 1}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeTunnelSetEnabled, &protocol.TunnelSetEnabledRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}, Enabled: true}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeTunnelDelete, &protocol.TunnelDeleteRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeTunnelLock, &protocol.TunnelLockRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeNetworkNotFound)
+	callErr(t, c, protocol.TypeTunnelUnlock, &protocol.TunnelUnlockRequest{NetworkID: netID, ServiceID: protocol.ServiceID{1}}, protocol.CodeNetworkNotFound)
+	// 零 network_id → BAD_REQUEST（字段校验）。
+	callErr(t, c, protocol.TypeNetworkGet, &protocol.NetworkGetRequest{}, protocol.CodeBadRequest)
+	callErr(t, c, protocol.TypeNetworkDelete, &protocol.NetworkDeleteRequest{}, protocol.CodeBadRequest)
+	// PING 仍可用。
+	callOK[protocol.PingData](t, c, protocol.TypePing, &protocol.PingRequest{})
 }
