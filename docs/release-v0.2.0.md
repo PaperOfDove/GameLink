@@ -1,10 +1,12 @@
 # Game Link（鸽链）v0.2.0 发布说明与升级指南
 
-> **版本**：`0.2.0`（协议 `gamelink/2`；服务端 `0.2.0`、桌面 `0.2.0`、客户端核心/CLI `2.0.0`）　**发布候选日期**：2026-12-25（Asia/Shanghai）　**许可证**：[MIT](../LICENSE)　**安全披露**：[`SECURITY.md`](../SECURITY.md)
+> **版本**：`0.2.0`（协议 `gamelink/2`；服务端 `0.2.0`、桌面 `0.2.0`、客户端核心/CLI `2.0.0`）　**发布日期**：2026-12-25（Asia/Shanghai）　**许可证**：[MIT](../LICENSE)　**安全披露**：[`SECURITY.md`](../SECURITY.md)
 >
 > 本文是面向用户、部署者与升级者的简版发布说明；完整发布清单、交付物位置、执行证据、发布检查表见 [`release.md`](release.md)。协议规范见 [`protocol.md`](protocol.md)（v0.2，`gamelink/2`），安全边界见 [`security.md`](security.md)，Linux 外部复测见 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)。v0.1.1 与 v0.1.0 的说明只作历史存档：[`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)、[`release-v0.1.0.md`](release-v0.1.0.md)。
 >
 > 文中所有地址、域名、密钥、指纹、邀请码均为占位符或合成示例；**不要在真实部署中照抄任何示例密钥/邀请码**。
+>
+> **发布状态（冻结后）**：captain 已在最终发布提交上创建 annotated `v0.2.0` 标签，并在本地 `dist/` 生成、冻结 v0.2.0 源码归档与含实际 SHA-256 的 `SHA256SUMS`（归档哈希见随附文件，不内嵌进归档）。仓库未配置远端，推送与 GitHub Release 上传由维护者执行；未签名 exe 作为附件单独上传。真实 Linux 复测与真实 Windows 桌面人工复核仍未完成，本文不宣称这些项目已通过。
 
 ## 1. 本版要点
 
@@ -66,8 +68,8 @@ v0.2.0 是协议与数据模型的大版本升级：在保留「房主零入站�
 
 | 产物 | 位置 / 构建方式 | 校验信息 |
 |---|---|---|
-| `GameLink.exe`（Windows x64 单文件，未签名） | 发布附件；仓库构建输出 `dist/GameLink.exe`（= `desktop/build/bin/GameLink.exe`），由 `pwsh -NoProfile -File desktop/scripts/build.ps1` 生成 | **发布候选（t5 构建；t6/QA 与 release-v2 只读复核一致，未重建）**：15,782,400 字节 / 约 15.05 MB；SHA-256 `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`；PE `FileVersion`/`ProductVersion=0.2.0`（固定 `0.2.0.0`）、`FileDescription=Game Link（鸽链）桌面客户端`、`ProductName=Game Link（鸽链）`。若 captain/维护者重新执行 `wails build`，以新产物的实测哈希与 `SHA256SUMS` 为准（同步更新到 `release.md`、`README.md`、`development.md` 与 `desktop/README.md`） |
-| 源码归档 `game-link-v0.2.0-source.tar.gz` / `.zip`（名称以实际交付为准） | release 流程在最终提交上 `git archive` 生成；顶层目录 `game-link-0.2.0/`；不含 `.git/`、`.tools/`、`node_modules/`、构建产物/缓存、真实配置/证书/密钥/状态/日志、`.agent-teams/` | SHA-256 **见随附 `SHA256SUMS`**（不内嵌自引用哈希）；Linux 测试方按 [server-retest-v0.2.0.md](server-retest-v0.2.0.md) 第 2 节校验 |
+| `GameLink.exe`（Windows x64 单文件，未签名） | 发布附件；仓库构建输出 `dist/GameLink.exe`（= `desktop/build/bin/GameLink.exe`），由 `pwsh -NoProfile -File desktop/scripts/build.ps1` 生成 | **发布资产（冻结；t5 构建；t6/QA 与 release-v2 只读复核一致，未重建）**：15,782,400 字节 / 约 15.05 MB；SHA-256 `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`；PE `FileVersion`/`ProductVersion=0.2.0`（固定 `0.2.0.0`）、`FileDescription=Game Link（鸽链）桌面客户端`、`ProductName=Game Link（鸽链）`。若维护者重新执行 `wails build`，以新产物的实测哈希与 `SHA256SUMS` 为准（同步更新到 `release.md`、`README.md`、`development.md` 与 `desktop/README.md`） |
+| 源码归档 `game-link-v0.2.0-source.tar.gz` / `.zip` | captain 已在最终发布提交上 `git archive` 生成并冻结；顶层目录 `game-link-0.2.0/`；不含 `.git/`、`.tools/`、`node_modules/`、构建产物/缓存、真实配置/证书/密钥/状态/日志、`.agent-teams/` | SHA-256 **见随附 `SHA256SUMS`**（不内嵌自引用哈希）；Linux 测试方按 [server-retest-v0.2.0.md](server-retest-v0.2.0.md) 第 2 节校验 |
 | `gamelink-server`（从源码构建） | `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.2.0" -o bin/gamelink-server ./cmd/gamelink-server`；Docker 镜像 `--build-arg VERSION=0.2.0`（默认） | 默认 `version` → `gamelink-server 0.2.0 (protocol v2)` |
 | `gamelink-client`（客户端核心/测试 CLI，从源码构建） | `go build -trimpath -ldflags "-s -w" -o bin/gamelink-client ./cmd/gamelink-client` | `gamelink-client 2.0.0 (gamelink/2, ALPN gamelink/2)` |
 | 独立 QA 报告 | `tests/QA-REPORT.md`（旧 `tests/QA-REPORT-v0.1.1.md` 归档） | 结论 PASS（Windows 可执行范围），见下 |
