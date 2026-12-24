@@ -223,6 +223,8 @@ func TestQA03_FingerprintBindingServer(t *testing.T) {
 	}
 
 	// ---- 服务端重启：拉黑/成员绑定保留；房主重开网络 ----
+	// LN-003 审计：本用例仅使用原始协议客户端（不自动重连）；env.restart() 同步停机后旧连接均已关闭，
+	// 下面重新 dialRaw/hostLogin 新建连接，不等待任何 client.Manager 的自动重连状态。
 	env.restart()
 	f.host = env.dialRaw(t)
 	f.host.hostLogin(env)

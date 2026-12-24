@@ -38,7 +38,21 @@ const syntheticHostKeyVector = "glhost_yrbygbyfyadoonekbcgy4doxnyetrrawnwmbqgy3d
 var qaScannerSelfFiles = map[string]bool{
 	"tests/qa_repo_review_test.go": true,
 	"tests/QA-REPORT.md":           true,
+	"tests/QA-REPORT-v0.2.0.md":    true,
 	"tests/QA-REPORT-v0.1.1.md":    true,
+}
+
+// qaSecretStoreMagic 是 LN-001 的单一事实来源：当前非 Windows 测试专用文件回退容器（client/secret_other.go）
+// 的魔数。运行时断言、扫描正则与日志均以它为准；TestQA09_SecretStoreMagicSync 在任意平台上静态核对
+// 它与实现源码一致，防止测试再次滞后于实现（v0.2.0 中测试仍断言旧的 GLFILE1，而实现已升级为 GLFILE2）。
+const (
+	qaFallbackSecretMagic = "GLFILE2\n"
+	qaDPAPISecretMagic    = "GLDPAPI2"
+)
+
+// qaFallbackContainerRegexp 匹配“魔数 + 紧跟 JSON 明文起始 {”的测试回退密钥容器（检测误提交/泄漏）。
+func qaFallbackContainerRegexp() *regexp.Regexp {
+	return regexp.MustCompile(regexp.QuoteMeta(qaFallbackSecretMagic) + `\{`)
 }
 
 func qaRepoRoot(t *testing.T) string {
@@ -205,14 +219,14 @@ func TestQA09_RepositoryHygieneAndSecretScan(t *testing.T) {
 		{"DPAPI ciphertext", regexp.MustCompile(`GLDPAPI[0-9][A-Za-z0-9+/=]{16,}`)},
 		{"private key PEM", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
 		{"invite code GLI1/GLI2", regexp.MustCompile(`GLI[12]-[a-z0-9]{5}(?:-[a-z0-9]{5}){6,}`)},
-		{"test-fallback secret store magic", regexp.MustCompile(`GLFILE1\n\{`)},
+		{"test-fallback secret store magic", qaFallbackContainerRegexp()},
 	}
 	ipRe := regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	textScanned, binaryScanned := 0, 0
 	allowedHostKeyHits, allowedInviteHits := 0, 0
 	distinctIPs := map[string]bool{}
-	// 占位地址 / Windows 版本资源固定版本号（0.1.0.0、0.1.1.0、0.2.0.0 等只是版本号，不是公网 IPv4）。
-	allowedSpecialIPs := map[string]bool{"1.2.3.4": true, "0.1.0.0": true, "0.1.1.0": true, "0.2.0.0": true, "2.0.0.0": true, "6.0.0.0": true}
+	// 占位地址 / Windows 版本资源固定版本号（0.1.0.0、0.1.1.0、0.2.0.0 历史值、当前 0.2.1.0 等只是版本号，不是公网 IPv4）。
+	allowedSpecialIPs := map[string]bool{"1.2.3.4": true, "0.1.0.0": true, "0.1.1.0": true, "0.2.0.0": true, "0.2.1.0": true, "2.0.0.0": true, "6.0.0.0": true}
 	allowedInvitePrefixes := []string{syntheticGLI1Vector, syntheticGLI2Vector}
 
 	for _, rel := range files {
@@ -392,6 +406,8 @@ func TestQA09_RuntimeArtifactsContainNoKeys(t *testing.T) {
 	}
 
 	// 3) 客户端数据目录：平台密钥存储语义 + 其它文件逐字节禁止明文密钥/邀请码/载荷。
+	// LN-001：非 Windows 测试回退容器魔数必须与当前实现 client/secret_other.go 的 GLFILE2\n 一致
+	// （Windows DPAPI 断言 GLDPAPI2 保持严格不放宽）。
 	// 注：设备指纹哈希（guestFP）按设计保存在客户端 config.json 的档案绑定字段与服务器成员记录中，
 	// 是不可逆哈希且非秘密；这里只禁止明文密钥/邀请码/载荷/邀请密钥哈希出现在普通数据文件中。
 	secretNeedles := []string{env.hostKey, inviteKeyHex, inv.Code, marker, dec.InviteKey.Hash().String()}
@@ -434,7 +450,7 @@ func TestQA09_RuntimeArtifactsContainNoKeys(t *testing.T) {
 				foundStore = true
 				if isWindows {
 					// Windows 产品断言保持严格，不放宽：GLDPAPI2 前缀的真实 DPAPI 密文、长度 >= 64、不含明文。
-					if !bytes.HasPrefix(raw, []byte("GLDPAPI2")) {
+					if !bytes.HasPrefix(raw, []byte(qaDPAPISecretMagic)) {
 						t.Fatalf("%s secrets.dat does not use v2 DPAPI container prefix GLDPAPI2 (got %d bytes)", cd.role, len(raw))
 					}
 					if len(raw) < 64 {
@@ -456,10 +472,10 @@ func TestQA09_RuntimeArtifactsContainNoKeys(t *testing.T) {
 					if perm := info.Mode().Perm(); perm != 0o600 {
 						t.Fatalf("%s secrets.json (test-only fallback) perm = %04o, want 0600", cd.role, perm)
 					}
-					if !bytes.HasPrefix(raw, []byte("GLFILE1\n")) {
-						t.Fatalf("%s secrets.json (test-only fallback) lacks GLFILE1 magic header", cd.role)
+					if !bytes.HasPrefix(raw, []byte(qaFallbackSecretMagic)) {
+						t.Fatalf("%s secrets.json (test-only fallback) lacks %q magic header (got %d bytes, first bytes %q)", cd.role, strings.TrimSuffix(qaFallbackSecretMagic, "\n"), len(raw), raw[:min(len(raw), 16)])
 					}
-					t.Logf("%s secrets.json: test-only file-test-fallback container on %s (backend=%s, mode=0600, GLFILE1 magic, %d bytes); plaintext inside is by design for automated tests only and is NOT reported as a product secret leak", cd.role, runtime.GOOS, backend, len(raw))
+					t.Logf("%s secrets.json: test-only file-test-fallback container on %s (backend=%s, mode=0600, %s magic, %d bytes); plaintext inside is by design for automated tests only and is NOT reported as a product secret leak", cd.role, runtime.GOOS, backend, strings.TrimSuffix(qaFallbackSecretMagic, "\n"), len(raw))
 				}
 				continue
 			}
@@ -505,7 +521,7 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 			"# syntax=docker/dockerfile:1",
 			"FROM golang:1.27.5-alpine AS build",
 			"FROM gcr.io/distroless/static-debian12:nonroot",
-			"ARG VERSION=0.2.0",
+			"ARG VERSION=0.2.1",
 			"CGO_ENABLED=0 GOOS=linux",
 			"go build -trimpath -ldflags=\"-s -w -X main.version=${VERSION}\" -o /out/gamelink-server ./cmd/gamelink-server",
 			"USER 65532:65532",
@@ -667,14 +683,14 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 		}
 	})
 
-	t.Run("version_metadata_v020", func(t *testing.T) {
+	t.Run("version_metadata_v021", func(t *testing.T) {
 		var wails struct {
 			Info struct {
 				ProductVersion string `json:"productVersion"`
 			} `json:"info"`
 		}
-		if err := json.Unmarshal([]byte(read("desktop/wails.json")), &wails); err != nil || wails.Info.ProductVersion != "0.2.0" {
-			t.Fatalf("desktop/wails.json productVersion = %q err=%v, want 0.2.0", wails.Info.ProductVersion, err)
+		if err := json.Unmarshal([]byte(read("desktop/wails.json")), &wails); err != nil || wails.Info.ProductVersion != "0.2.1" {
+			t.Fatalf("desktop/wails.json productVersion = %q err=%v, want 0.2.1", wails.Info.ProductVersion, err)
 		}
 		var info struct {
 			Fixed struct {
@@ -686,19 +702,47 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 		if err := json.Unmarshal([]byte(read("desktop/build/windows/info.json")), &info); err != nil {
 			t.Fatalf("parse desktop/build/windows/info.json: %v", err)
 		}
-		if info.Fixed.FileVersion != "0.2.0.0" || info.Fixed.ProductVersion != "0.2.0.0" {
-			t.Fatalf("info.json fixed versions = %q/%q, want 0.2.0.0", info.Fixed.FileVersion, info.Fixed.ProductVersion)
+		if info.Fixed.FileVersion != "0.2.1.0" || info.Fixed.ProductVersion != "0.2.1.0" {
+			t.Fatalf("info.json fixed versions = %q/%q, want 0.2.1.0", info.Fixed.FileVersion, info.Fixed.ProductVersion)
 		}
 		for _, lang := range []string{"0804", "0409"} {
-			if info.Info[lang]["ProductVersion"] != "0.2.0" || info.Info[lang]["FileVersion"] != "0.2.0" {
-				t.Fatalf("info.json %s versions = %q/%q, want 0.2.0", lang, info.Info[lang]["ProductVersion"], info.Info[lang]["FileVersion"])
+			if info.Info[lang]["ProductVersion"] != "0.2.1" || info.Info[lang]["FileVersion"] != "0.2.1" {
+				t.Fatalf("info.json %s versions = %q/%q, want 0.2.1", lang, info.Info[lang]["ProductVersion"], info.Info[lang]["FileVersion"])
 			}
 		}
 		var pkg struct {
 			Version string `json:"version"`
 		}
-		if err := json.Unmarshal([]byte(read("desktop/frontend/package.json")), &pkg); err != nil || pkg.Version != "0.2.0" {
-			t.Fatalf("desktop/frontend/package.json version = %q err=%v, want 0.2.0", pkg.Version, err)
+		if err := json.Unmarshal([]byte(read("desktop/frontend/package.json")), &pkg); err != nil || pkg.Version != "0.2.1" {
+			t.Fatalf("desktop/frontend/package.json version = %q err=%v, want 0.2.1", pkg.Version, err)
+		}
+		var lock struct {
+			Version  string `json:"version"`
+			Packages map[string]struct {
+				Version string `json:"version"`
+			} `json:"packages"`
+		}
+		if err := json.Unmarshal([]byte(read("desktop/frontend/package-lock.json")), &lock); err != nil {
+			t.Fatalf("parse desktop/frontend/package-lock.json: %v", err)
+		}
+		if lock.Version != "0.2.1" || lock.Packages[""].Version != "0.2.1" {
+			t.Fatalf("desktop/frontend/package-lock.json versions = %q/%q, want 0.2.1/0.2.1", lock.Version, lock.Packages[""].Version)
+		}
+		// 服务端 / CLI / 协议版本：协议仍为 gamelink/2；server 默认版本 0.2.1（ldflags 可覆盖）；CI 构建参数同步。
+		if protocol.ProtocolVersion != 2 || protocol.ALPN != "gamelink/2" || protocol.DatagramVersion != 2 {
+			t.Fatalf("protocol constants drifted: version=%d alpn=%q datagram=%d", protocol.ProtocolVersion, protocol.ALPN, protocol.DatagramVersion)
+		}
+		if client.ClientVersion != "2.0.1" {
+			t.Fatalf("client.ClientVersion = %q, want 2.0.1", client.ClientVersion)
+		}
+		if srvMain := read("cmd/gamelink-server/main.go"); !strings.Contains(srvMain, `const defaultVersion = "0.2.1"`) {
+			t.Fatal("cmd/gamelink-server/main.go defaultVersion drifted from 0.2.1")
+		}
+		if ci := read(".github/workflows/ci.yml"); !strings.Contains(ci, "--build-arg VERSION=0.2.1") {
+			t.Fatal(".github/workflows/ci.yml docker build-arg VERSION drifted from 0.2.1")
+		}
+		if cliMain := read("cmd/gamelink-client/main.go"); !strings.Contains(cliMain, "client.ClientVersion") || !strings.Contains(cliMain, "gamelink/%d") {
+			t.Fatalf("%s", "cmd/gamelink-client/main.go version output no longer reports client.ClientVersion with gamelink/%d")
 		}
 	})
 
@@ -717,6 +761,54 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 			t.Logf("docker daemon reachable (server %s); building/running the image is left to the deployment verification stage on a Linux host", strings.TrimSpace(string(out)))
 		}
 	})
+}
+
+// TestQA09_SecretStoreMagicSync 是 LN-001 的防漂移回归：QA 测试断言的测试回退容器魔数必须等于
+// client/secret_other.go 当前实现；Windows DPAPI 容器魔数必须等于 client/secret_windows.go 的 GLDPAPI2。
+// 该静态核对在 Windows 上也实际执行（不依赖无法在本机运行的非 Windows 运行分支），因此今后实现升级魔数
+// 而 QA 未同步时会立即失败；它不改变、也不放宽任何运行时产品断言。
+func TestQA09_SecretStoreMagicSync(t *testing.T) {
+	root := qaRepoRoot(t)
+	other, err := os.ReadFile(filepath.Join(root, "client", "secret_other.go"))
+	if err != nil {
+		t.Fatalf("read client/secret_other.go: %v", err)
+	}
+	otherSrc := string(other)
+	if !strings.Contains(otherSrc, "//go:build !windows") {
+		t.Fatal("client/secret_other.go is no longer the non-Windows-only build file")
+	}
+	if !strings.Contains(otherSrc, `const fileFallbackMagic = "GLFILE2\n"`) {
+		t.Fatal("client/secret_other.go fileFallbackMagic drifted from GLFILE2\\n expected by QA fallback container assertion")
+	}
+	if !strings.Contains(otherSrc, `return "file-test-fallback"`) || !strings.Contains(otherSrc, `return "secrets.json"`) {
+		t.Fatal("client/secret_other.go fallback backend name/file drifted from file-test-fallback/secrets.json")
+	}
+	if qaFallbackSecretMagic != "GLFILE2\n" {
+		t.Fatalf("qaFallbackSecretMagic = %q, want GLFILE2\\n", qaFallbackSecretMagic)
+	}
+	// 扫描正则自检：必须能命中由当前实现魔数后紧跟 JSON 明文的容器，且不误伤普通提及魔数的说明文本。
+	re := qaFallbackContainerRegexp()
+	if !re.MatchString("prefix:" + qaFallbackSecretMagic + `{"device_seeds":{}}`) {
+		t.Fatalf("fallback container scan regexp %q does not match a container emitted with the current magic", re.String())
+	}
+	if re.MatchString(otherSrc) {
+		t.Fatalf("fallback container scan regexp %q falsely matches implementation source", re.String())
+	}
+	win, err := os.ReadFile(filepath.Join(root, "client", "secret_windows.go"))
+	if err != nil {
+		t.Fatalf("read client/secret_windows.go: %v", err)
+	}
+	winSrc := string(win)
+	if !regexp.MustCompile(`dpapiMagic\s*=\s*"GLDPAPI2"`).MatchString(winSrc) {
+		t.Fatal("client/secret_windows.go dpapiMagic drifted from GLDPAPI2 expected by strict Windows QA assertion")
+	}
+	if !strings.Contains(winSrc, `return "dpapi"`) || !strings.Contains(winSrc, `return "secrets.dat"`) {
+		t.Fatal("client/secret_windows.go backend name/file drifted from dpapi/secrets.dat")
+	}
+	if qaDPAPISecretMagic != "GLDPAPI2" {
+		t.Fatalf("qaDPAPISecretMagic = %q, want GLDPAPI2", qaDPAPISecretMagic)
+	}
+	t.Logf("secret store magic sync verified statically: non-Windows test fallback=%q (file-test-fallback/secrets.json, 0600 assertion); Windows DPAPI=%q (dpapi/secrets.dat, unchanged strict runtime assertion)", strings.TrimSuffix(qaFallbackSecretMagic, "\n"), qaDPAPISecretMagic)
 }
 
 // replaceJSONStringField 替换 JSON 对象顶层某字符串字段的值（保持其余字节不变），用于把示例占位公钥替换为真实派生公钥。

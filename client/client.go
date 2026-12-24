@@ -1,4 +1,4 @@
-// Package client 是 Game Link（鸽链）v0.2.0（gamelink/2）客户端核心：被 cmd/gamelink-client
+// Package client 是 Game Link（鸽链）v0.2.1（gamelink/2）客户端核心：被 cmd/gamelink-client
 // （无 GUI 的测试/命令行入口）与 Windows 图形客户端共同调用。
 //
 // 职责范围（对应 docs/protocol.md §5.9 与 §9.3）：
@@ -30,8 +30,8 @@ import (
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.0 发布约定一致：CLI/客户端核心 2.0.0）。
-const ClientVersion = "2.0.0"
+// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.1 发布约定一致：CLI/客户端核心 2.0.1；协议仍为 gamelink/2）。
+const ClientVersion = "2.0.1"
 
 // 邀请码有效期预设（秒；与 protocol.InviteTTL*Seconds 相同）。
 // 房主/管理员可选 1 日/3 日/7 日/长期有效（0）；玩家固定 10 分钟（600 秒），不可自选。
@@ -176,7 +176,7 @@ func apiErrorText(code string) string {
 	case protocol.CodeBadRequest:
 		return "请求参数不合法（请检查名称、昵称、端口、协议或角色值）"
 	case protocol.CodeUnsupportedVersion:
-		return "服务端与客户端协议版本不兼容（需要 gamelink/2 / v0.2.0）"
+		return "服务端与客户端协议版本不兼容（需要 gamelink/2 / v0.2.x）"
 	case protocol.CodeUnauthorized:
 		return "认证失败：凭据或设备身份与服务端不匹配"
 	case protocol.CodeForbidden:
@@ -274,7 +274,7 @@ func apiErrorText(code string) string {
 	case ErrCodeInviteChecksum:
 		return "邀请码校验和不匹配（可能复制不完整或抄写错误）"
 	case ErrCodeInviteVersion:
-		return "旧版 GLI1 邀请码与 v0.2.0（gamelink/2）不兼容，请让邀请者重新生成 GLI2 邀请码"
+		return "旧版 GLI1 邀请码与 v0.2.x（gamelink/2）不兼容，请让邀请者重新生成 GLI2 邀请码"
 	case ErrCodeInviteAddress:
 		return "邀请码中的服务器地址不合法"
 	case ErrCodeKicked:
@@ -360,6 +360,17 @@ type Options struct {
 	// 仅用于同机多客户端实例的自动化测试（每个实例分配不同 127.77.<n>.0/24 以避免回环映射端口冲突）；
 	// 普通单实例客户端保持默认 0 即可（其多个网络在同实例内自动分配唯一 127.77.x.y）。
 	LoopbackBase int
+
+	// testHooks 仅包内测试使用（未导出）：在真实 server 集成测试中确定性地门闩/延迟 INVITE_LIST 响应，
+	// 以复现同步时序并验证“不应用过期响应”的事件代次保护；生产路径恒为 nil，无任何行为影响。
+	testHooks *testHooks
+}
+
+// testHooks 是包内测试可注入的时序钩子（未导出；仅通过 Options.testHooks 传入）。
+type testHooks struct {
+	// beforeInviteListResponse 在收到成功的 INVITE_LIST 响应之后、应用/校验事件代次之前调用；
+	// 返回非 nil 错误时放弃本次响应（并参与同步失败/重试路径）。
+	beforeInviteListResponse func(ctx context.Context, networkID protocol.NetworkID) error
 }
 
 func (o Options) withDefaults() Options {

@@ -359,7 +359,7 @@ func TestLiveBackendRealCoreBasics(t *testing.T) {
 	if boot.Mode != "live" || len(boot.Networks) != 0 || len(boot.Servers) != 0 || boot.Demo != nil {
 		t.Fatalf("fresh real bootstrap unexpected: %+v", boot)
 	}
-	if boot.About.Version != "0.2.0" || boot.About.Runtime != "wails" {
+	if boot.About.Version != "0.2.1" || boot.About.Runtime != "wails" {
 		t.Fatalf("about = %+v", boot.About)
 	}
 	if boot.Preferences.DeviceName != "DESKTOP-IT-BASIC" || boot.Preferences.Nickname != "" || !boot.Preferences.AutoConnect {

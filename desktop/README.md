@@ -1,15 +1,16 @@
-# Game Link（鸽链）· Windows 桌面客户端（v0.2.0 / gamelink/2）
+# Game Link（鸽链）· Windows 桌面客户端（v0.2.1 / gamelink/2）
 
-Wails v2 + React 19 的 Windows 桌面客户端。v0.2.0 按已冻结的 gamelink/2 协议重做了界面数据契约与交互：
-持久化网络、四级角色（JSON 整数 1..4：房主 / 管理员 / 玩家 / 访客）、每成员独立邀请码、设备指纹绑定、
-多所有者隧道、昵称 + 只读设备名双层显示、Windows 原生托盘与关闭偏好。
+Wails v2 + React 19 的 Windows 桌面客户端。**v0.2.1 是 v0.2.0 的补丁版本**：协议仍为 `gamelink/2`，界面、数据契约与功能不变；
+仅升级桌面自身版本元数据，并随修复后的客户端核心 `client` 2.0.1 重建单 exe（LN-002：成员初始可见邀请列表同步时序，详见 §1.7）。
+v0.2.0 曾按已冻结的 gamelink/2 协议重做了界面数据契约与交互：持久化网络、四级角色（JSON 整数 1..4：房主 / 管理员 / 玩家 / 访客）、
+每成员独立邀请码、设备指纹绑定、多所有者隧道、昵称 + 只读设备名双层显示、Windows 原生托盘与关闭偏好。
 
-> **t5 集成状态（0.2.0 发布候选）**：`live_backend.go` 已接入真实客户端核心 `client.Manager` v2
-> （`gamelink/2`，与 `cmd/gamelink-server` v2 真实进程联调通过）。桌面端不再包含“尚未接入”占位或 Mock 后端：
+> **桌面 0.2.1 发布候选状态**：`live_backend.go` 已接入真实客户端核心 `client.Manager` v2（本次内置 `client.ClientVersion=2.0.1`，
+> 协议 `gamelink/2`；与 `cmd/gamelink-server` 0.2.1 真实进程联调通过）。桌面端不包含“尚未接入”占位或 Mock 后端：
 > 生产构建的 `frontend/dist` 经 `__GAMELINK_ALLOW_MOCK__=false` 编译期裁剪 TS Mock 与演示种子数据，exe 内嵌资源中
 > 不含演示数据/演示存储键；所有网络、角色、邀请、隧道、中继、托盘批量开关、关闭退出均走真实核心。
 
-## 1. v0.2.0 功能一览
+## 1. v0.2 功能一览（v0.2.1 沿用）
 
 ### 1.1 昵称 / 设备名双层显示
 - **全局昵称**（设置 → 个人资料）：`trim` 首尾空白、显示宽度最多 **16 列**（中文/全角/emoji 每字 2 列、ASCII 每字 1 列；
@@ -89,6 +90,36 @@ Wails v2 + React 19 的 Windows 桌面客户端。v0.2.0 按已冻结的 gamelin
 - 启动自动连接：`NewManager` 使用 `AutoStart=false`；`App.startup` 在 `AutoConnect=true` 时调用 `Manager.StartEnabled()`
   （只启动 Enabled 且非终态的网络；被踢/指纹变化/网络删除等终态不会自动重连）；`AutoConnect=false` 时保持 stopped，用户可手动开启网络。
 
+### 1.7 v0.2.1 补丁说明（LN-002：成员初始可见邀请列表同步）
+
+- **版本关系**：桌面 `appVersion=0.2.1`（PE `FileVersion`/`ProductVersion=0.2.1`，原始数值/固定版本 `0.2.1.0`）；内置客户端核心
+  `client.ClientVersion=2.0.1`（HELLO 与 `gamelink-client` 版本 2.0.1）；协议仍为 `gamelink/2`（ALPN、消息类型、端口/部署语义不变）。
+  桌面 0.2.1 仅通过 `desktop/go.mod` 的本地 `replace github.com/game-link/game-link => ../` 编入修复后的 `client`，
+  桌面 DTO、界面与事件契约未改；依赖版本未改。v0.2.0 与 0.2.1 在 `gamelink/2` 协议层互通，但发布时建议服务端/客户端/桌面统一到 0.2.1。
+- **LN-002 根因与修复（在 `client` 2.0.1 中完成，本仓库桌面代码未改 client 核心）**：成员会话（管理员/玩家/访客）此前在初始
+  `INVITE_LIST` 响应尚未应用时就先置为 online 并唤醒 `WaitReady`，一次性读取（以及首次在线快照）可能只看到空/过期邀请记录。
+  2.0.1 调整为：认证快照 → 补拉 `NETWORK_GET` → 初始 `INVITE_LIST` 同步并应用（暂时性失败重试、事件代次保护、关闭/终态分类；
+  持续失败不进入 online，由退避重连重试）→ `onNetworkOnline`；角色实际变化时主动重拉；`Status.Invites` 读取时按当前角色二次过滤；
+  `RefreshNetwork` 不再静默吞掉邀请同步错误（取消 → `CANCELED`，超时 → `TIMEOUT`）。
+- **对 GUI 的影响**：`LiveBackend` 不单独缓存或二次拉取邀请——`GetBootstrap`/`Status` 直接映射 `Manager.Statuses()`/`Status()` 的
+  `Invites`/`OwnInvite`，邀请面板（`InvitesPanel`）只渲染 `network.invites`，没有独立的异步拉取。修复后：
+  - `ImportInvite`（核心 `waitImportReady` 等在线）返回的 `Network`，以及重启自动连接/手动开启后**首次进入 online 的快照**，
+    即携带当前角色可见的完整邀请历史（管理员 = 自己 + 当前玩家/访客创建的记录；玩家/访客 = 仅自己创建的记录；房主 = 全部），
+    不会出现“已在线但邀请记录为空/只有当前邀请码、稍后才补齐”的中间态，也无需靠后续事件或 1.5 秒轮询补救。
+  - 管理员/玩家的 `replaced`/`revoked`/`invalid`（如 `role_changed`）历史记录可直接在邀请记录表中看到；降权时读取时过滤立即隐藏
+    不再可见的他人记录，不会短暂越权展示。
+  - 启动、重连、立即打开邀请面板读取的是同一个 `GetBootstrap` 快照，桌面侧不需要也不存在显式 sleep、轮询等待或对 client 核心的改动。
+  - 桌面端原有的事件推送 `state-changed`（事件到达时重新读取 `Statuses()` 构建快照）与 1.5 秒轮询兜底保留，二者只负责刷新，
+    不再承担“补齐邀请”的职责。
+- **桌面级验证（v0.2.1 新增）**：`TestDesktopIntegrationV2MemberInviteHistoryAtOnline`（`desktop/invite_sync_ln002_test.go`）以真实
+  `gamelink-server` 0.2.1 子进程 + 真实 `client.Manager` 2.0.1 经 `App`/`LiveBackend` 验证：成员由访客提升为管理员 → 生成 1 日邀请码 A →
+  替换为 3 日邀请码 B（历史 A `replaced/replaced` + B `active`，仅自己的记录，不含房主记录）→ `App.shutdown` 真实退出 → 同一数据目录
+  重启 → `StartAutoConnect()`（与 `App.startup` 自动连接等价）→ `Manager.WaitReady` 返回后**不做任何 sleep/轮询**立即 `GetBootstrap()`，
+  快照即为 online + 完整历史 + 恢复的当前 `GLI2` 明文；同时断言后端推送给前端的首份 `status=online` 的 `state-changed` 载荷已完整；
+  再降为玩家后仅保留自己的历史（A `replaced` + B `invalid/role_changed`）且当前邀请明文清除。该测试连续 10 轮通过。
+  （旧顺序的确定性复现依赖 `client` 包未导出的测试钩子，见 `client/invite_sync_ln002_test.go`；桌面测试本身是修复后行为的回归护栏，
+  不模拟旧顺序；本地未运行 `-race`。）
+
 ## 2. 快速开始（PowerShell，仓库根目录执行）
 
 ```powershell
@@ -120,11 +151,16 @@ Pop-Location
   较 t4 含 Mock 的 398.8 kB 更小，资源中不存在 `gamelink.desktop.mock.v2`/`GLI2-demo-host`/`DESKTOP-7K3Q9M2` 等演示标记）。
   若缺失 Wails 绑定（例如直接用浏览器打开生产 dist）会显示明确错误而不是回退演示。独立静态演示可显式
   `$env:VITE_GAMELINK_ALLOW_MOCK='1'; npm run build`。
-- **发布候选产物（本次实建）**：`dist/GameLink.exe`（与 `desktop/build/bin/GameLink.exe` 同一文件），
-  **15,782,400 字节 / 15.05 MB**，SHA-256 `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`；
-  PE `FileVersion`/`ProductVersion` = `0.2.0`，`FileDescription` = “Game Link（鸽链）桌面客户端”。
+- **发布候选产物（v0.2.1 本次实建，已覆盖旧 0.2.0 文件）**：`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 为同一文件
+  （字节数、构建时间与 SHA-256 一致），**15,794,176 字节 / 15.06 MB**，SHA-256
+  `e2ba25a36b740e3d4f4bbfac99ca8c0887b5bb18cf3f3e6b771cc6d660bd7434`（本地构建时间 2026-12-25 02:48:18 +08:00）。
+  PE `FileVersion`/`ProductVersion` = `0.2.1`（`FileVersionRaw`/`ProductVersionRaw` = `0.2.1.0`，对应 `info.json` 固定版本 `0.2.1.0`），
+  `FileDescription` = “Game Link（鸽链）桌面客户端”，`ProductName` = “Game Link（鸽链）”（与 0.2.0 一致，CompanyName=`Game Link`、
+  OriginalFilename=`GameLink.exe` 均未变）。
   `dist/GameLink.exe` 与 `desktop/build/bin/` 均被仓库 `.gitignore` 忽略，由 release 流程统一归档/校验。
-  运行要求：Windows 10 2004+ / Windows 11，已安装 Microsoft Edge WebView2 Runtime；普通用户权限即可。
+- **v0.2.0 历史产物（已被 v0.2.1 取代，仅存档，勿用于 0.2.1 校验）**：15,782,400 字节 / 15.05 MB，SHA-256
+  `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`，PE `FileVersion`/`ProductVersion` = `0.2.0`（固定 `0.2.0.0`）。
+- 运行要求：Windows 10 2004+ / Windows 11，已安装 Microsoft Edge WebView2 Runtime；普通用户权限即可。
 - **旧版数据不兼容**：客户端核心 v0.2 拒绝 v1 配置/密文（`client.NewManager` 返回明确错误，启动页显示）；需清空旧数据目录或用新的
   `GAMELINK_DATA_DIR` 重新配置服务器/建房密钥（重新 `init` 服务端并导入新的 `GLI2` 邀请码）。
 
@@ -140,7 +176,8 @@ desktop/
   shutdown_windows.go / shutdown_other.go       OS 关机/注销放行监听
   shell/                  平台无关纯 Go：CloseController、TrayMenu 状态模型、DesktopPrefs 原子读写 + 单测
   tray_app_test.go        托盘状态映射、控制器缓存/应用顺序、App 托盘/关闭/autoConnect 桥接、真实核心基础测试
-  integration_v2_test.go  真实 gamelink-server v2 子进程 + 真实 client.Manager v2 的 App 绑定级集成测试
+  integration_v2_test.go  真实 gamelink-server 0.2.1 子进程 + 真实 client.Manager 2.0.1 的 App 绑定级集成测试（全流程 / 退出释放与重启）
+  invite_sync_ln002_test.go  v0.2.1 LN-002 桌面回归：成员邀请历史在首次在线快照与 state-changed 推送中完整（真实 server + client）
   frontend/
     index.html / vite.config.ts                __GAMELINK_ALLOW_MOCK__ 编译期开关（生产构建裁剪 Mock）
     src/api/types.ts      DesktopBridge v2 契约（角色/成员/邀请/隧道/托盘/关闭偏好）
@@ -174,11 +211,11 @@ desktop/
 | `npm run typecheck`（desktop/frontend） | tsc --noEmit（含测试文件） | 通过 |
 | `npm test`（desktop/frontend） | vitest：nickname / validators / permissions / tray / mock bridge / wails bridge / app UI 共 7 文件 **67 用例** | 全部通过 |
 | `npm run build`（desktop/frontend） | 生产构建 → `dist/`（Mock 与演示种子被裁剪；JS 361.58 kB / gzip 112.13 kB） | 通过 |
-| `..\scripts\go.ps1 test ./... -count=1`（desktop） | `desktop/shell`（关闭/托盘/偏好 13 用例）+ `desktop`：托盘/App 桥接/真实核心基础单元测试 + **2 个真实集成测试**（`TestDesktopIntegrationV2FullFlow`、`TestDesktopIntegrationV2CloseReleaseAndRestart`，自构建并启动真实 `gamelink-server` v2 子进程 + 真实 `client.Manager` v2） | 全部通过（可重复运行） |
+| `..\scripts\go.ps1 test ./... -count=1 -v`（desktop） | `desktop/shell`（关闭/托盘/偏好 13 用例）+ `desktop`：托盘/App 桥接/真实核心基础单元测试（6 个）+ **3 个真实集成测试**（`TestDesktopIntegrationV2FullFlow`、`TestDesktopIntegrationV2CloseReleaseAndRestart` 与 v0.2.1 新增的 `TestDesktopIntegrationV2MemberInviteHistoryAtOnline`；自构建并启动真实 `gamelink-server` 0.2.1 子进程 + 真实 `client.Manager` 2.0.1） | 全部通过（无缓存 `-count=1`；新增 LN-002 测试 `-count=10` 亦通过） |
 | `..\scripts\go.ps1 vet ./...`（desktop） | Go vet | 通过 |
 | `pwsh -NoProfile -File desktop/scripts/check.ps1` | 上述前端 + Go 全套质量门 | 通过 |
-| `pwsh -NoProfile -File desktop/scripts/build.ps1` | npm ci → 生产前端构建 → Wails production 单 exe → 复制到 `dist/GameLink.exe` | 通过（15.05 MB，SHA-256 见 §2） |
-| `pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./server/... -count=1`（仓库根） | 根模块客户端/服务端核心回归（t2/t3 交付） | 通过（见 t5 报告） |
+| `pwsh -NoProfile -File desktop/scripts/build.ps1` | npm ci → 生产前端构建 → Wails production 单 exe → 复制到 `dist/GameLink.exe` | 通过（15.06 MB，SHA-256 见 §2；PE 0.2.1 / 0.2.1.0） |
+| `pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`（仓库根） | 根模块客户端/CLI 回归（LN-002 修复方交付证据；桌面工程师本次只运行 desktop 模块质量门/集成测试，未重跑根模块全套） | 修复方报告通过（见 v0.2.1 QA/验收报告） |
 
 **真实集成测试覆盖（App 绑定层，注入合成指纹/设备名/独立回环段，真实 server v2 子进程仅监听 127.0.0.1 临时端口）**：
 - 服务器管理：`SaveServer` 新增/重复拒绝/非法建房密钥拒绝（掩码不含明文）；`ProbeServerFingerprint`（仅握手 TOFU）→ `Pending`；
@@ -200,28 +237,37 @@ desktop/
   新 `LiveBackend` 打开同一数据目录恢复服务器/固定指纹/建房密钥/网络档案（未启动时 offline/已启用）；
   `StartAutoConnect()`（与 `App.startup` 相同调用）后房主自动恢复在线、成员仍在线且成员隧道自动恢复、房主持久化邀请明文恢复。
   （`client_test` 的 CLI/核心回归另见根模块 `go test ./client/...`。）
+- **v0.2.1 LN-002 邀请同步（新增，详见 §1.7）**：管理员生成 1 日邀请码并替换为 3 日邀请码后，`GetBootstrap` 快照立即含自己的完整历史
+  （旧码 `replaced/replaced` + 新码 `active`），且不含房主记录；真实退出并以同一数据目录重启、`StartAutoConnect()` 后 `WaitReady` 返回
+  立即 `GetBootstrap()`（无 sleep/轮询）即为 online + 完整历史 + 恢复的当前 `GLI2` 明文；首份 `online` 的 `state-changed` 推送载荷同样完整；
+  降为玩家后仅保留自己的历史（旧码 `replaced` + 新码 `invalid/role_changed`）且当前邀请明文清除。
 
 **已知无法自动验证 / 边界（如实记录）：**
-- **未在本次自动验证中启动真实 exe 的 WebView2 窗口**：CUA 能力探测结果为 `platform=windows, accessibility=true, screenRecording=true, systemInput=false, sessionLocked=false`；
-  由于 `systemInput=false`，无法用系统鼠标操作通知区托盘图标/右键菜单；同时从子代理环境启动 release exe 会用默认 `%APPDATA%\GameLink` 或需要交互式环境变量、
-  可能干扰用户桌面，因此**未启动 exe**。真实 WebView2 界面渲染、托盘图标显示、左键/双击恢复窗口、右键菜单文案/置灰实时刷新、
-  `OnBeforeClose`/`runtime.WindowHide`/`runtime.Quit` 窗口行为、`WM_QUERYENDSESSION` 关机放行、任务栏普通最小化与托盘隐藏差异均需人工在桌面会话复核（§7 清单）。
+- **未在本次自动验证中启动真实 exe 的 WebView2 窗口/托盘（v0.2.1 重建后同样未启动 exe）**：v0.2.1 仅重建单 exe 并校验 PE 版本/大小/SHA-256；
+  未启动 `dist/GameLink.exe`、未触发或绕过 SmartScreen。真实 WebView2 界面渲染、关于页/设置页“版本 v0.2.1”显示、邀请面板真实视觉与即时刷新、
+  托盘图标显示、左键/双击恢复窗口、右键菜单文案/置灰实时刷新、`OnBeforeClose`/`runtime.WindowHide`/`runtime.Quit` 窗口行为、
+  `WM_QUERYENDSESSION` 关机放行、任务栏普通最小化与托盘隐藏差异均需人工在桌面会话复核（§7 清单）。自动化证据仅覆盖 Go 后端/绑定/托盘状态机逻辑与前端 jsdom 测试。
+- **v0.2.1 LN-002 证据边界**：桌面级新增测试经真实 `gamelink-server` 0.2.1 子进程 + 真实 `client.Manager` 2.0.1 验证修复后的行为
+  （无缓存 `-count=1` 通过，连续 `-count=10` 通过）；旧顺序的确定性复现依赖 `client` 包未导出的测试钩子，在
+  `client/invite_sync_ln002_test.go` 中完成，桌面测试不模拟旧顺序。Windows 本机无 gcc/CGO，未运行 `-race`（需 Linux QA 覆盖）；
+  真实 Linux 复测、Docker/systemd 部署验证不在桌面工程师范围。
 - **真实硬件设备指纹/Windows DPAPI**：集成测试注入合成指纹（不读取真实 MachineGuid/SMBIOS、不写真实密钥）；Windows 真实 DPAPI 与指纹采集路径沿用 `client` 包自带测试与 t3 交付，
   本次桌面集成测试仍走 Windows 上的 DPAPI 加密存储（临时数据目录），但设备指纹为合成值。
 - **托盘菜单 `SetTitle/Enable/Disable` 运行时更新**：逻辑与状态同步已由 Go 单测/集成测试验证；energye/systray 在真实通知区的视觉更新需人工确认。
 - **SmartScreen/代码签名**：未签名、未触发/绕过 SmartScreen；发布签名由 release 流程处理。
 - 根 `dist/`/`build/bin/` 产物被 `.gitignore` 忽略，未提交；未 commit/tag/push。
 
-## 6. 真实客户端核心接入映射（t5 已完成）
+## 6. 真实客户端核心接入映射（t5 已完成，v0.2.1 沿用）
 
 `App` 绑定方法 → `Backend`（`LiveBackend`）→ `client.Manager` v2 / 桌面壳层：
 - `GetBootstrap` ← `Manager.Statuses()` + `Nickname()`/`DeviceName()`/`HostInfos()` + 内存日志；`NetworkStatus.State`（`stopped`→`offline`）→ UI `status`；
-  `Snapshot`（Host/Members/Tunnels/Lock/QuotaDisabled/GuestRetained/Online）→ DTO；`Invites`；`OwnInvite`（仅未过期且有明文时映射）；`ListenErrors` 转中文提示。
+  `Snapshot`（Host/Members/Tunnels/Lock/QuotaDisabled/GuestRetained/Online）→ DTO；`Invites`（随 client 2.0.1 修复，首次 online 即完整可见历史）；
+  `OwnInvite`（仅未过期且有明文时映射）；`ListenErrors` 转中文提示。
 - `UpdateProfile` ← `SetNickname(raw)`（无 ctx）；`UpdatePreferences`/`SetCloseBehavior`/`ResolveClose` ← App 状态机 + `desktop.json`（`autoConnect` 亦持久化于此）。
 - `SaveServer/DeleteServer/ProbeServerFingerprint/ConfirmServerFingerprint` ← `HostInfo*/AddHostServer/RenameHostServer/RemoveHostServer/ChangeHostServerAddress/ProbeHostFingerprint/ConfirmHostFingerprint`；
   `ServerProfile.ID` = 规范化服务器地址；`Fingerprint` 已固定→`ServerFingerprint`，待确认→`PendingFingerprint`。
 - `CreateNetwork` ← `CreateHostNetwork`（等待在线/终态）+ `GenerateInvite(ttl)`；`DeleteNetwork` ← `DeleteHostNetwork`；`SetNetworkEnabled` ← `SetNetworkEnabled`（Start/Stop 语义）；
-  `ImportInvite` ← `ImportInvite(ctx, code, ImportOptions{})`。
+  `ImportInvite` ← `ImportInvite(ctx, code, ImportOptions{})`（核心 `waitImportReady` 等在线；修复后返回时初始可见邀请已同步应用）。
 - `SetMemberRole` ← `SetMemberRole(ctx,nid,mid,protocol.Role)`；`KickMember` ← `KickMember`。
 - `CreateInvite` ← `GenerateInvite(ctx,nid,ttl)`；`RevokeInvite` ← `RevokeInvite(ctx,nid,inviteID)`；返回后用 `Status(nid)` 组装最新 Network。
 - `CreateTunnel/UpdateTunnel/SetTunnelEnabled/DeleteTunnel/LockTunnel/UnlockTunnel` ← 同名 `Manager` 方法（`client.TunnelInput`），返回更新后的 `NetworkStatus`。
@@ -229,7 +275,7 @@ desktop/
 - 事件：`Subscribe()` 事件循环 → 日志 + `toast`/`state-changed`（见 §4）；`Close()` ← `Manager.Close()`（幂等；隐藏托盘不调用）。
 - 错误：`errors.As(*client.Error)` 取 `Message`（中文，直接展示；剥去 `CODE:` 前缀）；`context.DeadlineExceeded` 等归一中文；操作失败写入对应网络日志（warn/error）。
 - 自动连接：`client.Options.AutoStart=false`；`App.startup` 在 `autoConnect` 为 true 时调用 `StartAutoConnect()` → `Manager.StartEnabled()`。
-- 版本：桌面 `appVersion=0.2.0`；客户端核心 `client.ClientVersion=2.0.0`（协议 `gamelink/2`）。
+- 版本：桌面 `appVersion=0.2.1`（PE `0.2.1` / 固定 `0.2.1.0`）；客户端核心 `client.ClientVersion=2.0.1`（协议仍 `gamelink/2`）。
 
 ## 7. 人工验证清单（真实桌面会话，release exe）
 
@@ -241,6 +287,7 @@ desktop/
 6. 真实联机：按 README 使用 `gamelink-server` 初始化 → 客户端添加服务器/探测并核对证书指纹（与服务器输出一致）→ 建网 → 其他客户端导入 GLI2 邀请码为访客 → 设置角色 → 建隧道/锁定/托盘切换 → 踢出/删除网络；核对界面提示与日志。
 7. 偏好为“每次询问/最小化到托盘”时执行 Windows 关机或注销：应用直接退出，不弹询问框、不阻止关机。
 8. 任务栏最小化按钮：普通最小化（任务栏保留窗口按钮），与“隐藏到托盘”不同。
+9. **v0.2.1 LN-002（人工）**：房主把某成员提升为管理员 → 该成员在真实 exe 中生成 1 日邀请码再更换为 3 日邀请码，邀请记录表立即含旧码“已替换”与新码“有效”；关闭并重新打开 exe（自动连接）后，进入邀请面板即可看到完整历史与当前邀请码明文；房主再将其降为玩家后，界面只保留其自己的记录（原管理员码“已失效/角色变更”）且当前邀请码明文消失。该项与第 3、7 项一样**尚未在真实桌面会话自动验证**，需人工复核；自动化仅覆盖后端/绑定层（§1.7、§5）。
 
 ## 8. 相关文档
 

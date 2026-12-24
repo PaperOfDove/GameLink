@@ -54,15 +54,15 @@ func TestCLIHelpVersionUsage(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "gamelink-client "+client.ClientVersion) || !strings.Contains(out, "gamelink/2") {
 		t.Fatalf("version output wrong: code=%d out=%q", code, out)
 	}
-	if client.ClientVersion != "2.0.0" {
-		t.Fatalf("CLI/client version = %q, want 2.0.0", client.ClientVersion)
+	if client.ClientVersion != "2.0.1" {
+		t.Fatalf("CLI/client version = %q, want 2.0.1", client.ClientVersion)
 	}
 	out, _, code = runCLI(t, "--json", "version")
 	if code != 0 {
 		t.Fatalf("version --json exit=%d", code)
 	}
 	vj := decodeJSONOut[map[string]any](t, out)
-	if vj["version"] != "2.0.0" || vj["alpn"] != "gamelink/2" {
+	if vj["version"] != "2.0.1" || vj["alpn"] != "gamelink/2" {
 		t.Fatalf("version json wrong: %v", vj)
 	}
 	_, errOut, code := runCLI(t, "does-not-exist")
@@ -160,6 +160,12 @@ type cliTestServer struct {
 }
 
 func startCLITestServer(t *testing.T) *cliTestServer {
+	return startCLITestServerWith(t, nil)
+}
+
+// startCLITestServerWith 同 startCLITestServer，但允许测试调整服务端配置（如放宽按 IP 的加入/连接速率窗口，
+// 便于在数秒内反复执行“一次性 CLI 重连”回归；不改变产品默认限流）。
+func startCLITestServerWith(t *testing.T, mutate func(cfg *config.ServerConfig)) *cliTestServer {
 	t.Helper()
 	dir := t.TempDir()
 	cert, err := transport.GenerateSelfSignedCert("cli-e2e", time.Now(), time.Hour)
@@ -187,6 +193,9 @@ func startCLITestServer(t *testing.T) *cliTestServer {
 	cfg.KeyFile = keyPath
 	cfg.StateFile = filepath.Join(dir, "state.json")
 	cfg.HostPublicKey = protocol.PublicKeyFromEd25519(pub)
+	if mutate != nil {
+		mutate(&cfg)
+	}
 	srv, err := server.New(&cfg, server.Options{FlushDelay: 5 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -395,6 +404,257 @@ func TestCLIEndToEndHostFlow(t *testing.T) {
 	hosts := decodeJSONOut[[]client.HostInfo](t, stdout)
 	if len(hosts) != 1 || len(hosts[0].NetworkIDs) != 0 || !hosts[0].FingerprintPinned || !hosts[0].HasHostKey {
 		t.Fatalf("host list after delete wrong: %+v", hosts)
+	}
+}
+
+// TestCLIEndToEndMemberInviteListAfterRoleChange 用真实 server v2 复现 Linux 复测 LN-002 报告场景
+// （全部为独立的一次性 CLI 调用 = 每次重新打开 Manager → StartNetwork → WaitReady → 读取/打印）：
+//
+//	房主建网/发码 → 成员导入为访客 → `invite list --json` 为 []（访客仅自己的记录，当前为空）→
+//	房主提升成员为管理员 → 成员 `invite new` 生成 7d 码 A、再替换为 1d 码 B →
+//	多次独立进程 `invite list --json` 每次都立即得到 A(replaced)+B(active)（修复前报告环境为 []）→
+//	`invite show --json` 立即可用（CurrentInvite 依赖同一初始邀请同步）→
+//	房主降成员为玩家（B → invalid/role_changed）→ 多次独立进程 `invite list --json` 每次都得到
+//	自己的全部历史 A(replaced)+B(invalid/role_changed)，不含房主/他人记录与任何密钥字段 →
+//	玩家固定 600 秒：7d 拒绝（INVITE_TTL_INVALID），600 生成新码 C，列表为 A(replaced)+B(invalid)+C(active) →
+//	房主 `invite list --json` 看到全部记录（自己的 + 成员的 A/B/C）。
+func TestCLIEndToEndMemberInviteListAfterRoleChange(t *testing.T) {
+	ts := startCLITestServerWith(t, func(cfg *config.ServerConfig) {
+		// 回归刻意在数秒内反复模拟一次性 CLI 重连（每次 MEMBER_RESUME 计入加入尝试窗口）；
+		// 放宽测试服务端限流以免掩盖被测同步时序（产品默认限流不变）。
+		cfg.RateLimits.JoinAttemptsPerMinutePerIP = 2000
+		cfg.RateLimits.ConnectionAttemptsPerSecondPerIP = 500
+	})
+	hostDir := filepath.Join(t.TempDir(), "host")
+	memberDir := filepath.Join(t.TempDir(), "member")
+	for _, dir := range []string{hostDir, memberDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	// 房主：add → trust(探测+确认) → create。
+	if _, stderr, code := runCLIDir(t, hostDir, "--json", "host", "add", "--server", ts.addr, "--host-key", ts.hostKey); code != 0 {
+		t.Fatalf("host add: code=%d stderr=%s", code, stderr)
+	}
+	if _, _, code := runCLIDir(t, hostDir, "--json", "host", "trust", "--server", ts.addr); code != 3 {
+		t.Fatalf("host trust probe exit=%d, want 3", code)
+	}
+	if _, stderr, code := runCLIDir(t, hostDir, "--json", "host", "trust", "--server", ts.addr, "--fingerprint", ts.fp.String(), "--yes"); code != 0 {
+		t.Fatalf("host trust confirm: code=%d stderr=%s", code, stderr)
+	}
+	stdout, stderr, code := runCLIDir(t, hostDir, "--json", "host", "create", "--server", ts.addr, "--name", "LN002 CLI")
+	if code != 0 {
+		t.Fatalf("host create: code=%d stderr=%s", code, stderr)
+	}
+	hst := decodeJSONOut[client.NetworkStatus](t, stdout)
+	nid := hst.NetworkID
+	if len(nid) != 32 || hst.State != client.StateOnline {
+		t.Fatalf("host create wrong: nid=%q state=%s", nid, hst.State)
+	}
+
+	// 房主生成首枚邀请码并用它让成员导入（一律访客）。
+	stdout, stderr, code = runCLIDir(t, hostDir, "--json", "invite", "new", "--network", nid, "--ttl", "1d")
+	if code != 0 {
+		t.Fatalf("host invite new: code=%d stderr=%s", code, stderr)
+	}
+	hostInv := decodeJSONOut[client.InviteResult](t, stdout)
+	if !strings.HasPrefix(hostInv.Code, "GLI2-") || hostInv.InviterRole != protocol.RoleHost {
+		t.Fatalf("host invite result wrong: role=%v prefix=%q", hostInv.InviterRole, hostInv.Code[:min(5, len(hostInv.Code))])
+	}
+	stdout, stderr, code = runCLIDir(t, memberDir, "--json", "import", hostInv.Code)
+	if code != 0 {
+		t.Fatalf("member import: code=%d stderr=%s", code, stderr)
+	}
+	mst := decodeJSONOut[client.NetworkStatus](t, stdout)
+	mid := mst.MyMemberID
+	if len(mid) != 32 || mst.MyRole != protocol.RoleGuest || mst.State != client.StateOnline || !mst.Connected {
+		t.Fatalf("member import state wrong: role=%v state=%s connected=%v mid=%q", mst.MyRole, mst.State, mst.Connected, mid)
+	}
+	// ImportInvite 返回（WaitReady 完成）时访客的可见邀请已同步：访客无自己的记录 → 空（非缺失/非含他人记录）。
+	if len(mst.Invites) != 0 {
+		t.Fatalf("guest import immediate Invites = %+v, want empty", mst.Invites)
+	}
+
+	readMemberInvites := func(round int) ([]protocol.InviteRecord, string) {
+		t.Helper()
+		stdout, stderr, code := runCLIDir(t, memberDir, "--json", "invite", "list", "--network", nid)
+		if code != 0 {
+			t.Fatalf("member invite list round %d: code=%d stderr=%s", round, code, stderr)
+		}
+		recs := decodeJSONOut[[]protocol.InviteRecord](t, stdout)
+		// 原始 JSON 中不得出现任何密钥/哈希字段（仅元数据）。
+		lower := strings.ToLower(stdout)
+		for _, forbidden := range []string{`"code"`, "key_hash", `"key"`} {
+			if strings.Contains(lower, forbidden) {
+				t.Fatalf("invite list raw JSON contains forbidden field %s: %s", forbidden, stdout)
+			}
+		}
+		return recs, stdout
+	}
+	cliInvite := func(t *testing.T, recs []protocol.InviteRecord, inviteID string) protocol.InviteRecord {
+		t.Helper()
+		for _, r := range recs {
+			if r.InviteID.String() == inviteID {
+				return r
+			}
+		}
+		t.Fatalf("invite %s missing from CLI list: %+v", inviteID, recs)
+		return protocol.InviteRecord{}
+	}
+	assertOwnMemberInvites := func(t *testing.T, recs []protocol.InviteRecord) {
+		t.Helper()
+		for _, r := range recs {
+			if r.InviterType != protocol.OwnerTypeMember || r.InviterID.String() != mid {
+				t.Fatalf("member CLI list contains non-own/host record: %+v (all=%+v)", r, recs)
+			}
+		}
+	}
+
+	// ---- 访客：一次性 CLI invite list --json 为 [] ----
+	guestRecs, guestRaw := readMemberInvites(0)
+	if len(guestRecs) != 0 || strings.TrimSpace(guestRaw) != "[]" {
+		t.Fatalf("guest one-shot invite list = %q, want []", strings.TrimSpace(guestRaw))
+	}
+
+	// ---- 提升为管理员；管理员生成 A(7d)，再替换为 B(1d) ----
+	stdout, stderr, code = runCLIDir(t, hostDir, "--json", "member", "role", "--network", nid, "--member", mid, "--role", "admin")
+	if code != 0 {
+		t.Fatalf("host promote admin: code=%d stderr=%s", code, stderr)
+	}
+	promoted := decodeJSONOut[client.NetworkStatus](t, stdout)
+	if mem, ok := promoted.FindMember(mid); !ok || mem.Role != protocol.RoleAdmin {
+		t.Fatalf("host snapshot after promotion missing admin target: %+v", promoted.Snapshot.Members)
+	}
+	stdout, stderr, code = runCLIDir(t, memberDir, "--json", "invite", "new", "--network", nid, "--ttl", "7d")
+	if code != 0 {
+		t.Fatalf("admin invite new A(7d): code=%d stderr=%s", code, stderr)
+	}
+	invA := decodeJSONOut[client.InviteResult](t, stdout)
+	if invA.InviterRole != protocol.RoleAdmin || invA.TTLSeconds != 604800 || invA.InviteID == hostInv.InviteID {
+		t.Fatalf("admin invite A wrong: role=%v ttl=%d", invA.InviterRole, invA.TTLSeconds)
+	}
+	stdout, stderr, code = runCLIDir(t, memberDir, "--json", "invite", "new", "--network", nid, "--ttl", "1d")
+	if code != 0 {
+		t.Fatalf("admin invite new B(1d): code=%d stderr=%s", code, stderr)
+	}
+	invB := decodeJSONOut[client.InviteResult](t, stdout)
+	if invB.InviterRole != protocol.RoleAdmin || invB.TTLSeconds != 86400 || invB.Code == invA.Code || invB.InviteID == invA.InviteID {
+		t.Fatalf("admin invite B wrong: role=%v ttl=%d", invB.InviterRole, invB.TTLSeconds)
+	}
+
+	// ---- 管理员：多次独立一次性 CLI invite list --json 立即看到自己的全部历史 A(replaced)+B(active) ----
+	for round := 0; round < 6; round++ {
+		recs, _ := readMemberInvites(round)
+		if len(recs) != 2 {
+			t.Fatalf("admin one-shot invite list round %d = %+v, want A(replaced)+B(active)", round, recs)
+		}
+		if r := cliInvite(t, recs, invA.InviteID); r.Status != protocol.InviteStatusReplaced || r.InvalidReason != protocol.InviteReasonReplaced || r.InviterRole != protocol.RoleAdmin {
+			t.Fatalf("admin round %d: A wrong: %+v", round, r)
+		}
+		if r := cliInvite(t, recs, invB.InviteID); r.Status != protocol.InviteStatusActive || r.InvalidReason != "" || r.TTLSeconds != 86400 {
+			t.Fatalf("admin round %d: B wrong: %+v", round, r)
+		}
+		assertOwnMemberInvites(t, recs)
+	}
+	// 一次性 CLI `invite show --json` 同样依赖初始邀请同步：立即返回当前可分享的 B。
+	stdout, stderr, code = runCLIDir(t, memberDir, "--json", "invite", "show", "--network", nid)
+	if code != 0 {
+		t.Fatalf("admin one-shot invite show: code=%d stderr=%s", code, stderr)
+	}
+	cur := decodeJSONOut[client.InviteResult](t, stdout)
+	if cur.InviteID != invB.InviteID || cur.Code != invB.Code {
+		t.Fatalf("admin one-shot invite show mismatch: got id=%s, want %s", cur.InviteID, invB.InviteID)
+	}
+
+	// ---- 降为玩家：B → invalid/role_changed；多次一次性 CLI 仍能看到自己的撤权历史 ----
+	stdout, stderr, code = runCLIDir(t, hostDir, "--json", "member", "role", "--network", nid, "--member", mid, "--role", "player")
+	if code != 0 {
+		t.Fatalf("host demote player: code=%d stderr=%s", code, stderr)
+	}
+	demoted := decodeJSONOut[client.NetworkStatus](t, stdout)
+	if mem, ok := demoted.FindMember(mid); !ok || mem.Role != protocol.RolePlayer {
+		t.Fatalf("host snapshot after demotion missing player target: %+v", demoted.Snapshot.Members)
+	}
+	checkPlayerHistory := func(t *testing.T, round int, wantExtraActive string) {
+		t.Helper()
+		recs, _ := readMemberInvites(round)
+		wantLen := 2
+		if wantExtraActive != "" {
+			wantLen = 3
+		}
+		if len(recs) != wantLen {
+			t.Fatalf("player one-shot invite list round %d = %+v, want %d records (own full history)", round, recs, wantLen)
+		}
+		if r := cliInvite(t, recs, invA.InviteID); r.Status != protocol.InviteStatusReplaced || r.InvalidReason != protocol.InviteReasonReplaced || r.InviterRole != protocol.RoleAdmin {
+			t.Fatalf("player round %d: A wrong: %+v", round, r)
+		}
+		if r := cliInvite(t, recs, invB.InviteID); r.Status != protocol.InviteStatusInvalid || r.InvalidReason != protocol.InviteReasonRoleChanged || r.InviterRole != protocol.RoleAdmin {
+			t.Fatalf("player round %d: B wrong (want invalid/role_changed): %+v", round, r)
+		}
+		if wantExtraActive != "" {
+			if r := cliInvite(t, recs, wantExtraActive); r.Status != protocol.InviteStatusActive || r.TTLSeconds != 600 || r.InviterRole != protocol.RolePlayer {
+				t.Fatalf("player round %d: new player invite wrong: %+v", round, r)
+			}
+		}
+		assertOwnMemberInvites(t, recs)
+	}
+	for round := 0; round < 8; round++ {
+		checkPlayerHistory(t, round, "")
+	}
+
+	// 玩家固定 600 秒：7d 被拒（INVITE_TTL_INVALID，不产生记录）；600 生成新码 C。
+	_, stderr, code = runCLIDir(t, memberDir, "--json", "invite", "new", "--network", nid, "--ttl", "7d")
+	if code != 1 || !strings.Contains(stderr, "INVITE_TTL_INVALID") {
+		t.Fatalf("player invite 7d: code=%d stderr=%q, want INVITE_TTL_INVALID", code, stderr)
+	}
+	stdout, stderr, code = runCLIDir(t, memberDir, "--json", "invite", "new", "--network", nid, "--ttl", "600")
+	if code != 0 {
+		t.Fatalf("player invite new C(600): code=%d stderr=%s", code, stderr)
+	}
+	invC := decodeJSONOut[client.InviteResult](t, stdout)
+	if invC.InviterRole != protocol.RolePlayer || invC.TTLSeconds != 600 || invC.InviteID == invB.InviteID {
+		t.Fatalf("player invite C wrong: role=%v ttl=%d", invC.InviterRole, invC.TTLSeconds)
+	}
+	for round := 0; round < 4; round++ {
+		checkPlayerHistory(t, round+100, invC.InviteID)
+	}
+	// 一次性 CLI `invite show --json`：玩家当前可分享的是新 600 秒码 C（旧管理员码 B 已 invalid 不可分享）。
+	stdout, stderr, code = runCLIDir(t, memberDir, "--json", "invite", "show", "--network", nid)
+	if code != 0 {
+		t.Fatalf("player one-shot invite show: code=%d stderr=%s", code, stderr)
+	}
+	curC := decodeJSONOut[client.InviteResult](t, stdout)
+	if curC.InviteID != invC.InviteID || curC.Code != invC.Code || curC.TTLSeconds != 600 {
+		t.Fatalf("player invite show after 600 refresh wrong: id=%s ttl=%d", curC.InviteID, curC.TTLSeconds)
+	}
+
+	// ---- 房主视角：一次性 CLI invite list 仍看到全部记录（自己的 active + 成员的 A/B/C），且不含密钥 ----
+	stdout, stderr, code = runCLIDir(t, hostDir, "--json", "invite", "list", "--network", nid)
+	if code != 0 {
+		t.Fatalf("host invite list: code=%d stderr=%s", code, stderr)
+	}
+	hostRecs := decodeJSONOut[[]protocol.InviteRecord](t, stdout)
+	if len(hostRecs) != 4 {
+		t.Fatalf("host invite list = %+v, want 4 records (host active + member A/B/C)", hostRecs)
+	}
+	if r := cliInvite(t, hostRecs, hostInv.InviteID); r.InviterType != protocol.OwnerTypeHost || r.Status != protocol.InviteStatusActive {
+		t.Fatalf("host own invite record wrong: %+v", r)
+	}
+	if r := cliInvite(t, hostRecs, invA.InviteID); r.Status != protocol.InviteStatusReplaced {
+		t.Fatalf("host view of member A wrong: %+v", r)
+	}
+	if r := cliInvite(t, hostRecs, invB.InviteID); r.Status != protocol.InviteStatusInvalid || r.InvalidReason != protocol.InviteReasonRoleChanged {
+		t.Fatalf("host view of member B wrong: %+v", r)
+	}
+	if r := cliInvite(t, hostRecs, invC.InviteID); r.Status != protocol.InviteStatusActive || r.InviterRole != protocol.RolePlayer {
+		t.Fatalf("host view of member C wrong: %+v", r)
+	}
+	hostLower := strings.ToLower(stdout)
+	for _, forbidden := range []string{`"code"`, "key_hash", `"key"`} {
+		if strings.Contains(hostLower, forbidden) {
+			t.Fatalf("host invite list raw JSON contains forbidden field %s: %s", forbidden, stdout)
+		}
 	}
 }
 

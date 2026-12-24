@@ -137,7 +137,7 @@ function browserAbout(): AboutInfo {
   const ua = nav?.userAgent ?? '';
   const arch = /arm|aarch/i.test(ua) ? 'arm64' : /x64|win64|wow64|x86_64/i.test(ua) ? 'x64' : '未知';
   return {
-    version: '0.2.0',
+    version: '0.2.1',
     channel: '开发预览 · 界面演示',
     runtime: 'browser',
     wailsVersion: '—（浏览器预览）',
@@ -622,7 +622,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       const code = (input.code ?? '').trim();
       if (!code) throw new Error('请粘贴邀请码。');
       if (/^GLI1-/i.test(code) || /^GLI1/i.test(code)) {
-        throw new Error('旧版邀请码（GLI1）不兼容 v0.2.0，请向房主索取新的 GLI2 邀请码。');
+        throw new Error('旧版邀请码（GLI1）不兼容 v0.2.1，请向房主索取新的 GLI2 邀请码。');
       }
       if (!/^GLI2-[A-Za-z0-9-]{8,}$/.test(code)) {
         throw new Error('邀请码格式不正确：应为以 GLI2- 开头的完整邀请码，请确认已完整复制。');

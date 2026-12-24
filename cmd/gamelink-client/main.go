@@ -1,4 +1,4 @@
-// gamelink-client 是 Game Link（鸽链）v0.2.0 客户端核心的命令行入口（无 GUI 的测试/运维工具）。
+// gamelink-client 是 Game Link（鸽链）v0.2.1 客户端核心的命令行入口（无 GUI 的测试/运维工具）。
 // 完整能力：服务器管理（含 TOFU 指纹确认）、房主建网/删除网络、成员导入/恢复、全局昵称与只读设备名、
 // 四级角色与成员管理、每成员邀请码（玩家固定 10 分钟）、自建隧道 CRUD/启停/锁定/解锁与托盘批量开关语义。
 // 所有操作与图形客户端共用同一 client.Manager API；--json 输出机器可读结果。
@@ -118,7 +118,7 @@ parsed:
 }
 
 func usageTo(w io.Writer) {
-	fmt.Fprintf(w, `%s %s — Game Link（鸽链）v0.2.0 客户端核心命令行（gamelink/2）
+	fmt.Fprintf(w, `%s %s — Game Link（鸽链）v0.2.1 客户端核心命令行（gamelink/2）
 
 用法: %s [--data-dir DIR] [--json] [--timeout 秒] <命令> [参数]
 
@@ -166,7 +166,7 @@ func usageTo(w io.Writer) {
                                     房主/管理员：1d/3d/7d/never；玩家固定 600（其它值报 INVITE_TTL_INVALID）
   invite refresh --network ID       刷新/更换自己的邀请码（玩家固定 600 秒；房主/管理员沿用当前 TTL，默认 1d）
   invite show --network ID          显示自己当前可分享的完整 GLI2 邀请码（仅本地生成，不来自服务端）
-  invite list --network ID          列出当前角色可见的邀请记录元数据（永不含他人密钥/哈希）
+  invite list --network ID          列出当前角色可见的邀请记录元数据（同步拉取最新；永不含他人密钥/哈希）
   invite revoke --network ID --invite ID   按角色可见范围撤销（仅 active 可撤销）
 
 自建隧道（房主/管理员/玩家；访客保留隧道仅可删除）:
@@ -1094,9 +1094,12 @@ func cmdInvite(g globalOpts, args []string) int {
 		printInviteResult(g, res)
 		return 0
 	case "list", "ls":
-		st, ok := m.Status(nid)
-		if !ok {
-			return fail(g, &client.Error{Code: client.ErrCodeNetworkNotFound, Message: "网络不存在", Terminal: true})
+		// 一次性 CLI 的确定性：ensureOnline 已保证初始可见邀请同步完成（WaitReady 返回即已应用）；
+		// 这里再做一次同步刷新（NETWORK_GET + INVITE_LIST，带事件代次保护/失败重试），确保打印的是
+		// 服务端当前按本机角色过滤后的完整可见列表，而不是可能过期的本地缓存，也不依赖 sleep。
+		st, rerr := m.RefreshNetwork(ctx, nid)
+		if rerr != nil {
+			return fail(g, rerr)
 		}
 		if g.jsonOut {
 			printJSON(g, st.Invites)

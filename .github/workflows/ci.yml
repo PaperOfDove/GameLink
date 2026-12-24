@@ -144,7 +144,7 @@ jobs:
 
       - name: Build image from deploy/Dockerfile
         run: |
-          docker build --build-arg VERSION=0.2.0 -f deploy/Dockerfile -t gamelink-server:ci .
+          docker build --build-arg VERSION=0.2.1 -f deploy/Dockerfile -t gamelink-server:ci .
 
       - name: Show image and binary version
         run: |

@@ -1,17 +1,21 @@
-// Package tests 是 Game Link（鸽链）v0.2.0（gamelink/2）的独立 QA 验证与安全审查测试包。
+// Package tests 是 Game Link（鸽链）v0.2.1（gamelink/2）的独立 QA 验证与安全审查测试包。
 //
 // 本包只通过各模块的公开 API 验证实现：server.New / server.Server（进程内真实 QUIC 服务端）、
 // client.NewManager（公开 API 的客户端核心）、pkg/protocol / pkg/invite / pkg/config /
 // pkg/transport。测试不引用任何实现内部符号，也不修改实现代码；发现缺陷报告给实现负责人。
 //
-// 测试与验收项的对应关系（详见 tests/QA-REPORT.md v0.2.0）：
+// 测试与验收项的对应关系（详见 tests/QA-REPORT.md v0.2.1；v0.2.0 基线原文归档于 tests/QA-REPORT-v0.2.0.md）：
 //
 //	qa_harness_test.go            公共夹具：真实服务端环境/假时钟/日志缓冲、原始协议控制客户端（独立于 client 包）、
-//	                              公开 API 客户端驱动、TCP/UDP 回显后端、等待辅助。
+//	                              公开 API 客户端驱动、TCP/UDP 回显后端、等待辅助；v0.2.1 起含真实 Manager
+//	                              自动重连场景的确定性服务端重启屏障 restartWithClients（LN-003）。
 //	qa_permissions_test.go        (1) 服务端权限矩阵（原始协议绕过客户端预检）：四级角色逐项允许/拒绝、管理员边界、
 //	                              房主唯一不可变、成员不能建网/跨网、失败无副作用；客户端侧预检也拒绝。
 //	qa_invites_test.go            (2) 邀请码：每人一张 active、替换/撤销/失效/过期、TTL 策略（玩家固定 600）、全部加入访客、
 //	                              列表作用域与撤销权限、响应/事件不泄漏密钥、历史上限 128。
+//	qa_ln002_invite_sync_test.go  (2) v0.2.1 LN-002 独立回归：真实 server + client.Manager 在 WaitReady 返回后立即
+//	                              Status().Invites 完整（管理员/玩家，replaced/invalid/active 历史与可见范围）；
+//	                              真实 CLI 一次性 OS 子进程 invite list --json / invite show --json / version。
 //	qa_fingerprint_test.go        (3) 设备指纹：哈希格式与已知向量、同网络唯一、多网络独立、踢出永久拉黑并跨重启保留、
 //	                              恢复会话需指纹+签名；客户端指纹变化作废本地凭据、旧记录留待踢出、旧指纹拉黑。
 //	qa_persistence_test.go        (4) 持久化与房主离线：服务端重启恢复网络/成员/角色/邀请哈希/隧道/锁/配额/封禁；
@@ -23,7 +27,9 @@
 //	                              托盘批量开关语义、Close/Stop 语义与释放、隐藏=不调用 Manager；关闭偏好由 desktop 测试与静态审查覆盖。
 //	qa_general_test.go            (9) 旧版（GLI1/v1 配置/状态/ALPN/HELLO 版本）不兼容明确拒绝、畸形/未知请求、无 .git 源码副本测试。
 //	qa_repo_review_test.go        (9)(10) QA09 仓库卫生/敏感扫描（更新到 v0.2 新文档/新向量，未放宽真实密钥检查）、
-//	                              QA10 部署清单静态审查（Dockerfile/compose/systemd/示例配置 v2）。
+//	                              QA10 部署清单静态审查（Dockerfile/compose/systemd/示例配置 v2、0.2.1 版本元数据）；
+//	                              v0.2.1 LN-001：非 Windows 测试回退容器断言/扫描正则/日志同步为 GLFILE2，
+//	                              并以 TestQA09_SecretStoreMagicSync 静态核对实现魔数防止再次漂移。
 //
 // 运行：pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=2 -shuffle=on -v
 package tests

@@ -272,15 +272,13 @@ func (s *session) hostOpenOne(cc *controlConn, n hostDesiredNet) *Error {
 	return nil
 }
 
-// afterNetworkOpened 在 CREATE/OPEN 成功后应用快照、拉取邀请列表、标记在线并对其本地隧道登记。
+// afterNetworkOpened 在 CREATE/OPEN 成功后应用快照、拉取可见邀请列表并应用（带事件代次保护）、
+// 标记在线并对其本地隧道登记。与成员路径一致：邀请全量先于 onNetworkOnline 应用。
 func (s *session) afterNetworkOpened(cc *controlConn, nid protocol.NetworkID, snap protocol.NetworkState) {
 	s.applySnapshot(nid, snap)
-	ictx, icancel := context.WithTimeout(s.ctx, s.m.opts.RequestTimeout)
-	inv, ierr := callData[protocol.InviteListData](cc, ictx, protocol.TypeInviteList, &protocol.InviteListRequest{NetworkID: nid})
-	icancel()
-	if ierr == nil && !s.isStopped() {
-		s.m.onInviteState(nid, inv.Invites)
-	}
+	// 事件只在变化时下发：恢复当前可见邀请全量（失败保持既有 best-effort 语义：事件/下次刷新补齐，
+	// 不阻塞房主上线；但绝不把较旧响应覆盖到同连接上已分发的新邀请事件之上）。
+	_ = s.syncInvitesFromConn(s.ctx, cc, nid, 1)
 	s.m.onNetworkOnline(nid, true, protocol.MemberID{})
 	// 以服务器快照为准对账本地登记的房主自有隧道：本地有而服务器没有的用 TUNNEL_CREATE 补齐。
 	s.reconcileHostTunnels(cc, nid)

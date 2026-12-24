@@ -156,6 +156,8 @@ type testClient struct {
 	name         string
 	loopbackBase int
 	mgr          *Manager
+	// hooks 仅包内 LN-002 时序回归测试使用：在 reopen 时通过 Options.testHooks 注入新 Manager（生产为 nil）。
+	hooks *testHooks
 }
 
 // testLoopbackSeq 为同一测试进程内的每个客户端分配不同的 127.77.<base>.0/24 回环段
@@ -184,6 +186,7 @@ func (c *testClient) openManager() *Manager {
 		ListenerRetryInterval: 100 * time.Millisecond,
 		EventBuffer:           256,
 		LoopbackBase:          c.loopbackBase,
+		testHooks:             c.hooks,
 	})
 	if err != nil {
 		c.t.Fatalf("NewManager: %v", err)

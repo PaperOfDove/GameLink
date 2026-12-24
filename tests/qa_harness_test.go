@@ -226,25 +226,119 @@ func (e *qaEnv) startServer() error {
 	return nil
 }
 
-// restart 用同一配置/同一 state_file/同一监听地址重启真实服务端。
-func (e *qaEnv) restart() {
+// qaReconnectClient 标识一个跨服务端重启仍期望自动重连的真实 client.Manager 网络（重启屏障用）。
+type qaReconnectClient struct {
+	name string
+	mgr  *client.Manager
+	nid  string
+}
+
+// qaLeftOldOnlineSession 报告客户端是否已明确离开停机前的在线会话并进入自动重连流程：
+// 连接断开后 Manager 必须同时满足处于重连中（非 online）、Connected=false、HostOnline=false。
+// 停机前遗留的 StateOnline/Connected/HostOnline 旧快照不可能满足该谓词。
+func qaLeftOldOnlineSession(st client.NetworkStatus) bool {
+	return !st.Connected && !st.HostOnline && (st.State == client.StateReconnecting || st.State == client.StateConnecting)
+}
+
+// shutdownServer 优雅停机并等待全部连接处理协程退出（state_file 已落盘、监听已关闭、旧连接已以 GOING_AWAY 关闭）。
+func (e *qaEnv) shutdownServer() {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	err := e.srv.Shutdown(ctx)
-	cancel()
-	if err != nil {
+	defer cancel()
+	if err := e.srv.Shutdown(ctx); err != nil {
 		e.t.Fatalf("shutdown before restart: %v", err)
 	}
 	e.srv = nil
+}
+
+// startServerAfterRestart 用同一配置/同一 state_file/同一监听地址启动新服务端（端口释放/重绑短暂重试）。
+func (e *qaEnv) startServerAfterRestart() {
+	e.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := e.startServer(); err == nil {
+		err := e.startServer()
+		if err == nil {
 			return
 		}
 		if time.Now().After(deadline) {
-			e.t.Fatalf("relay did not restart on %s", e.cfg.Listen)
+			e.t.Fatalf("relay did not restart on %s: %v", e.cfg.Listen, err)
 		}
 		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+// restart 用同一配置/同一 state_file/同一监听地址重启真实服务端。
+//
+// 仅适用于“原始协议客户端”（不自动重连）的用例：Shutdown 返回时旧连接均已关闭，调用方随后必须新建连接。
+// 若用例中有真实 client.Manager 在后台自动重连，必须改用 restartWithClients —— 否则停机后立即启动新服务端时，
+// 测试可能先读到停机前遗留的 StateOnline/Connected/HostOnline（尚未感知断开的旧会话），
+// 随即在旧连接拆除/重连过渡期拨号而偶发 EOF（LN-003 / QA04 重启竞态）。
+func (e *qaEnv) restart() {
+	e.t.Helper()
+	e.shutdownServer()
+	e.startServerAfterRestart()
+}
+
+// restartWithClients 是真实 client.Manager 自动重连场景的确定性服务端重启屏障（LN-003）：
+//
+//  1. 优雅停机：Shutdown 返回后监听已关闭、全部旧连接已以 GOING_AWAY 关闭并等待处理协程退出；
+//  2. 在启动新服务端之前，轮询直到所有 targets 都明确观察到旧会话断开（online → reconnecting，
+//     Connected=false、HostOnline=false）——证明各自的事件/读循环已处理关闭，旧在线状态已作废；
+//  3. 此时才启动新服务端。因为新监听在全部客户端离开旧在线会话之后才存在，此后任一 target 再次进入
+//     StateOnline 只可能来自与新服务端建立的新会话（新认证/新快照/新 revision），不可能由停机前遗留的旧状态满足。
+//
+// 不使用固定 sleep 掩盖时序；等待条件是客户端公开状态的可判定谓词，超时即失败并列出仍停留在旧状态的 target。
+// 调用方在返回后仍应等待每个客户端重新 online（建议同时断言 Revision > 重启前值）并验证数据面恢复。
+func (e *qaEnv) restartWithClients(targets ...qaReconnectClient) {
+	e.t.Helper()
+	if len(targets) == 0 {
+		e.t.Fatal("restartWithClients requires at least one client target")
+	}
+	for _, tgt := range targets {
+		if tgt.name == "" || tgt.mgr == nil || tgt.nid == "" {
+			e.t.Fatalf("invalid reconnect target: %+v", tgt)
+		}
+	}
+	e.shutdownServer()
+	e.waitClientsObservedDisconnect(targets...)
+	e.startServerAfterRestart()
+}
+
+// waitClientsObservedDisconnect 等待全部 target 明确离开旧在线会话（进入自动重连）。超时失败并给出最后状态。
+func (e *qaEnv) waitClientsObservedDisconnect(targets ...qaReconnectClient) {
+	e.t.Helper()
+	const timeout = 8 * time.Second
+	deadline := time.Now().Add(timeout)
+	left := make(map[string]bool, len(targets))
+	last := make(map[string]client.NetworkStatus, len(targets))
+	for {
+		pending := make([]string, 0, len(targets))
+		for _, tgt := range targets {
+			if left[tgt.name] {
+				continue
+			}
+			st, ok := tgt.mgr.Status(tgt.nid)
+			if ok {
+				last[tgt.name] = st
+				if qaLeftOldOnlineSession(st) {
+					left[tgt.name] = true
+					continue
+				}
+			}
+			pending = append(pending, tgt.name)
+		}
+		if len(pending) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			detail := make([]string, 0, len(pending))
+			for _, name := range pending {
+				st := last[name]
+				detail = append(detail, fmt.Sprintf("%s(state=%s connected=%v hostOnline=%v terminal=%v code=%s rev=%d)", name, st.State, st.Connected, st.HostOnline, st.Terminal, st.ErrorCode, st.Revision))
+			}
+			e.t.Fatalf("timed out waiting for clients to observe server shutdown and leave old online session (still stale/not reconnecting): %s", strings.Join(detail, "; "))
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -937,7 +1031,8 @@ func callErrAPI(t *testing.T, c *rawClient, typ protocol.MessageType, req any, w
 
 func (c *rawClient) hello() protocol.ServerHelloData {
 	c.t.Helper()
-	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.0", Platform: "test"})
+	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.1：2.0.1；协议仍 gamelink/2）。
+	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.1", Platform: "test"})
 	if sh.Protocol != protocol.ProtocolVersion {
 		c.t.Fatalf("SERVER_HELLO.protocol = %d, want %d", sh.Protocol, protocol.ProtocolVersion)
 	}

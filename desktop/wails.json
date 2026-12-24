@@ -13,7 +13,7 @@
   "info": {
     "companyName": "Game Link",
     "productName": "Game Link（鸽链）",
-    "productVersion": "0.2.0",
+    "productVersion": "0.2.1",
     "copyright": "Copyright © 2026 Game Link contributors",
     "comments": "Game Link — 基于 QUIC 的游戏联机中继客户端（Windows 桌面版）"
   }

@@ -1,5 +1,7 @@
 # Game Link（鸽链）v0.2.0 服务端 Linux 复测任务书（含 Windows 人工复核清单）
 
+> **历史存档注记（v0.2.1，2026-12-25）**：本任务书针对 **v0.2.0**（服务端 `0.2.0`、客户端/CLI `2.0.0`），现仅作历史基线及完整 v0.2 语义/脚本参考。v0.2.1 是补丁版本（协议仍 `gamelink/2`，修复 LN-001/002/003）：**当前聚焦复测任务书见 [`server-retest-v0.2.1.md`](server-retest-v0.2.1.md)**，当前发布说明与证据见 [`release-v0.2.1.md`](release-v0.2.1.md)、[`release.md`](release.md)。若在本轮参考本文完整脚本，请将版本期望替换为 `gamelink-server 0.2.1 (protocol v2)` / `gamelink-client 2.0.1 (gamelink/2, ALPN gamelink/2)`，归档/当前校验值一律以 v0.2.1 交付随附的 `SHA256SUMS` 为准；下文正文保留 v0.2.0 原文。
+
 > **交付对象**：能够登录/操作一台（或两台）Linux 测试机的测试 Agent 或工程师。
 > **被测版本**：Game Link（鸽链）**`0.2.0`**（协议 `gamelink/2`；服务端 `0.2.0`、客户端核心/CLI `2.0.0`、桌面 `0.2.0`；配置与状态 `version: 2`）。
 > **任务书日期**：2026-12-25。

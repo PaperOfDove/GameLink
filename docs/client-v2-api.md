@@ -1,8 +1,8 @@
-# Game Link v0.2.0 客户端核心（`client` 包）稳定 API 契约
+# Game Link v0.2.1 客户端核心（`client` 包）稳定 API 契约
 
 > 面向 gui-dev（桌面 v0.2）与 cmd/gamelink-client。**实现以 `client/` 代码与本文件为准**；协议语义见 `docs/protocol.md`（gamelink/2）。
-> 版本：`client.ClientVersion = "2.0.0"`（CLI 同版本；HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.0"`、`protocol=2`）。
-> 本轮只改 `client/`、`cmd/gamelink-client/`、`go.mod`（`golang.org/x/sys` 由间接依赖改为直接依赖，版本不变）与本文件；未改 `desktop/`、`server/`、`tests/`、`pkg/`。
+> 版本：`client.ClientVersion = "2.0.1"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.1，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.1"`、`protocol=2`，协议仍为 `gamelink/2`）。
+> v0.2.1 是补丁版本（v0.2.0 的 API/协议不变，无破坏性变更）：本轮客户端只改 `client/`、`cmd/gamelink-client/` 与本文件（含包内新增回归测试）；未改 `server/`、`desktop/`、`tests/`、`pkg/`、`go.mod`/`go.sum`。LN-002 修复详见 §16。
 
 ## 1. 入口与生命周期
 
@@ -76,7 +76,7 @@ type NetworkStatus struct {
     DeviceName string        // 自动采集的只读设备名（当前值；非用户可编辑）
     HasSnapshot bool; Snapshot protocol.NetworkState // 最近应用快照（按 revision 幂等；离线时保留最后快照）
     Revision uint64          // = Snapshot.Revision（无快照 0）
-    Invites []protocol.InviteRecord // 当前角色可见邀请元数据全量（永不含密钥/哈希；已派生过期状态）
+    Invites []protocol.InviteRecord // 当前角色可见邀请元数据全量（永不含密钥/哈希；已派生过期状态；读取时按当前角色/最新快照过滤，见 §10/§16）
     OwnInvite *OwnInviteInfo // 仅当本地持有自己 active 邀请密钥、服务端确认记录 active 且未过期时非 nil
     Permissions Permissions  // 见 §5
     LastConnectedAt, UpdatedAt int64
@@ -85,7 +85,7 @@ type NetworkStatus struct {
 }
 ```
 
-`State` 语义：`stopped`（未启动/用户停止/停止的网络=offline 展示）、`connecting`（首次连接/认证/打开网络）、`online`（已认证；房主网络已打开、成员已恢复且回环监听已同步）、`reconnecting`（普通断开/首次失败，按指数退避自动重连）、`error`（终态；`Terminal=true` 或非终态 error；以 `Terminal/ErrorCode` 区分）。
+`State` 语义：`stopped`（未启动/用户停止/停止的网络=offline 展示）、`connecting`（首次连接/认证/打开网络）、`online`（已认证；房主网络已打开、成员已恢复且**初始可见邀请列表已同步并应用**、回环监听已同步；`WaitReady`/`ConnectNetwork`/`ImportInvite` 返回时成员的 `Status().Invites` 已就绪）、`reconnecting`（普通断开/首次失败/成员初始邀请同步失败，按指数退避自动重连）、`error`（终态；`Terminal=true` 或非终态 error；以 `Terminal/ErrorCode` 区分）。
 
 终态 `ErrorCode`：`KICKED`（被踢，同时本地身份/种子/邀请/隧道登记作废）、`DEVICE_BANNED`、`FINGERPRINT_CHANGED`（本机设备指纹变化：本地旧凭据作废；旧服务端记录留待管理员/房主踢出；需要新邀请码）、`FINGERPRINT_MISMATCH`、`MEMBER_NOT_FOUND`、`NETWORK_NOT_FOUND`、`NETWORK_DELETED`（网络被房主删除：本地凭据作废）、`UNAUTHORIZED`、`NEEDS_INVITE`、`REPLACED`（身份被另一客户端接管；保留凭据但不自动重连）、`CERT_FINGERPRINT_MISMATCH`、`UNSUPPORTED_VERSION`、`PROTOCOL_ERROR` 等；终态持久化于 `state.json`，重启后仍显示且 `StartEnabled` 不再自动连接，直到显式 `StartNetwork`（清除终态并重试；无效身份返回 `NEEDS_INVITE`）或重新 `ImportInvite`/`RemoveNetwork`。
 
@@ -205,13 +205,15 @@ func (m *Manager) StartNetwork(networkID string) error            // 置 Enabled
 func (m *Manager) StopNetwork(networkID string) error             // 仅释放本地连接（Enabled=false、state stopped）；不删远端
 func (m *Manager) SetNetworkEnabled(networkID string, enabled bool) (NetworkStatus, error)
 func (m *Manager) ConnectNetwork(ctx context.Context, networkID string) error // StartNetwork + 等待在线/终态错误
-func (m *Manager) WaitReady(ctx context.Context, networkID string) error      // 等待在线或返回终态 *Error；ctx 超时→TIMEOUT
+func (m *Manager) WaitReady(ctx context.Context, networkID string) error      // 等待在线或返回终态 *Error；ctx 超时→TIMEOUT；成员 online 返回时初始 INVITE_LIST 已同步并应用（§16）
 func (m *Manager) RemoveNetwork(networkID string) error           // 仅本机移除档案与本地密钥（不触网删除）
-func (m *Manager) RefreshNetwork(ctx context.Context, networkID string) (NetworkStatus, error) // NETWORK_GET + INVITE_LIST
+func (m *Manager) RefreshNetwork(ctx context.Context, networkID string) (NetworkStatus, error) // NETWORK_GET + INVITE_LIST（同步应用；INVITE_LIST 最终失败返回错误：超时→TIMEOUT、ctx 取消→CANCELED、API 错误→对应码；快照可能已应用）
 ```
 
 - 房主 `StopNetwork`/`RemoveNetwork` 会使该服务器的房主连接短暂断开并为仍在启用的其他房主网络自动重连（无逐网络解绑请求）；成员网络只影响其自身会话。
 - 成员 `MEMBER_NOT_FOUND`（旧身份在服务端不存在）→ 终态并作废本地身份，提示需新邀请码；再次 `ImportInvite` 同一网络时若本地身份已作废则走新加入。
+- **成员就绪确定性（v0.2.1 / LN-002）**：成员每次连接（首次加入、重连、一次性 CLI 每次启动）都必须先完成 `INVITE_LIST` 全量同步并应用到缓存，随后才 `onNetworkOnline`（`StateOnline`/`Connected` 并唤醒 `WaitReady`）。`WaitReady`/`ConnectNetwork`/`ImportInvite` 返回后立即调用 `Status(id)`、`Statuses()`、`Invites(id)`、`CurrentInvite(id)`（以及一次性 CLI `invite list --json`/`invite show`）即可得到完整结果，无需轮询/`sleep`/长驻事件循环。初始同步暂时失败会重试并在连接存活时退避重连重新同步，不会带着未同步的邀请缓存进入 `online`。
+- **`RefreshNetwork` 语义收紧（v0.2.1）**：可见邀请全量同步带事件代次保护与暂时性失败重试；`INVITE_LIST` 最终失败时返回错误（而不是像 v0.2.0 那样静默返回旧/空缓存）；快照 `NETWORK_GET` 可能已应用。`SetTunnelEnabled` 的预检重评估仍只在其成功时继续。
 
 ## 9. 成员与角色
 
@@ -223,6 +225,7 @@ func (m *Manager) KickMember(ctx context.Context, networkID, memberID string) (N
 
 - `role` 只能 2/3/4（1→`BAD_REQUEST`）；房主可改任意成员为 2/3/4；管理员仅玩家↔访客（`CanManageRole`）；玩家/访客 `FORBIDDEN`（客户端预检+服务端强制）。
 - 角色变更实时经快照/事件生效：`MyRole`/`Permissions`/`snapshot.members`/`Invites` 更新；任何实际角色变更使目标自己的 active 邀请 `invalid/role_changed` 且本地明文清除；降玩家重算配额（最新 2 条免配额）；降访客→`guest_retained`；升/降管理员等按服务端快照。
+- **角色变更后的邀请完整性与可见范围（v0.2.1）**：`Status().Invites` 在读取时按当前角色/最新快照二次过滤（`protocol.CanSeeInvite`），因此管理员降为玩家/访客时，一旦快照显示新角色就立即隐藏原可见的他人记录，不会出现等待邀请事件的越权窗口；自己的历史记录（replaced/revoked/invalid 等）对本人始终保留可见。服务端只在“目标自己的 active 邀请失效”时广播 `EVENT_INVITE_STATE`；访客/玩家被晋升为管理员且尚无自己 active 邀请（或降权但无自身 active 邀请）时不会推送邀请事件，客户端检测到快照中本人角色实际变化后会主动重拉 `INVITE_LIST` 全量替换缓存，所以长驻会话/桌面端无需重连即可看到新角色可见的完整记录（含管理员可见的当前玩家/访客记录）。
 - `KickMember`：房主可踢任意成员，管理员仅玩家/访客；成功后快照移除成员及其隧道；目标客户端收到事件/关闭码→终态 `KICKED`、本地身份/种子/邀请/隧道登记作废并停止重连；该设备指纹在该网络永久拉黑（之后任何邀请码→`DEVICE_BANNED`）；被踢者邀请记录 `invalid/inviter_removed`（对房主仍可见历史）。
 
 ## 10. 邀请码
@@ -243,8 +246,10 @@ func (m *Manager) RevokeInvite(ctx context.Context, networkID, inviteID string) 
 - 每人同一时刻至多一张 active；`GenerateInvite` 再次调用即替换旧码（旧密钥/记录失效）。本地 `protocol.NewInviteKey()` 生成密钥，只发送 `key.Hash()` + `ttl_seconds`；明文仅存加密存储，用于编码 `GLI2` 返回（`InviteResult.Code`，仅自己可见）。
 - TTL：房主/管理员 `0`（never）/`86400`/`259200`/`604800`；**玩家固定 `600`**，传其它值→`INVITE_TTL_INVALID`（不发送请求；`RefreshInvite` 对玩家固定 600，对房主/管理员沿用当前码 TTL，无则默认 86400）；访客→`FORBIDDEN`。CLI `--ttl 1d|3d|7d|never|600`。
 - `RefreshInvite` = 生成新密钥替换旧码。`CurrentInvite` 在无有效明文（未生成/过期/撤销/角色变更/离线）时 false。`RevokeInvite` 按可见范围（房主任意；管理员自己+当前玩家/访客成员；玩家/访客仅自己）；撤销自己的码即清本地明文；仅 active 可撤销（否则 `INVITE_NOT_ACTIVE`）。
-- `InviteRecord` 元数据永不含他人密钥/哈希；`Invites`/`Status.Invites` 按角色过滤（由服务端事件全量维护）：房主全部；管理员自己+当前玩家/访客成员；玩家/访客仅自己。
+- `InviteRecord` 元数据永不含他人密钥/哈希；`Invites`/`Status.Invites` 按角色过滤：房主全部（含已离开邀请者的历史）；管理员自己（含历史）+当前玩家/访客成员创建的记录；玩家/访客仅自己（含历史）。服务端在 `INVITE_LIST` 响应与 `EVENT_INVITE_STATE` 事件中按其当前角色过滤并全量下发；客户端缓存全量替换，并在读取 `Status`/`Invites` 时按本地当前角色/最新快照再过滤一次（v0.2.1，见 §9/§16）。
 - 事件 `EVENT_INVITE_STATE` 全量替换缓存；过期由 `expires_at` 与服务端时间估算（客户端维护 `serverOffset`），过期/失效后自动清本地明文并发 `EventInvite`。
+- 初始/刷新 `INVITE_LIST` 响应与同连接上 `EVENT_INVITE_STATE` 的竞态（v0.2.1）：每个会话按网络维护事件代次并在同一把锁内“检查代次 → 应用全量”；若请求期间读循环已分发同网络的更新事件，则丢弃可能较旧的响应并重拉（最多 `inviteSyncAttempts=3` 次），绝不把旧响应覆盖到新事件之上。暂时性失败（单请求超时/限流/INTERNAL/SERVER_BUSY/传输错误且连接仍存活）最多尝试 3 次；连接关闭/被替换、会话停止/ctx 取消、鉴权/参数类 API 错误立即返回错误。
+- 一次性 CLI `invite list --json`（v0.2.1）：先 `ensureOnline`（初始邀请已同步才 `WaitReady` 返回），再同步 `RefreshNetwork`（`NETWORK_GET` + `INVITE_LIST`）并打印其返回的 `st.Invites`；`RefreshNetwork` 失败则命令以非 0 退出并输出错误（不会把旧/空缓存当作结果打印）。`invite show --json`/`CurrentInvite` 依赖同一初始同步，`WaitReady` 返回后立即可用。
 - 全部邀请加入的成员初始为**访客**，之后由房主/管理员调整角色。
 
 ## 11. 导入邀请码（成员加入）
@@ -262,7 +267,7 @@ func (m *Manager) ImportInvite(ctx context.Context, code string, opts ImportOpti
 ```
 
 - `code` 为 `GLI2-…`（容忍大小写/空白/换行）；`GLI1`→`INVITE_VERSION_UNSUPPORTED`；校验和→`INVITE_CHECKSUM`；格式→`INVITE_MALFORMED`。
-- 新网络/本地无有效身份：生成新设备种子、以当前指纹 `MEMBER_JOIN`（携带设备名/全局昵称）→ 成功后保存档案（`member_role`=4、`fingerprint_hash`）、设备种子（加密）；用响应快照初始化并启动成员会话，等待在线后返回 `NetworkStatus`。
+- 新网络/本地无有效身份：生成新设备种子、以当前指纹 `MEMBER_JOIN`（携带设备名/全局昵称）→ 成功后保存档案（`member_role`=4、`fingerprint_hash`）、设备种子（加密）；用响应快照初始化并启动成员会话，等待在线（= 初始可见邀请已同步并应用，v0.2.1）后返回 `NetworkStatus`（其 `Invites` 立即反映当前角色可见全量；新访客无自己的记录 → 空列表）。
 - 已有有效成员身份且邀请码服务器地址/指纹与档案一致：走恢复（`MEMBER_RESUME`）并等待在线（不覆盖身份、不新增成员）；不一致→`INVALID_ARGUMENT`。
 - 失败（`INVITE_INVALID/INVITE_EXPIRED/DEVICE_BANNED/FINGERPRINT_IN_USE/NETWORK_NOT_FOUND/MEMBER_LIMIT`）不创建/不改动本地档案，返回中文错误；被拉黑设备即使新码也 `DEVICE_BANNED`。
 - 离线/重启后：`StartEnabled`/`StartNetwork` 自动 `MEMBER_RESUME`；房主离线时成员仍可在线并访问其他成员隧道。
@@ -294,12 +299,12 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
 
 ## 13. 成员网络与多所有者中继（内部实现要点）
 
-- 房主：每服务器一条 QUIC 连接（多网络共用）；成员：每网络一条独立连接。每次认证后：打开第一条双向流为控制流 → `HELLO(protocol=2)` → 房主 `HOST_AUTH`/成员 `MEMBER_RESUME`（首次 `MEMBER_JOIN` 在 ImportInvite 内完成）→ 房主逐网络 `NETWORK_CREATE/OPEN`、`INVITE_LIST`、对账 → 成员 `NETWORK_GET` 刷新、`INVITE_LIST`、`PROFILE_UPDATE` 同步全局昵称/设备名。
+- 房主：每服务器一条 QUIC 连接（多网络共用）；成员：每网络一条独立连接。每次认证后：打开第一条双向流为控制流 → `HELLO(protocol=2)` → 房主 `HOST_AUTH`/成员 `MEMBER_RESUME`（首次 `MEMBER_JOIN` 在 ImportInvite 内完成）→ 房主逐网络 `NETWORK_CREATE/OPEN`、`NETWORK_GET` 刷新、`INVITE_LIST`、`PROFILE_UPDATE` 同步全局昵称/设备名（v0.2.1 起成员顺序为：应用认证快照 → `NETWORK_GET` 补拉快照 → **`INVITE_LIST` 同步并应用（初始同步，失败重试/连接关闭分类）** → `onNetworkOnline`（置 `StateOnline`/`Connected` 并唤醒 `WaitReady`）→ best-effort `PROFILE_UPDATE` → 事件循环；事件循环在快照显示本人角色变化时主动重拉 `INVITE_LIST`）。
 - 中继（每个已认证连接）：
   - 所有者（自有隧道，房主或成员）：`AcceptStream` → 校验 `STREAM_HELLO{network_id=本会话网络, service_id=本机自有登记, protocol="tcp"}` → 只拨号 `127.0.0.1:<本地登记 local_port>`（5s 超时）→ 双向桥接半关闭；失败按 `RelayErrServiceNotFound/RelayErrProtocolError/RelayErrLocalConnectFailed` 重置流并记录 `RelayErrors`。UDP：按 `(network_id,service_id)` 属于自有 → 以 `flow_id` 为 route_id 重组（`Reassembler` MaxInFlight=128/5s）→ 写 `127.0.0.1:<local_port>` UDP 套接字；回复每消息新 `msg_id`，原样回显 route_id。
   - 请求者（仅非自有且 `online==true` 的隧道，在 `LoopbackIP:external_port` 监听 TCP/UDP；`127.77.0.0/16` 独占回环地址由 `NetworkProfile.LoopbackIP` 分配；自有隧道不建映射）：TCP 本地连接 → `OpenStreamSync` → 写 `STREAM_HELLO` → 桥接；流被对端重置时关闭本地 TCP 并按 `quic.StreamError` 记录原因（`TUNNEL_DISABLED/TUNNEL_LOCKED/QUOTA_DISABLED/GUEST_RETAINED/OWNER_OFFLINE/SERVICE_NOT_FOUND/NETWORK_DELETED/...`）。UDP：`(service_id, 本地源地址)` → 非零唯一 `flow_id`/`msg_id` → `FragmentUDP(max_datagram_size)` → `SendDatagram`；回程重组后经原监听套接字 `WriteToUDPAddrPort` 回源；请求者 flow≤`max_udp_flows_per_conn`、所有者路由≤`max_udp_routes_per_owner`；空闲超时=`udp_flow_idle_seconds+UDPIdleGrace`。
   - 快照变化即同步：隧道下线/删除/改自有/参数变化撤销旧监听与 flow；所有者登记变更清理其 UDP 路由；监听绑定失败记录 `ListenErrors` 并周期重试。连接断开/停止：关闭全部监听/本地 TCP/UDP 套接字/桥接并等待 goroutine 退出（`Close` 真退出完整清理；隐藏托盘不触发）。
-- 断线重连：普通断开指数退避（`ReconnectMinDelay×2^n` 封顶 `ReconnectMaxDelay` + ±25% 抖动）；`EVENT_GOING_AWAY{server shutdown}`/`ConnErrGoingAway`（非 replaced）自动重连；`replaced`→终态 `REPLACED` 不重连；被踢/删除/拉黑/指纹变化/成员不存在/认证失败等终态不重连。重连成功后房主 `NETWORK_OPEN` 对账、成员 `MEMBER_RESUME`，快照/邀请/角色/自己的邀请码按服务端恢复。
+- 断线重连：普通断开指数退避（`ReconnectMinDelay×2^n` 封顶 `ReconnectMaxDelay` + ±25% 抖动）；`EVENT_GOING_AWAY{server shutdown}`/`ConnErrGoingAway`（非 replaced）自动重连；`replaced`→终态 `REPLACED` 不重连；被踢/删除/拉黑/指纹变化/成员不存在/认证失败等终态不重连。重连成功后房主 `NETWORK_OPEN` 对账、成员 `MEMBER_RESUME`，快照/邀请/角色/自己的邀请码按服务端恢复。成员重连同样必须在 `onNetworkOnline` 之前完成初始 `INVITE_LIST` 同步；若同步期间连接被踢/被删/被接管，沿用事件标记与关闭码分类（`KICKED`/`NETWORK_DELETED`/`REPLACED`/`GOING_AWAY` 等）；若同步在存活连接上最终失败，返回非终态错误并按退避重连重试，绝不以空/过期邀请缓存进入 `online`。
 
 ## 14. 给 GUI 的映射建议（与 gui-dev 需求对应）
 
@@ -314,6 +319,12 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
 ## 15. 测试与联调
 
 - 客户端测试（`client/`，真实进程内 `server` 包 v2 + 合成证书/密钥 + 每个测试客户端注入合成设备指纹与独立 127.77.<n>.0/24 回环段，不读写真实硬件标识）：
+  - `invite_sync_ln002_test.go`（v0.2.1 新增，LN-002 确定性回归）：
+    - `TestLN002MemberInitialInviteListBeforeReady`：复测报告场景（建网→导入为访客→提升管理员→生成 A(7d)、替换为 B(1d)→模拟一次性 CLI 重开 Manager 并 `StartNetwork`+`WaitReady`）；用包内测试钩子在“已收到 `INVITE_LIST` 响应、尚未应用”处门闩：断言门闩期间不得 `online` 且 `WaitReady` 不得返回；放行后**立即**读取 `Status().Invites` 恰为 A(replaced)+B(active)、`Invites()` 一致、`CurrentInvite`=B。降为玩家后再做同样一次性连接：立即得到自己的全部历史 A(replaced)+B(invalid/role_changed)，无房主/他人记录，旧管理员码不可再分享。修复前该测试确定性失败（`WaitReady` 在门闩处已返回/网络已 `online`）。
+    - `TestLN002OneShotInviteListRepeated`：不加门闩纯真实时序，管理员与降为玩家后各 12 轮重开 Manager→`StartNetwork`+`WaitReady`/`ConnectNetwork` 返回即读 `Status().Invites`/`Invites()`/`CurrentInvite`；修复前首轮即复现 `Status().Invites=[]`（与复测报告一次性 CLI `invite list --json` 返回 `[]` 一致）。测试夹具放宽测试服务端的按 IP 加入/连接速率窗口，避免默认 `join_attempts_per_minute_per_ip=20` 先触发限流掩盖被测时序（产品默认限流不变）。
+    - `TestLN002RoleVisibilityAndRoleChangeResync`：房主看全部（4 张房主邀请码 + 成员记录）、管理员看自己 A/B + 当前玩家 Bob 的 600 秒码、玩家只看自己、访客为空；Dave（访客、无自己邀请）晋升管理员后无需重连即由客户端主动重拉得到 Bob 的记录且看不到房主/管理员记录；Dave 降为玩家（自身无 active 邀请 → 服务端不广播邀请事件）时 `Status().Invites` 一旦显示新角色即已为空且缓存被重拉替换；Alice（管理员、有 active B）降玩家时自己的 A(replaced)+B(invalid/role_changed) 历史立即保留可见且不泄露 Bob 的记录；再次晋升管理员后重新看到 Bob 的记录。
+    - `TestLN002InviteListResponseDoesNotOverrideNewerEvent`：门闩卡住 `RefreshNetwork` 的旧响应 [A active]，期间生成 B 触发并应用事件 [A replaced, B active]；放行旧响应后必须丢弃并重拉，`RefreshNetwork` 返回/缓存均为最新 2 条；注入一次可重试 `INTERNAL` 初始同步失败自动重试成功（连接在线且邀请完整、钩子调用 2 次）；`RefreshNetwork` 注入不可重试 `FORBIDDEN` 返回错误（不静默返回旧缓存）且再次调用恢复；持续初始同步失败时 `ConnectNetwork` 超时（TIMEOUT）且从未 `online`，清除注入后自动重连并完成初始同步恢复。另断言 `RefreshNetwork` 的 ctx 取消→`CANCELED`、已过期截止时间→`TIMEOUT`。
+    - `TestLN002KickDuringInitialInviteSync`：成员初始 `INVITE_LIST` 响应被门闩卡住期间被房主踢出：读循环仍能分发 `EVENT_KICKED`（同步等待响应不持锁/不阻塞事件），`ConnectNetwork` 立即以终态 `KICKED` 返回而非挂死或误重连，本地身份作废且状态保持终态。
   - `unit_test.go`：指纹分量规范化/SMBIOS 原始表解析/已知向量、设备名清洗与回退持久化、昵称规范化宽度边界/持久化/清空、TTL 常量、权限辅助全角色矩阵、托盘状态计算、邀请撤销可见范围。
   - `smoke_test.go`、`roles_invites_test.go`：主链路、邀请生命周期（替换/撤销/角色变更失效/过期清除/玩家固定 600/管理员可见范围）、角色管理/越权、踢出与拉黑。
   - `tunnels_test.go`：端口/配额/总量/参数预检、所有者边界、admin/host 锁与升级/解锁、降级配额重算与删除恢复、访客保留仅可删除。
@@ -321,5 +332,16 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
   - `profile_fingerprint_test.go`：昵称/设备名房主与成员同步、离线变更重连同步、重复昵称；指纹绑定/原始标识不落盘/DPAPI 密文不含明文种子、同指纹唯一、指纹变化启动即失效并停止重连、旧记录留待踢出/旧指纹拉黑、新指纹重新加入、多网络独立身份/种子/回环、客户端重启恢复。
   - `tray_test.go`：托盘 toggle 语义（房主/管理员被锁/玩家部分跳过不绕过/降访客置灰）。
   - `lifecycle_restart_test.go`：Stop/Close/RemoveNetwork 本地语义 vs 显式 `NETWORK_DELETE`、在线/离线成员删除终态与持久化、服务端重启恢复（角色/邀请/隧道/锁/中继）、成员/房主客户端重启恢复、state_file v2。
-- CLI 测试（`cmd/gamelink-client/main_test.go`）：帮助/版本/用法、昵称/资料/空状态/GLI1 拒绝、真实 server v2 的完整房主 CLI 端到端（add→trust→nickname→create→status --connect→invite new/show/list→tunnel create/check-port/list/toggle×2→member list→delete→空列表）。
-- 验收命令：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`、`build ./client/... ./cmd/gamelink-client/...`、`vet`、`gofmt -l client cmd/gamelink-client` 为空；与 server-dev 真实 `server` 包联调通过（含其压测 `-count=12`）。CLI/客户端核心版本 2.0.0。
+- CLI 测试（`cmd/gamelink-client/main_test.go`）：帮助/版本/用法（版本断言已更新为 2.0.1）、昵称/资料/空状态/GLI1 拒绝、真实 server v2 的完整房主 CLI 端到端（add→trust→nickname→create→status --connect→invite new/show/list→tunnel create/check-port/list/toggle×2→member list→delete→空列表）；v0.2.1 新增 `TestCLIEndToEndMemberInviteListAfterRoleChange`：真实 server v2 + 两个独立数据目录，全程为独立的一次性 CLI 调用（每次都是新 Manager→`ensureOnline`→`WaitReady`→读取/打印）：房主建网/发码 → 成员导入（访客）→ `invite list --json` 输出 `[]` → 房主提升管理员 → `invite new` 7d 码 A 再替换为 1d 码 B → 连续 6 次独立进程 `invite list --json` 均立即得到 A(replaced)+B(active)（原始 JSON 无 `code`/`key`/`key_hash` 字段；修复前复测报告环境为 `[]`）→ `invite show --json` 立即返回 B → 房主降为玩家（B→invalid/role_changed）→ 连续 8 次独立进程 `invite list --json` 均得到自己的全部历史 A(replaced)+B(invalid/role_changed) → 玩家 7d 被拒 `INVITE_TTL_INVALID`、600 生成新码 C → 连续 4 次列表为 A+B+C → `invite show` 返回 C → 房主 `invite list --json` 看到全部 4 条（自己的 active + 成员 A/B/C）。测试夹具放宽测试服务端按 IP 加入/连接速率窗口以承载短时间多次一次性重连，产品默认限流不变。
+- 验收命令：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`、重复 LN-002 回归（`-run 'TestLN002' -count=10`、CLI 用例 `-count=10`）、`build ./client/... ./cmd/gamelink-client/...`、`vet`、`gofmt -l client cmd/gamelink-client` 为空；与 server-dev 真实 `server` 包联调通过（`client/` 集成测试与 `cmd/gamelink-client/` 端到端均使用真实 `server` 包 v2）。CLI/客户端核心版本 **2.0.1**（协议仍 `gamelink/2`）。
+
+## 16. v0.2.1 补丁说明（LN-002：成员初始可见邀请列表同步时序）
+
+- **缺陷现象（v0.2.0 Linux 复测 LN-002）**：管理员/成员一次性 CLI `invite list --json` 返回 `[]`，房主与长驻 `run` 能看到；服务端数据正确。根因在 `client/member.go` 的 `serveMemberConn`：先 `onNetworkOnline` 置 `StateOnline` 并唤醒 `WaitReady`，随后才发 `INVITE_LIST` 并在响应后 `onInviteState`；一次性 CLI 在同步完成前退出并打印 `Status.Invites`（`invite show`/`CurrentInvite` 同源风险）。
+- **修复顺序（成员每次连接）**：`setConnected` → 占位/`setAuthRole` → 应用认证响应快照 → `NETWORK_GET` 补拉最新快照 → **初始 `INVITE_LIST` 同步并应用**（`syncInvitesFromConn`，最多 3 次尝试、事件代次保护）→ `onNetworkOnline`（此时才 `StateOnline`/`Connected` 并唤醒 `WaitReady`/`ConnectNetwork`/`ImportInvite`）→ best-effort `PROFILE_UPDATE`（响应快照仍按 revision 幂等应用）→ 事件循环（角色变化时主动重拉 `INVITE_LIST`；连接关闭/停止仍由原 select 分支分类）。房主路径（`afterNetworkOpened`）保留既有 best-effort 语义并改用同一带事件代次保护/超时控制的同步助手，顺序仍为快照→邀请→在线→对账。
+- **错误/超时/重连**：初始 `INVITE_LIST` 的暂时性失败（单请求超时、`RATE_LIMITED`/`INTERNAL`/`SERVER_BUSY`、传输错误且连接仍存活）自动重试（50ms、100ms，受会话 ctx 取消约束）；重试耗尽或不可重试 API 错误时：连接已关闭→按事件标记/关闭码分类（`KICKED`/`NETWORK_DELETED`/`REPLACED`/`GOING_AWAY` 等）；连接存活→返回非终态错误，`runMember` 按既有指数退避重连并在新连接重新执行初始同步；会话停止/ctx 取消→直接结束不重连。任何情况下都不会在初始邀请未同步时置 `online`，也不会死锁（等待响应期间不持锁；事件回调只在读循环内同步应用邀请全量）。
+- **事件不丢失/不被旧响应覆盖**：每会话按网络维护已分发 `EVENT_INVITE_STATE` 代次；事件处理器与同步助手在 `inviteSyncMu` 内“递增/检查代次 → 应用全量”。同连接上若请求期间已有更新的同网络事件被分发，则丢弃可能较旧的 `INVITE_LIST` 响应并重拉；重试耗尽仍被事件抢先时保留已应用的事件全量（全量替换，后续变化继续推送）。
+- **读取时可见范围**：服务端仍按角色过滤并全量下发（未改服务端）；客户端 `Status.Invites`/`Invites()`/`EventInvite.Invites` 读取时再按当前角色/最新快照过滤一次（`protocol.CanSeeInvite`），封住“角色快照已变、邀请事件未到”的降权可见窗口；晋升管理员但服务端未广播邀请事件时由角色变化触发主动重拉补齐。过期状态仍由服务端 `ToRecord(now)` 派生。
+- **CLI 确定性**：`gamelink-client invite list --json` 在 `ensureOnline` 后同步调用 `RefreshNetwork` 并打印其返回的 `st.Invites`（失败非 0 退出）；不依赖 `sleep`/长驻 `run`。`invite show`/`CurrentInvite` 依赖 `WaitReady` 返回前的初始同步。`version`/`--json version`/HELLO `client_version` 均为 `2.0.1`，`protocol=2`、`ALPN=gamelink/2` 不变。
+- **测试钩子（仅包内测试）**：`client.Options.testHooks`（未导出字段，生产恒为 `nil`）允许包内 LN-002 测试在“成功的 `INVITE_LIST` 响应之后、应用之前”确定性门闩/延迟/注入错误；不影响外部 API、生产行为或协议。
+- **边界**：修复不改变服务端广播策略（仅在邀请记录变化/自身 active 邀请被角色变更失效时推送 `EVENT_INVITE_STATE`）；晋升/降权导致的可见范围变化由客户端读取时过滤 + 角色变化主动重拉补齐（重拉在异步一次 RTT 内完成；`Status` 在快照显示新角色的同一刻即按新角色过滤已缓存记录）。邀请列表反映服务端在请求处理/事件生成时刻的状态；同步开始后并发发生的邀请变化由后续事件继续送达。测试服务端为承载短时间多次一次性重连放宽了测试夹具的按 IP 加入/连接速率窗口；产品默认限流与生产 server 未改。

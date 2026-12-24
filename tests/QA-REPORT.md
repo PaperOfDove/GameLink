@@ -1,4 +1,8 @@
-# Game Link（鸽链）v0.2.0（`gamelink/2`）独立 QA 验证报告
+# Game Link（鸽链）v0.2.1（`gamelink/2`）独立 QA 复验报告（含 v0.2.0 基线原文）
+
+> **v0.2.1 阅读指引**：本文件 §0–§8 是 v0.2.0 独立 QA 基线报告原文（未改动的完整归档见 `tests/QA-REPORT-v0.2.0.md`，63,126 字节，SHA-256 `6A950B163DD287AD070C6B2D839DAFF0D529AC2D1493B7DFE751A03BF04A0B2A`）；除按 LN-001 将当前报告内涉事的两处测试回退容器魔数表述由 `GLFILE1` 同步为当前的 `GLFILE2`（§3.9、§7）外，基线章节中的版本号/哈希/exe 大小/测试计数/旧缺陷编号均为 **v0.2.0 历史事实**，不代表 v0.2.1 当前值。**v0.2.1 的修复、当前版本/产物数值、实跑证据、结论与未实跑边界见 §9。**
+>
+> v0.2.1 复验角色：独立测试工程师（`qa`，任务 `t4 / qa-fix-verify-021`，时间 2026-12-25 02:51 – 03:20 Asia/Shanghai）。v0.2.1 仅修改 `tests/`（测试与报告），未修改实现、共享包、服务端、客户端、CLI、桌面端、部署、根文档或发布产物。
 
 > 角色：独立测试与验证工程师（`qa`，任务 `t6 / qa-v2`）。
 > 验证日期：2026-12-24 23:25 – 2026-12-25 00:30（Asia/Shanghai）。
@@ -155,7 +159,7 @@
   - **仅精确放行**合成已知向量：`GLI2-yekzr-…-f9c13-y`（同时自检与 `pkg/invite/invite_test.go` 的 `knownAnswer` 一致；docs/protocol.md 与测试合计 ≥3 处前缀命中）与合成 host key `glhost_yrbygb…6dhoy`（docs/protocol.md 与 docs/protocol-v2-notes.md 恰好 2 处）；其它任何真实格式密钥/邀请码均失败。**未放宽**真实密钥检查；旧 `GLI1` 合成向量仅出现在 `qa_general_test.go` 的“旧码被拒绝”断言中，并按精确前缀放行。
   - 图像二进制（PNG/ICO）扫描嵌入的本机路径/密钥标记（UTF-16LE 亦查）；`.gitignore` 必备规则核对；被忽略的构建/运行产物未被 git 跟踪。
   - 扫描历史报告 `tests/QA-REPORT.md`、`tests/QA-REPORT-v0.1.1.md` 与扫描器自身作为非扫描文件（报告必然含脱敏摘录/模式说明）；所有源码、文档、配置、脚本、桌面前端资源均在扫描范围。
-- **运行期产物防泄漏** —— `TestQA09_RuntimeArtifactsContainNoKeys`（Windows 实测）：捕获服务端 debug 级日志（756 字节）不含建房密钥/密钥材料/邀请密钥 hex/邀请码/回显载荷/私钥或证书 PEM/DPAPI 标记/指纹哈希/邀请哈希；`state_file` 含邀请哈希但不含明文密钥/码/载荷/原始指纹分量；房主与访客数据目录：密钥后端均为 `dpapi`，`secrets.dat` 为 `GLDPAPI2` 前缀真实 DPAPI 密文（≥64 字节）且逐字节不含明文密钥/邀请码/载荷/邀请密钥哈希/`glhost_`/`GLI2-`，不存在 `secrets.json`；其它文件（`config.json`/`state.json`）不含明文密钥/邀请码/载荷/邀请密钥哈希；仓库根未出现运行期 `secrets.*`/`state.json`/`server.json` 等。非 Windows 分支仅接受测试专用 `secrets.json`（0600、`GLFILE1` 魔数）并记录日志，不放宽 Windows 产品断言。
+- **运行期产物防泄漏** —— `TestQA09_RuntimeArtifactsContainNoKeys`（Windows 实测）：捕获服务端 debug 级日志（756 字节）不含建房密钥/密钥材料/邀请密钥 hex/邀请码/回显载荷/私钥或证书 PEM/DPAPI 标记/指纹哈希/邀请哈希；`state_file` 含邀请哈希但不含明文密钥/码/载荷/原始指纹分量；房主与访客数据目录：密钥后端均为 `dpapi`，`secrets.dat` 为 `GLDPAPI2` 前缀真实 DPAPI 密文（≥64 字节）且逐字节不含明文密钥/邀请码/载荷/邀请密钥哈希/`glhost_`/`GLI2-`，不存在 `secrets.json`；其它文件（`config.json`/`state.json`）不含明文密钥/邀请码/载荷/邀请密钥哈希；仓库根未出现运行期 `secrets.*`/`state.json`/`server.json` 等。非 Windows 分支仅接受测试专用 `secrets.json`（0600、`GLFILE2` 魔数，v0.2.1 LN-001 已同步当前实现）并记录日志，不放宽 Windows 产品断言。
   - 说明：设备指纹哈希按设计保存在客户端 `config.json`（绑定校验所需）与服务端成员记录中，是不可逆哈希、非秘密，故不在“禁止出现在普通数据文件”的清单内；原始指纹分量仍严格禁止。
   - 说明：v2 DPAPI 容器魔数为 `GLDPAPI2`（新 entropy；v1 的 `GLDPAPI1` 密文不兼容），QA 断言使用 `GLDPAPI2`，不放宽加密要求。
 - **QA10 部署清单静态审查** —— `TestQA10_DeployStaticReview`（全部子测试 PASS）：
@@ -237,7 +241,7 @@ pwsh -NoProfile -File desktop/scripts/check.ps1
 - `tests/` 所有测试使用 `t.TempDir()`/系统临时目录生成合成证书、密钥、配置、状态；不读写真实用户数据目录，不使用真实凭据/邀请码/指纹；不修改实现与部署文件。
 - 同机多客户端实例通过 `client.Options.LoopbackBase` 分配独立 `127.77.<n>.0/24` 回环段；端口用临时空闲端口分配并存在极小竞争窗口，重跑如遇端口偶发冲突可重试（本次多轮未出现抖动）。
 - `TestQA09_SourceCopyWithoutGit` 会复制候选源码到临时目录并用工作区 `.tools/go` 运行 `pkg/server/client/cmd` 全套测试，耗时约 25–35s；无 `.tools/go` 或非 Windows 时自动跳过并记录原因。
-- `TestQA09_RuntimeArtifactsContainNoKeys` 在 Windows 上断言 `secrets.dat`（`GLDPAPI2`）；在非 Windows 上按 `client/secret_other.go` 的测试回退语义只核对受限文件（0600/`GLFILE1`）并按设计不把其明文误报为产品泄漏。
+- `TestQA09_RuntimeArtifactsContainNoKeys` 在 Windows 上断言 `secrets.dat`（`GLDPAPI2`）；在非 Windows 上按 `client/secret_other.go` 的测试回退语义只核对受限文件（0600/`GLFILE2`，v0.2.1 LN-001 已同步当前实现）并按设计不把其明文误报为产品泄漏。
 
 ## 8. 对后续任务（`docs-v2` / `release-v2`）的输入
 
@@ -250,4 +254,233 @@ pwsh -NoProfile -File desktop/scripts/check.ps1
 
 ---
 
-*报告结束。本报告与 `tests/` 测试为 t6（qa-v2）独立产出；缺陷/观察已同步 captain。*
+## 9. v0.2.1 修复与独立复验（2026-12-25）
+
+> 角色：独立测试工程师（`qa`，任务 `t4 / qa-fix-verify-021`，attempt `5d9b2184-cb61-4f5f-bb4f-dd3d26629716`）。
+> 验证时间：2026-12-25 02:51 – 03:20（Asia/Shanghai），Windows 11 x64 本机。
+> 范围：**仅修改 `tests/`**（测试代码与 QA 报告）；未修改任何实现/共享包/服务端/客户端/CLI/桌面端/部署/根文档/发布产物。产品修复由上游完成：`t1/server-version-021`（server、Docker、CI 版本元数据 0.2.1）、`t2/client-fix-ln002`（LN-002 修复 + client/CLI 2.0.1）、`t3/desktop-v021`（桌面 0.2.1 + 重建单 exe）；本报告只记录 QA 独立验证到的行为与证据。
+
+### 9.0 v0.2.1 结论
+
+**PASS（Windows 本机可执行范围）**：v0.2.1 的 QA 测试侧修复（LN-001、LN-003）与独立回归（LN-002、版本/部署断言、全量/压力/无 `.git` 副本/Linux 交叉编译）全部通过；**未发现新的需要实现方返工的产品缺陷**，无需阻断下游 `docs/release` 文档与发布工作。
+
+| 项 | 状态 | 结论与关键证据 |
+|---|---|---|
+| **LN-001** 测试回退容器 `GLFILE1→GLFILE2` 测试/当前报告同步 | **已修复（测试侧）** | `qa_repo_review_test.go` 的断言/扫描正则/日志改为当前实现 `GLFILE2`（0600、`file-test-fallback`、`secrets.json`、无 `secrets.dat`、其它文件禁明文等语义全部保留；Windows `GLDPAPI2` 严格断言未放宽）。新增 `TestQA09_SecretStoreMagicSync` 静态核对实现魔数，Windows 上实跑 PASS。当前 `tests/QA-REPORT.md` 两处 `GLFILE1` 已改 `GLFILE2`；`QA-REPORT-v0.1.1.md` 未动；v0.2.0 报告归档为 `QA-REPORT-v0.2.0.md`（逐字节副本）。真实 Linux 运行分支 **NOT RUN**（仅源码静态核对 + Linux 交叉编译/vet/test -c）。 |
+| **LN-002** 成员初始邀请列表同步时序 | **产品修复已由 t2 完成；独立 QA 回归 PASS** | 新增 `tests/qa_ln002_invite_sync_test.go`：真实 server + 真实 `client.Manager` 在 `WaitReady` 返回后**立即**读取 `Status().Invites`，管理员/玩家/另一管理员/访客共 **32 轮**（12+12+4+4）全部完整且可见范围精确；真实 CLI **OS 子进程**（临时编译 `cmd/gamelink-client`，每条命令新进程）管理员 `invite list --json`×5、玩家×6、房主×1、`invite show --json`×2、`version`×2 全部 PASS。未发现产品缺陷。 |
+| **LN-003** QA04 重启测试旧状态竞态 | **已修复（测试/夹具侧）并审计同类** | 根因：`env.restart()` 停机后立即启动，`qaWaitStatus` 可被停机前遗留的旧 `StateOnline/Connected/HostSnapshot` 立刻满足，随后数据面拨号撞上旧连接拆除/重连过渡而偶发 EOF。修复前本机 `-count=200` 复现 **35 FAIL（全部 `qa_persistence_test.go:484` EOF/连接被强制关闭）**；夹具新增确定性重启屏障（停机→等全部客户端离开旧在线会话进入重连→才启动新服务端），`-count=50` → **50 PASS/0 FAIL**，`-count=200` → **200 PASS/0 FAIL**；其余两处 `env.restart()` 审计为仅原始协议客户端安全用法；原始协议 restart 测试各 10 轮全过。未用固定 sleep 掩盖，未弱化断言（反而新增重启前状态与 revision 严格递增断言）。 |
+| 版本/部署断言 | **已同步并 PASS** | QA 断言更新为 server `0.2.1`、desktop `0.2.1`（固定 `0.2.1.0`）、client/CLI `2.0.1`、协议仍 `gamelink/2`；Dockerfile `ARG VERSION=0.2.1`、CI `--build-arg VERSION=0.2.1`、`package-lock` 根/包版本 `0.2.1` 纳入断言；实际 `dist/GameLink.exe` 只读核对大小/SHA-256/PE 版本与 t3 报告一致（见 §9.4）。 |
+| 全套验证 | **PASS（实跑范围）** | 根 `scripts/check.ps1`、`desktop/scripts/check.ps1`、桌面 Go 无缓存 `go test ./... -count=1 -v`、`tests -count=2 -shuffle=on`（36 顶层×2=72 PASS）、QA04 压力、raw restart 多轮、QA09/QA10、无 `.git` 副本完整 `tests`、Linux `build/vet/test -c` 全部 exit 0；详见 §9.5。 |
+
+### 9.1 LN-001：测试回退容器断言/扫描正则/日志与当前实现 `GLFILE2` 同步
+
+**实现现状（只读核对，未修改）**：`client/secret_other.go`（`//go:build !windows`）`const fileFallbackMagic = "GLFILE2\n"`，后端 `file-test-fallback`、文件 `secrets.json`；`client/secret_windows.go` `dpapiMagic = "GLDPAPI2"`，后端 `dpapi`、文件 `secrets.dat`。v0.2.0 测试仍断言/扫描旧魔数 `GLFILE1`（在 Linux 上运行非 Windows 分支必失败，属 LN-001）。
+
+**测试侧修复（`tests/qa_repo_review_test.go`）**：
+
+- 新增常量 `qaFallbackSecretMagic = "GLFILE2\n"`、`qaDPAPISecretMagic = "GLDPAPI2"` 作为断言/日志/扫描正则的单一来源。
+- 敏感扫描正则：`GLFILE1\n\{` → `regexp.QuoteMeta(qaFallbackSecretMagic) + \{`（即匹配 `GLFILE2\n{`：测试回退容器若被误提交进仓库即命中）。
+- 非 Windows 运行分支：`secrets.json` 必须 `0600`、魔数 `GLFILE2\n`、无 `secrets.dat`、其它普通数据文件逐字节不含明文密钥/邀请码/载荷/邀请密钥哈希、仓库根无运行期密钥文件；失败信息/日志显示 `GLFILE2`；隔离在 `t.TempDir()` 不变。
+- **Windows 产品断言保持严格不放宽**：必须 `dpapi` + `secrets.dat` + `GLDPAPI2` 前缀、长度 ≥64、逐字节不含明文密钥/邀请码/载荷/`glhost_`/`GLI2-`，禁止 `secrets.json`。
+- 新增防漂移回归 `TestQA09_SecretStoreMagicSync`（Windows 上实际执行）：静态核对 `client/secret_other.go` 的 `!windows` build tag、`GLFILE2\n`、`file-test-fallback`/`secrets.json`，以及 `client/secret_windows.go` 的 `GLDPAPI2`、`dpapi`/`secrets.dat`；并自检扫描正则能命中“当前魔数紧跟 `{`”的容器、不误伤实现源码。今后实现再升级魔数而 QA 未同步会立即失败。
+
+**报告同步**：当前 `tests/QA-REPORT.md` 的 §3.9 运行期产物条目与 §7 复现注意两处 `GLFILE1` 已改为 `GLFILE2` 并标注 v0.2.1 LN-001 同步；完整 v0.2.0 原文归档为 `tests/QA-REPORT-v0.2.0.md`（63,126 字节，SHA-256 `6A950B16…A0B2A`，与本报告修改前逐字节一致）；历史 `tests/QA-REPORT-v0.1.1.md` 保持原样未动。
+
+**实测证据**：
+
+- Windows 运行分支：`TestQA09_RuntimeArtifactsContainNoKeys` PASS（host/guest `backend=dpapi secret store=secrets.dat`，host 1/guest 2 个其它文件无明文；服务端 debug 日志 756 字节无敏感标记）。
+- 静态防漂移：`TestQA09_SecretStoreMagicSync` PASS（日志：`non-Windows test fallback="GLFILE2" (file-test-fallback/secrets.json, 0600 assertion); Windows DPAPI="GLDPAPI2" (dpapi/secrets.dat, unchanged strict runtime assertion)`）。
+- Linux 交叉验证：`GOOS=linux GOARCH=amd64 CGO_ENABLED=0` 下 `go build ./...` exit 0、`go vet ./...` exit 0、`go test -c -o …` 对 `./tests ./client ./server ./cmd/gamelink-client ./cmd/gamelink-server ./pkg/protocol ./pkg/invite ./pkg/config ./pkg/transport` 全部 exit 0，`tests.test` 为 ELF（`7F 45 4C 46`，15,775,216 字节）；`go list ./client` 显示 Linux `GoFiles` 含 `secret_other.go`、`fingerprint_other.go`，`IgnoredGoFiles` 为 `fingerprint_windows.go`、`secret_windows.go`（即 Linux 确用 `GLFILE2` 回退实现）。日志 `.tools/tmp/qa-021-linux-cross.log`；交叉产物已清理。
+- **未实跑边界**：本机 Windows 不能执行 `!windows` 分支；真实 Linux 上 `TestQA09_RuntimeArtifactsContainNoKeys` 的 `GLFILE2` 断言/0600 权限/日志与全量 `tests` 运行仍为 **NOT RUN**，已交由聚焦 Linux 复测任务书覆盖；不得把交叉编译写成 Linux 运行通过。
+
+### 9.2 LN-003：QA04 重启旧状态竞态的分析、确定性夹具屏障与同类审计
+
+**根因（代码审计 + 本机复现）**：v0.2.0 的 `tests/qa_harness_test.go` `restart()` 在 `Shutdown` 返回后立即 `startServer()`。停机通知/连接关闭由各 `client.Manager` 读循环异步处理：在客户端尚未处理旧连接关闭前，`NetworkStatus` 仍保留停机前的 `StateOnline/Connected/HostSnapshot(Host.Online=true)`。QA04 紧接 `env.restart()` 的 `qaWaitStatus(...)` 条件可被这份**旧状态**立即满足，测试随即用 `loopbackAddr` 做 TCP 回显拨号；此时客户端正处于旧监听拆除→重连过渡，请求经旧会话/被拆除连接发出，命中 `qa_persistence_test.go:484`（`after-server-restart-host` 首个回显），表现为 `read banner via 127.77.x.1:PORT: EOF (got "")`（偶有 `wsarecv: An existing connection was forcibly closed by the remote host`）。属测试等待竞态，不是产品数据面错误。
+
+**修复前基线复现（未改测试时，同一机器）**：
+
+| 命令 | 结果 | 说明 |
+|---|---|---|
+| `scripts/go.ps1 test ./tests/ -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=30 -v` | exit 0；30 PASS / 0 FAIL；`ok … 11.797s` | 竞态非必现，30 轮本机未触发（日志 `.tools/tmp/qa-021-baseline-qa04.log`） |
+| 同上 `-count=200` | **exit 1；35 FAIL**（其余 165 轮通过但 go test 仅打印失败），`FAIL … tests 54.971s` | **35 条失败全部位于 `qa_persistence_test.go:484`**，均为回显 EOF/连接被强制关闭；日志 `.tools/tmp/qa-021-baseline-qa04-count200.log` 可复核 |
+
+**夹具修复（仅 `tests/qa_harness_test.go` + `tests/qa_persistence_test.go`）**：
+
+- 拆分 `shutdownServer()`（优雅停机，等待全部连接处理协程退出，`state_file` 已落盘）与 `startServerAfterRestart()`（同配置/同 `state_file`/同地址启动，端口释放重绑短暂重试，超时给出错误）。
+- `restart()` 保留给仅使用原始协议客户端的用例，并在注释中明确限制其语义；**新增 `restartWithClients(targets ...qaReconnectClient)` 确定性屏障**：
+  1. 优雅停机并等 `Shutdown` 返回（监听已关闭、旧连接已以 `GOING_AWAY` 关闭）；
+  2. 轮询所有目标客户端的公开 `Status` 直到全部满足 `qaLeftOldOnlineSession`：`State ∈ {reconnecting, connecting}` 且 `Connected == false` 且 `HostOnline == false`（证明各客户端读循环/状态机已处理断线、旧在线状态已作废；超时 8s 失败并打印各目标最后状态；`time.Sleep(5ms)` 仅为状态采样间隔，**不是**用固定 sleep 延缓启动来掩盖竞态）；
+  3. **全部离开旧在线会话之后才启动新服务端**。因此新监听存在前旧状态已被观察作废，此后任何 `StateOnline` 只能来自与新服务端的新会话（新认证、新快照、新 revision），不可能由停机前旧状态满足等待。
+- QA04 重启段改为：先断言四个客户端重启前均 online/connected/有完整快照并记录 `Revision` → `env.restartWithClients(host, admin, player, guest)` → 每个客户端等待 `State==Online && Connected && HasSnapshot && Snapshot.Host.Online && Revision >= 重启前+1`（新会话打开/恢复在线必然递增服务端 revision，额外保证快照新鲜）。原有的角色保持、5 条隧道在线、房主对账无重复/丢失、TCP/UDP 回显、Stop/Remove/Delete 断言全部保留未弱化。
+
+**审计全部 `env.restart()`（`tests/` 仅 3 处调用）**：
+
+| 调用点 | 客户端类型 | 结论 |
+|---|---|---|
+| `qa_persistence_test.go` `TestQA04_PersistenceServer`（现约 :192） | 仅原始协议客户端（raw，不自动重连） | `Shutdown` 返回时旧连接均已关闭；之后全部 `rawOpenHost`/`rawResumeWith`/`env.dialRawHello` 新建连接与状态；无 `client.Manager` 旧 online 等待。**安全，不改语义**；已加审计注释，`-count=10` 通过。 |
+| `qa_fingerprint_test.go` `TestQA03_FingerprintBindingServer`（现约 :229） | 仅原始协议客户端 | 重启后重新 `dialRaw`/`hostLogin`/`hostOpen`，旧 raw 连接不再使用；无 stale-online 等待。**安全，不改语义**；已加审计注释，`-count=10` 通过。 |
+| `qa_persistence_test.go` `TestQA04_ClientHostOfflineRestartAndDelete`（现约 :485） | 4 个真实 `client.Manager` 自动重连 | 唯一存在旧在线状态竞态的调用点，**改为 `restartWithClients` 屏障 + revision 新鲜度断言**。 |
+
+**类似 stale-online 等待审计（未发现其它需要修改的竞态）**：其余 `StopNetwork→StartNetwork` 等待（`qa_profile_tray_test.go:259-262`、`qa_persistence_test.go:500-511`、`qa_persistence_test.go:708-724`、`qa_fingerprint_test.go:381-389`）均先由 `StopNetwork` 同步把运行态置 `stopped/Connected=false`，或使用已关闭旧 Manager 后新建的 Manager（`qaClient.reopen` 重建实例，新运行态为 stopped/connecting），不存在旧 `StateOnline` 可满足的条件；`qa_relay_test.go:188-194/322-327`、`qa_profile_tray_test.go:378-385`、`qa_persistence_test.go:445-449` 均为 `close()/reopen()` 后的新 Manager 或新会话；`qa_fingerprint_test.go` 其它等待为角色/终态变化事件/终态条件，非重启恢复。以上均保持原断言，无需改动。
+
+**修复后压力与稳定验证**：
+
+| 命令 | 结果 | 关键证据 |
+|---|---|---|
+| `scripts/go.ps1 test ./tests/ -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=50 -v` | **exit 0；50 PASS / 0 FAIL**；`ok … 16.999s`（墙钟 18.7s） | 日志 `.tools/tmp/qa-021-fenced-qa04-count50.log` |
+| 同上 `-count=200 -v` | **exit 0；200 PASS / 0 FAIL**；`ok … 59.379s`（墙钟 60.6s） | 与修复前同量级（基线 35/200 FAIL）直接对照；日志 `.tools/tmp/qa-021-fenced-qa04-count200.log` |
+| `scripts/go.ps1 test ./tests/ -run '^(TestQA04_PersistenceServer\|TestQA03_FingerprintBindingServer)$' -count=10 -v` | **exit 0**；`TestQA04_PersistenceServer` 10 PASS、`TestQA03_FingerprintBindingServer` 10 PASS；`ok … 26.270s`（墙钟 27.7s） | 两处 raw 客户端 restart 各 10 轮全过；日志 `.tools/tmp/qa-021-restart-raw-count10.log` |
+| `scripts/go.ps1 test ./tests/ -count=2 -shuffle=on -v` | **exit 0**；最终代码随机种子 `1798139820621137600`；36 个顶层测试 ×2 = **72 PASS / 0 FAIL**；`ok … 131.734s`（墙钟 133.6s） | QA04 两轮 0.29s/0.29s；最终日志 `.tools/tmp/qa-021-tests-count2-shuffle-final.log`；此前同套（仅少最后一处静态正则自检）seed `1798139230629349800` 也 72 PASS（`ok … 133.225s`，日志 `.tools/tmp/qa-021-tests-count2-shuffle.log`） |
+
+### 9.3 LN-002：独立 QA 回归（真实 server + `client.Manager`，以及真实 CLI 一次性 OS 子进程）
+
+上游 t2 已修复：成员初始 `INVITE_LIST` 在 `onNetworkOnline` 之前同步并应用、事件代次保护、角色变化主动重拉、`Status.Invites` 读取时按当前角色二次过滤、`RefreshNetwork` 不再静默吞邀请同步错误、CLI `invite list` 同步 `RefreshNetwork`、client/CLI `2.0.1`。QA 不引用实现内部符号/测试钩子，只在 `tests/` 新增独立回归（`tests/qa_ln002_invite_sync_test.go`）：
+
+**A. `TestQA02_LN002MemberInviteHistoryImmediateAtReady`（真实进程内 server v2 + 真实 `client.Manager`，公共 API）**
+
+场景：房主 H active(1d)；成员 m（管理员）、n（另一管理员）、p（玩家）、g（访客）通过同一有效邀请加入后由房主改角色。构造包含三种状态的真实历史：
+
+- 管理员 m：A(7d admin) → 被 B(1d admin) 替换 → m 降玩家使 B `invalid/role_changed` → 玩家建 C(600 role player) → m 升回管理员使 C `invalid/role_changed` → 管理员建 D(3d admin active)。
+- 玩家 p：P1(600 player) → 被 P2(600 player) 替换 → p 升管理员使 P2 `invalid/role_changed` → 管理员建 P3(7d admin) → p 降回玩家使 P3 `invalid/role_changed` → 玩家建 P4(600 player active)。
+- 另一管理员 n：X(7d admin active)；访客 g 无记录。房主 H(1d host active)。
+
+每轮以**一次性客户端**语义执行：`qaClient.reopen("")`（真实 `Close` 后对同一数据目录新建 Manager）→ `StartNetwork(nid)` → `WaitReady(ctx, nid)` 返回 → **同一调用栈立即读取一次 `Status(nid)`**（无 `sleep`、无轮询、无 `RefreshNetwork`、无测试钩子），同时核对 `Manager.Invites(nid)`、`CurrentInvite(nid)`/`Status.OwnInvite` 及 JSON 无 `code/key_hash/key` 字段：
+
+| 视角 | 轮次 | 等待后立即期望的完整可见集合（精确状态/原因/邀请者/TTL） | 结果 |
+|---|---|---|---|
+| 管理员 m | 12 | 自己 4 条：A `replaced/replaced`(admin,7d)、B `invalid/role_changed`(admin,1d)、C `invalid/role_changed`(player,600)、D `active`(admin,3d)；加当前玩家 p 的 4 条 P1 replaced、P2 invalid/role_changed、P3 invalid/role_changed、P4 active，共 **8 条**；**不含**房主 H、另一管理员 X。`CurrentInvite`/`OwnInvite` = D active 码 | PASS |
+| 玩家 p | 12 | 仅自己 4 条：P1 replaced(player)、P2 invalid/role_changed(player)、P3 invalid/role_changed(admin)、P4 active(player)；共 **4 条**；`CurrentInvite`/`OwnInvite` = P4 | PASS |
+| 另一管理员 n | 4 | 自己 X active + 当前玩家 p 的 4 条 = **5 条**；不含同为管理员的 m 的任何记录与房主 H；`CurrentInvite`/`OwnInvite` = X | PASS |
+| 访客 g | 4 | **0 条**；`CurrentInvite` 不存在、`OwnInvite=nil` | PASS |
+
+共 **32 轮**全部在 `WaitReady` 返回后立即得到完整/正确的 `Status().Invites`；独立运行 `-count=1 -v` PASS（0.39s，编译+运行 4.2s，日志 `.tools/tmp/qa-021-ln002-manager.log`）；`-count=2 -shuffle=on` 最终两轮 0.34s/0.43s 均 PASS（此前一次 0.36s/0.44s 亦 PASS）。导入为访客的 `ImportInvite` 返回状态 `Invites` 也为空（不泄漏房主记录）。
+
+**B. `TestQA02_LN002OneShotCLIInviteListSubprocess`（真实 `cmd/gamelink-client`OS 子进程）**
+
+用当前源码把 `cmd/gamelink-client` `go build -trimpath` 到测试临时目录（不写仓库、不替换发布二进制），随后**每条命令都是一个全新 OS 进程**（真实 DPAPI/平台指纹，进程退出即真实 Close；`--json` 输出解析）：
+
+- `version`（文本）精确 `gamelink-client 2.0.1 (gamelink/2, ALPN gamelink/2)`；`version --json` → `version=2.0.1, alpn=gamelink/2, protocol=2`。
+- 房主子进程：`host add` → `host trust` 探测 exit 3 → `host trust --fingerprint … --yes` → `host create`（32 位 nid、online）→ `invite new --ttl 1d` 得 H。
+- 成员子进程：`import H` 为访客（返回状态 `Invites=[]`）→ 房主子进程 `member role --role admin` → 成员两个子进程 `invite new --ttl 7d`=A、`--ttl 1d`=B（A 被替换）。
+- **管理员视角**：5 个全新子进程 `invite list --network nid --json` 每次立即得到 `A(replaced/replaced, inviterRole=admin,7d) + B(active, admin,1d)`，共 2 条；**不含房主 H**；原始输出小写不含 `"code"`/`key_hash`/`"key"`。`invite show --json` 返回当前 active B。
+- 房主子进程 `member role --role player`（B→`invalid/role_changed`）→ 成员子进程 `invite new --ttl 600`=C active（role player）。
+- **玩家视角**：6 个全新子进程 `invite list --json` 每次立即得到自己的 `A(replaced/replaced, admin,7d) + B(invalid/role_changed, admin,1d) + C(active, player,600)`，共 3 条；`invite show --json` 返回当前 active C。
+- 房主子进程 `invite list --json` 看到全部 4 条：H(active,host) + A(replaced) + B(invalid/role_changed) + C(active,player)。
+
+结果 PASS（独立运行 5.13s，`ok … 5.205s`，日志 `.tools/tmp/qa-021-ln002-cli.log`；最终代码 `-count=2 -shuffle=on` 两轮 2.88s/3.15s PASS，此前一次 2.81s/2.73s 亦 PASS；无 `.git` 副本完整 tests 中也 PASS）。CLI 子进程使用平台真实指纹（同机只能一个成员身份），故以同一成员的角色变化覆盖管理员/玩家两视角；多成员可见范围由 A 的进程内多成员用例覆盖。**未发现产品缺陷**；未修改 `cmd/`、`client/`。
+
+### 9.4 版本/部署断言与发布候选只读核对
+
+**测试/文档断言更新（仅 `tests/`）**：
+
+- `tests/qa_general_test.go`：`client.ClientVersion` 期望 `2.0.0 → 2.0.1`（协议常量仍 `ProtocolVersion=2`、`ALPN=gamelink/2`、`DatagramVersion=2`）。
+- `tests/qa_harness_test.go`：原始协议驱动自报 `HELLO.ClientVersion` `2.0.0 → 2.0.1`（独立于 client 包）。
+- `tests/qa_repo_review_test.go`：
+  - Dockerfile 静态断言 `ARG VERSION=0.2.0 → 0.2.1`；其余 `EXPOSE 8443/udp`、非 root `USER 65532:65532`、`VOLUME/WORKDIR/HEALTHCHECK/ENTRYPOINT/CMD`、scoped COPY、compose/systemd/示例配置断言全部保持并通过。
+  - 子测试 `version_metadata_v020` → `version_metadata_v021`：`desktop/wails.json info.productVersion=0.2.1`；`desktop/build/windows/info.json fixed.file_version/product_version=0.2.1.0`，`0804/0409` 的 `FileVersion/ProductVersion` 均 `0.2.1`；`desktop/frontend/package.json version=0.2.1`；新增 `desktop/frontend/package-lock.json` 顶层与 `packages[""].version` 均 `0.2.1`。
+  - 新增版本一致性断言：协议 `2/gamelink/2/datagram2`；`client.ClientVersion=="2.0.1"`；`cmd/gamelink-server/main.go` 含 `const defaultVersion = "0.2.1"`；`.github/workflows/ci.yml` 含 `--build-arg VERSION=0.2.1`；`cmd/gamelink-client/main.go` 仍用 `client.ClientVersion` 与 `gamelink/%d` 输出版本。
+  - `allowedSpecialIPs` 加入 `"0.2.1.0"`（保留 `"0.2.0.0"` 历史版本号特例与其它既有特例），避免 README/info.json 固定版本号被公网 IPv4 扫描误报。
+  - `qaScannerSelfFiles` 加入归档 `tests/QA-REPORT-v0.2.0.md`（历史报告含模式说明/脱敏摘录，与现有 `QA-REPORT.md`/`QA-REPORT-v0.1.1.md` 同例；扫描范围未缩小，候选集仍含全部源码/文档/配置/脚本/前端资源）。
+- `tests/doc.go`：更新为 v0.2.1 测试地图（列出新 LN-002 回归、`restartWithClients` 屏障、LN-001 静态同步）。
+- 当前报告版本描述：标题/指引更新为 v0.2.1（v0.2.0 基线原文归档）；原文历史数值仅作基线保留。
+
+**实际产物只读核对（QA 未重建 exe、未启动 exe、未改 `dist/`）**：
+
+| 检查 | 实测值 | 结论 |
+|---|---|---|
+| `dist/GameLink.exe` 大小/时间/SHA-256 | 15,794,176 字节（15.06 MB）；mtime 2026-12-25 02:48:18；SHA-256 `E2BA25A36B740E3D4F4BBFAC99CA8C0887B5BB18CF3F3E6B771CC6D660BD7434` | 与 t3 交付一致 |
+| `desktop/build/bin/GameLink.exe` | 大小/时间/SHA-256 与 `dist` 完全相同（15,794,176 / 2026-12-25 02:48:18 / `E2BA25A3…7434`） | 两处同哈希同 mtime |
+| PE 版本资源（`Get-Item … .VersionInfo`） | `FileVersion=0.2.1`、`ProductVersion=0.2.1`、`FileVersionRaw=0.2.1.0`、`ProductVersionRaw=0.2.1.0`；`ProductName=Game Link（鸽链）`、`FileDescription=Game Link（鸽链）桌面客户端` | 与 `info.json` 断言及 t3 报告一致 |
+| 旧 v0.2.0 发布物 | `dist/` 仍保留 `game-link-v0.2.0-source.tar.gz`/`.zip`、`RETEST-HANDOFF-v0.2.0.md`、`SHA256SUMS`（270 字节，旧列表），QA 未触碰 | v0.2.1 归档/校验和/任务书由后续 docs/release 产出；当前 `SHA256SUMS` **尚未**反映新 exe |
+| `scripts/check.ps1` 内 `cmd/gamelink-server` 测试 | `ok …/cmd/gamelink-server 0.638s`（期望精确 `gamelink-server 0.2.1 (protocol v2)`） | server 版本行为测试通过 |
+| Docker 实跑 | `TestQA10_DeployStaticReview/docker_runtime_availability`：`DOCKER-UNAVAILABLE`（本机无 docker CLI） | 仅静态断言通过；真实 Docker NOT RUN |
+
+**观察（非产品缺陷、不属 `tests/` 范围）**：截至本轮 QA 复验时（03:12 左右）根 `README.md` 与通用 `docs/release.md`、`docs/architecture.md`、`docs/security.md`、`docs/faq.md`、`docs/development.md` 等仍是 v0.2.0/`GLFILE1` 口径（`README.md` 中旧版本字样 42 行、新版本 0 行；`docs/development.md` 38 行旧版本 + 2 处 `GLFILE1`；`docs/security.md` 19 行旧版本 + 1 处 `GLFILE1`）。这些属 `t5/docs-dev` 待办，QA 未修改；`tests/` 当前扫描在当时的候选集上通过。docs/release 同步时须改为 v0.2.1/server 0.2.1/client/CLI 2.0.1、`GLFILE2`、新 exe 大小/哈希/PE 并新增 v0.2.1 说明与聚焦 Linux 复测任务书。
+
+### 9.5 v0.2.1 实跑命令与结果（证据日志均在忽略目录 `.tools/tmp/qa-021-*.log`）
+
+| 命令（工作区根，除注明外） | 退出码 | 结果/耗时 | 证据摘要 |
+|---|---|---|---|
+| `pwsh -NoProfile -File scripts/check.ps1`（最终代码） | **0** | 墙钟 74.6s | `[ok] gofmt`、`[ok] go vet`、`[ok] go test`、`[ok] go build`；各包：`client 4.388s`、`cmd/gamelink-client 0.664s`、`cmd/gamelink-server 0.638s`、`pkg/config 0.097s`、`pkg/invite`/`pkg/protocol`/`pkg/transport`/`pkg/zbase32` cached（此前同轮通过）、`server 22.545s`、`tests 69.142s`；`.tools/tmp/qa-021-check-root-final.log`（自检增强前同套亦 exit 0：墙钟 71.6s，`.tools/tmp/qa-021-check-root.log`） |
+| `pwsh -NoProfile -File desktop/scripts/check.ps1` | **0** | 墙钟 14.5s | `[5/5] [ok] 桌面端质量门全部通过`；`tsc --noEmit` 通过；vitest `Test Files 7 passed (7)` / `Tests 67 passed (67)`（Duration 8.65s）；vite build `✓ built in 366ms`：`dist/assets/index-C1s5QWEs.js 361.58 kB │ gzip 112.13 kB`、CSS 92.02 kB；Go gofmt/vet/test（desktop/shell 此步 cached）；`.tools/tmp/qa-021-check-desktop.log` |
+| 桌面 Go 无缓存：cwd `desktop`，设置工作区 `GOROOT/GOPATH/GOCACHE/GOTMPDIR` 等后 `.tools/go/bin/go.exe test ./... -count=1 -v` | **0** | 墙钟 3.8s | `ok …/desktop 2.284s`：`TestDesktopIntegrationV2FullFlow 1.64s`、`…CloseReleaseAndRestart 0.27s`、`…MemberInviteHistoryAtOnline 0.27s` + 6 单测全 PASS；`ok …/desktop/shell 0.096s`：13 用例全 PASS；`.tools/tmp/qa-021-desktop-go-nocache.log` |
+| `scripts/go.ps1 test ./tests/ -count=2 -shuffle=on -v`（最终代码） | **0** | 墙钟 133.6s；`ok …/tests 131.734s` | shuffle seed `1798139820621137600`；36 顶层 ×2 = **72 PASS / 0 FAIL**；`TestQA02_LN002…AtReady` 0.34s/0.43s、`…CLIInviteListSubprocess` 2.88s/3.15s、`TestQA04_ClientHostOfflineRestartAndDelete` 0.29s/0.29s、`TestQA09_SecretStoreMagicSync` 0.00s×2、`TestQA09_SourceCopyWithoutGit` 33.49s/30.83s 均 PASS；`.tools/tmp/qa-021-tests-count2-shuffle-final.log`（此前同套 seed `1798139230629349800`：72 PASS，`ok … 133.225s`，墙钟 134.5s，`.tools/tmp/qa-021-tests-count2-shuffle.log`） |
+| 修复前基线 QA04：`… -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=30 -v` | 0 | `ok … 11.797s`；30 PASS/0 FAIL | 未触发；`.tools/tmp/qa-021-baseline-qa04.log` |
+| 修复前基线 QA04：同上 `-count=200`（未加 `-v`） | **1** | `FAIL … 54.971s`；**35 FAIL** / 165 隐式通过 | 35 FAIL 全部 `qa_persistence_test.go:484` EOF/强制关闭；`.tools/tmp/qa-021-baseline-qa04-count200.log` |
+| 修复后 QA04：`… -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=50 -v` | **0** | `ok … 16.999s`；**50 PASS / 0 FAIL** | `.tools/tmp/qa-021-fenced-qa04-count50.log` |
+| 修复后 QA04：同上 `-count=200 -v` | **0** | `ok … 59.379s`（墙钟 60.6s）；**200 PASS / 0 FAIL** | `.tools/tmp/qa-021-fenced-qa04-count200.log` |
+| raw restart 多轮：`… -run '^(TestQA04_PersistenceServer\|TestQA03_FingerprintBindingServer)$' -count=10 -v` | **0** | `ok … 26.270s`（墙钟 27.7s） | 两个测试各 10 PASS / 0 FAIL；`.tools/tmp/qa-021-restart-raw-count10.log` |
+| QA09/QA10/LN-002 聚焦（最终代码）：`… -run 'TestQA09_RepositoryHygieneAndSecretScan\|TestQA09_RuntimeArtifactsContainNoKeys\|TestQA09_SecretStoreMagicSync\|TestQA10_DeployStaticReview\|TestQA02_LN002' -count=1 -v` | **0** | `ok … 3.773s`（墙钟 4.9s） | 全部 7 个测试 PASS；`TestQA02_LN002…AtReady` 0.42s、`…CLIInviteListSubprocess` 2.77s；见下条明细；`.tools/tmp/qa-021-qa09-qa10-ln002-final.log`（自检增强前同套 `ok … 5.651s`，墙钟 7.4s，`.tools/tmp/qa-021-qa09-qa10-ln002.log`） |
+| 其中 QA09 仓库卫生/敏感扫描（最终候选集） | PASS | 0.42s | `candidates=251 textScanned=239 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 distinctIPv4Seen=32`；合成向量精确放行、真实密钥检查未放宽；PNG/ICO 二进制扫描、`.gitignore` 规则、忽略产物未跟踪均通过 |
+| 其中 QA09 运行期产物（Windows） | PASS | 0.06s | server debug 日志 756 字节无敏感材料；host `backend=dpapi secret store=secrets.dat` 1 个其它文件无明文；guest 同后端 2 个其它文件无明文；仓库根无运行期文件 |
+| 其中 `TestQA10_DeployStaticReview` | PASS | 0.01s | `dockerfile`（含 `ARG VERSION=0.2.1`）、`compose`、`systemd_unit`、`server_example_config_v2`、`version_metadata_v021` 全 PASS；`docker_runtime_availability` 记录 `DOCKER-UNAVAILABLE` |
+| 其中 `TestQA09_SecretStoreMagicSync` | PASS | 0.00s | `GLFILE2`（`file-test-fallback/secrets.json` 0600 断言）与 `GLDPAPI2`（`dpapi/secrets.dat`）实现源码与 QA 断言一致 |
+| Linux 交叉（`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`）：`scripts/go.ps1 build ./...`、`vet ./...`、`test -c -o .tools/tmp/qa-021-linux/<name>.test ./<pkg>`（tests、client、server、cmd/gamelink-client、cmd/gamelink-server、pkg/protocol、pkg/invite、pkg/config、pkg/transport）、`go list ./client` | 全部 **0** | 14.5s | build/vet 通过；9 个 Linux 测试二进制生成（ELF `7F 45 4C 46`；`tests.test` 15,775,216 字节等）；`go list` Linux client GoFiles 含 `secret_other.go`/`fingerprint_other.go`、Ignored 含 `*_windows.go`；`.tools/tmp/qa-021-linux-cross.log`（二进制随后已清理） |
+| 无 `.git` 源码副本：从 `git ls-files -co --exclude-standard` 复制 **251** 文件到 `.tools/tmp/qa-021-nogit-copy`（`hasGitDir=False`，含 15 个 `tests/` 文件），在该副本 cwd 下以 `GAMELINK_QA_COPY_CHILD=1` 运行 `.tools/go/bin/go.exe test ./tests/ -count=1 -v -timeout 15m` | **0** | `ok …/tests 35.990s`（墙钟 38s） | 35 PASS + 1 SKIP（仅 `TestQA09_SourceCopyWithoutGit` 因 child 防递归跳过），0 FAIL；包含完整 `tests/`（QA01–QA10、LN-002 Manager 32 轮与真实 CLI 子进程、QA04 屏障重启、QA09 无 git 文件遍历回退卫生扫描、QA10）；副本随后已删除；`.tools/tmp/qa-021-nogit-copy-tests.log` |
+| 自动化 `TestQA09_SourceCopyWithoutGit`（在仓库 `tests` 套件及 `check.ps1` 中） | PASS | 独立 35.57s；`-count=2` 两轮最终 33.49s/30.83s（此前 33.92s/32.98s） | 测试自身复制候选源文件到临时无 `.git` 目录，运行 `go build ./...`、`go test ./pkg/... ./server/... ./client/... ./cmd/...`、关键 QA01/02/03 + QA09 卫生扫描全部通过 |
+| `gofmt -l tests` / `scripts/go.ps1 vet ./tests/` | 0 / **0** | — | gofmt 无输出；`tests/`、`tests+desktop` 全部格式/静态检查干净 |
+| 只读产物核对：PowerShell `Get-Item/Get-FileHash/VersionInfo`（见 §9.4） | — | — | SHA-256、大小、mtime、PE 四字段与 t3 报告一致 |
+
+**环境限制确认**：本机无 `docker` CLI（QA10 记录 `DOCKER-UNAVAILABLE`）；无 `gcc`/`clang`/`cc`，Go `-race` 需 cgo 无法运行（与 v0.2.0 基线相同，未执行）；无 Linux 运行环境/WSL 可执行 Linux 测试二进制（仅交叉编译）。
+
+### 9.6 v0.2.1 未实跑边界（不得写成已通过）
+
+1. **真实 Linux 上的 `GLFILE2`/`file-test-fallback` 运行分支**：`secrets.json` 0600 权限、`GLFILE2` 魔数断言与日志、Linux 全套 `tests` 运行、Linux `-race` —— **NOT RUN**；本机仅源码静态核对、Linux `build/vet/test -c` 交叉编译通过。待聚焦 Linux 复测任务书在真实 Linux 主机验证。
+2. **真实 Docker 构建/运行/compose/healthcheck/只读根文件系统/host 网络/8443udp**：`docker` 不可用，仅静态审查通过；**NOT RUN**。
+3. **真实 systemd 部署**（非 root + `CAP_NET_BIND_SERVICE` 绑定 443/udp、`ProtectSystem=strict`、SIGTERM 重启恢复）：仅静态审查；**NOT RUN**。
+4. **Go `-race`**：本机无 C 编译器；**NOT RUN**（并发正确性仅由压力多轮、`-count=2 -shuffle=on`、并发 Close 测试与代码审计间接覆盖）。
+5. **真实 Windows 桌面交互**：真实 `dist/GameLink.exe` 启动、WebView2 窗口、通知区托盘点击/动态菜单、通知气泡、真实 OS 关机/注销 `WM_QUERYENDSESSION`、SmartScreen/签名/杀软 —— QA 未启动 exe（仅核对哈希/PE/静态+前端/Go 集成测试）；**NOT RUN**。
+6. **公网/WAN、跨 NAT/防火墙、真实多台设备、公网 QUIC 抗丢包/路径 MTU**：所有端到端均在本机 127.0.0.1/回环段；**NOT RUN**。
+7. **独立 OS 进程的真实 `gamelink-server` 重启与真实 CLI 子进程**：真实 CLI 子进程已由 QA 新增用例覆盖；服务端持久化重启仍为进程内真实 `server.New→Shutdown→New`（同状态文件/端口/证书），桌面端集成用真实子进程服务端由 t3 覆盖；QA 未另行 `os/exec` 启动服务端二进制。**QA 侧未新增真实 server 二进制重启脚本**。
+8. **真实硬件指纹变化、第三方依赖/供应链审计**：测试用合成指纹；不在本轮范围。
+
+### 9.7 v0.2.1 聚焦复现命令
+
+```powershell
+# LN-001 静态防漂移 + Windows 运行期产物 + 部署/版本静态审查
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA09_SecretStoreMagicSync$' -count=1 -v
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09_RuntimeArtifactsContainNoKeys|TestQA10_DeployStaticReview' -count=1 -v
+
+# LN-002 独立回归（进程内 Manager + 真实 CLI 一次性 OS 子进程）
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA02_LN002' -count=1 -v
+
+# LN-003 压力与 raw 重启多轮（-count=50 为必跑；-count=200 为基线对照的更强压力）
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=50 -v
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^(TestQA04_PersistenceServer|TestQA03_FingerprintBindingServer)$' -count=10 -v
+
+# 稳定全量 + 质量门
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=2 -shuffle=on -v
+pwsh -NoProfile -File scripts/check.ps1
+pwsh -NoProfile -File desktop/scripts/check.ps1
+
+# Linux 交叉（只编译/静态检查，不执行）
+$env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
+pwsh -NoProfile -File scripts/go.ps1 build ./...
+pwsh -NoProfile -File scripts/go.ps1 vet ./...
+pwsh -NoProfile -File scripts/go.ps1 test -c -o .tools/tmp/qa-linux-tests.test ./tests/
+Remove-Item Env:GOOS,Env:GOARCH,Env:CGO_ENABLED
+```
+
+### 9.8 对后续任务（`t5/docs-dev` 与发布）的输入
+
+- **文档同步（t5 待办，非 QA 修改范围）**：根 `README.md`、`docs/release.md`、`docs/architecture.md`、`docs/security.md`、`docs/faq.md`、`docs/development.md` 等仍是 v0.2.0 口径（含 `GLFILE1` 两处于 `docs/development.md`、一处于 `docs/security.md`），须更新为 v0.2.1 / server `0.2.1` / client·CLI `2.0.1` / 协议 `gamelink/2`、密钥回退魔数 `GLFILE2`、新 exe `15,794,176` 字节 / SHA-256 `e2ba25a3…7434` / PE `0.2.1`（固定 `0.2.1.0`）；新增 v0.2.1 发布说明/升级与复测任务书，并明确本报告 §9.6 未实跑边界。历史 v0.2.0 文档可作为归档保留并标注历史。
+- **发布归档**：`dist/SHA256SUMS`、v0.2.1 源码归档、v0.2.0→v0.2.1 变更说明与聚焦 Linux 复测任务书尚未由 QA 生成（QA 不改 `dist/` 旧归档/旧校验和）。发布整合需纳入 `tests/QA-REPORT-v0.2.0.md` 与 `tests/QA-REPORT.md`、`tests/qa_ln002_invite_sync_test.go` 等新文件，并以最终文档状态再跑一次 `scripts/check.ps1` 与 `tests -run 'TestQA09_|TestQA10_'`（QA 已在此前候选集上通过，文档变动后请由 docs/release 复跑扫描）。
+- **可引用的 v0.2.1 QA 结论范围**：§9.0–§9.5 的 Windows 本机实跑范围；LN-001 仅测试/报告同步与静态+交叉编译验证，LN-002/003 回归通过；不将 §9.6 未实跑项写成已通过。
+
+### 9.9 v0.2.1 本次变更文件（仅 `tests/`）
+
+| 文件 | 变更 |
+|---|---|
+| `tests/qa_repo_review_test.go` | LN-001 `GLFILE2` 断言/正则/日志与常量；新增 `TestQA09_SecretStoreMagicSync`；归档自扫描名单；`allowedSpecialIPs` 加 `0.2.1.0`；`ARG VERSION=0.2.1`；`version_metadata_v021`（wails/info/package/lock 0.2.1、server/client/CI 版本与协议断言） |
+| `tests/qa_general_test.go` | `ClientVersion` 期望 `2.0.1` |
+| `tests/qa_harness_test.go` | raw HELLO `2.0.1`；拆分 `shutdownServer`/`startServerAfterRestart`；新增 `qaReconnectClient`、`qaLeftOldOnlineSession`、`restartWithClients`、`waitClientsObservedDisconnect`，`restart()` 文档限定 raw 场景 |
+| `tests/qa_persistence_test.go` | QA04 改用 `restartWithClients`；新增重启前在线/快照校验、重启后 `Revision >= 重启前+1` 新鲜度断言；raw-only `env.restart()` 审计注释 |
+| `tests/qa_fingerprint_test.go` | raw-only `env.restart()` 审计注释（行为/断言未改） |
+| `tests/doc.go` | v0.2.1 测试地图更新 |
+| `tests/qa_ln002_invite_sync_test.go` | **新增**：LN-002 独立回归（Manager 32 轮 + 真实 CLI OS 子进程） |
+| `tests/QA-REPORT-v0.2.0.md` | **新增**：v0.2.0 QA 报告逐字节归档（63,126 字节，SHA-256 `6A950B16…A0B2A`） |
+| `tests/QA-REPORT.md` | 标题/指引更新 v0.2.1；两处 `GLFILE1→GLFILE2`；追加本章 §9（修复/证据/边界/命令/变更） |
+
+---
+
+*报告结束。§0–§8 与 `tests/QA-REPORT-v0.2.0.md` 为 t6（qa-v2）v0.2.0 基线产出；§9 与本轮 `tests/` 修复为 t4（qa-fix-verify-021）v0.2.1 独立 QA 产出；缺陷/观察已同步 captain。*

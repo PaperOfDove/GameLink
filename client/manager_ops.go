@@ -562,7 +562,35 @@ func (m *Manager) inviterRoleLocked(p *config.NetworkProfile, rec protocol.Invit
 	return false, 0
 }
 
+// visibleInvitesForStatusLocked 按“当前本地身份 + 已应用的最新快照”对缓存的可见邀请记录做读取时过滤
+// （与 protocol.CanSeeInvite 同规则，与 RevokeInvite/Status.CanRevokeInvite 的预检一致，调用方须持有 m.mu）。
+//
+// 服务端下发 INVITE_LIST/EVENT_INVITE_STATE 时已按其当前角色过滤并全量给出；这里在读取时再按本地当前
+// 角色/成员表过滤一次：角色变更（快照先到）与随后的 EVENT_INVITE_STATE（全量替换）之间存在极短窗口，
+// 降权（管理员→玩家/访客）时立即隐藏原可见的他人记录；成员身份失效（MyRole=0）后不再展示任何记录；
+// 房主恒可查看全部（含已离开邀请者的历史）。自己的记录（含 replaced/revoked/invalid 历史）对
+// 管理员/玩家/访客始终可见。晋升管理员时新增可见的他人记录由会话主动重拉 INVITE_LIST 补齐（见 member.go）。
+func (m *Manager) visibleInvitesForStatusLocked(p config.NetworkProfile, rt *netRuntime) []protocol.InviteRecord {
+	role := m.actorRoleLocked(&p)
+	actorMID := protocol.MemberID{}
+	if p.Role == config.RoleMember {
+		actorMID = p.MemberID
+	}
+	out := make([]protocol.InviteRecord, 0, len(rt.invites))
+	for _, rec := range rt.invites {
+		exists, invRole := m.inviterRoleLocked(&p, rec, rt)
+		if protocol.CanSeeInvite(role, actorMID, rec, exists, invRole) {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
 // RefreshNetwork 主动拉取最新网络快照与可见邀请列表并应用（返回更新后的状态）。
+//
+// 可见邀请全量同步是确定性的：响应应用带事件代次保护（同连接上更新的 EVENT_INVITE_STATE 不会被较旧
+// 响应覆盖，被抢先时重拉最多 inviteSyncAttempts 次）、暂时性失败自动重试；若最终仍失败则返回对应错误
+// （快照可能已应用），不再静默返回旧/空邀请缓存。ctx 取消返回 CANCELED，超时返回 TIMEOUT。
 func (m *Manager) RefreshNetwork(ctx context.Context, networkID string) (NetworkStatus, error) {
 	nid, err := protocol.ParseNetworkID(networkID)
 	if err != nil || nid.IsZero() {
@@ -583,6 +611,12 @@ func (m *Manager) RefreshNetwork(ctx context.Context, networkID string) (Network
 	resp, gerr := cc.call(gctx, protocol.TypeNetworkGet, &protocol.NetworkGetRequest{NetworkID: nid})
 	gcancel()
 	if gerr != nil {
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return NetworkStatus{}, newError(ErrCodeTimeout, "刷新网络超时", false)
+			}
+			return NetworkStatus{}, newError(ErrCodeCanceled, "操作已取消", false)
+		}
 		return NetworkStatus{}, toClientError(gerr)
 	}
 	var data protocol.NetworkData
@@ -590,11 +624,14 @@ func (m *Manager) RefreshNetwork(ctx context.Context, networkID string) (Network
 		return NetworkStatus{}, toClientError(derr)
 	}
 	s.applySnapshot(nid, data.Network)
-	ictx, icancel := context.WithTimeout(ctx, m.opts.RequestTimeout)
-	inv, ierr := callData[protocol.InviteListData](cc, ictx, protocol.TypeInviteList, &protocol.InviteListRequest{NetworkID: nid})
-	icancel()
-	if ierr == nil {
-		m.onInviteState(nid, inv.Invites)
+	if ierr := s.syncInvitesFromConn(ctx, cc, nid, inviteSyncAttempts); ierr != nil {
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return NetworkStatus{}, newError(ErrCodeTimeout, "刷新网络超时", false)
+			}
+			return NetworkStatus{}, newError(ErrCodeCanceled, "操作已取消", false)
+		}
+		return NetworkStatus{}, toClientError(ierr)
 	}
 	st, ok := m.Status(networkID)
 	if !ok {

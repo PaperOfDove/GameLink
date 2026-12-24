@@ -175,7 +175,13 @@ func (s *session) memberConnectAndServe(p config.NetworkProfile, cur protocol.De
 	return s.serveMemberConn(p, cc, relay, data.Role, data.Network, sh.Limits)
 }
 
-// serveMemberConn 在已认证的成员连接上应用快照、同步资料并服务直到连接关闭/停止。
+// serveMemberConn 在已认证的成员连接上应用快照、同步可见邀请与资料并服务直到连接关闭/停止。
+//
+// 就绪顺序（LN-002）：setConnected → 占位/角色 → 应用认证快照 → NETWORK_GET 补拉快照 →
+// 初始 INVITE_LIST 同步并应用（带重试/事件代次保护）→ onNetworkOnline（置 online 并唤醒 WaitReady）→
+// best-effort PROFILE_UPDATE → 事件服务循环（角色变化时主动重拉 INVITE_LIST）。
+// 关键保证：WaitReady/ConnectNetwork 返回（StateOnline/Connected）时，Status().Invites 已包含本次连接
+// 按当前角色过滤的完整可见邀请历史；邀请同步失败不会进入 online，而是按关闭/可重试错误处理（重连重试）。
 func (s *session) serveMemberConn(p config.NetworkProfile, cc *controlConn, relay *relayConn, role protocol.Role, network protocol.NetworkState, limits protocol.Limits) (*Error, bool) {
 	s.setConnected(cc, relay, limits)
 	s.m.setNetworkLimits(s.nid, limits)
@@ -192,22 +198,29 @@ func (s *session) serveMemberConn(p config.NetworkProfile, cc *controlConn, rela
 	// 认证响应携带当前角色；快照中的成员记录为权威（applySnapshot 会据此更新角色并触发能力刷新）。
 	s.setAuthRole(s.nid, role)
 	s.applySnapshot(s.nid, network)
-	s.m.onNetworkOnline(s.nid, false, p.MemberID)
 
-	// 补拉一次快照，覆盖“认证响应与占位之间到达的事件”窗口（同 revision 幂等）。
+	// 补拉一次快照，覆盖“认证响应与占位之间到达的事件”窗口（同 revision 幂等）；同时保证随后的初始
+	// 邀请同步依据最新角色/成员表（可见范围派生自二者）。
 	s.refreshSnapshotFromConn(cc, s.nid)
-
-	// 恢复当前可见邀请记录（事件只在变化时下发）。
-	if !s.isStopped() {
-		ictx, icancel := context.WithTimeout(s.ctx, s.m.opts.RequestTimeout)
-		inv, ierr := callData[protocol.InviteListData](cc, ictx, protocol.TypeInviteList, &protocol.InviteListRequest{NetworkID: s.nid})
-		icancel()
-		if ierr == nil && !s.isStopped() {
-			s.m.onInviteState(s.nid, inv.Invites)
-		}
+	if s.isStopped() {
+		return nil, true
 	}
 
-	// 把全局昵称与只读设备名同步到本网络成员资料（离线期间可能已变更；相同则服务端幂等）。
+	// LN-002：恢复当前可见邀请记录（事件只在变化时下发，重连后必须主动拉全量），且必须在
+	// onNetworkOnline 之前完成并应用——否则 WaitReady 会被提前唤醒，一次性 CLI 可能在同步完成前
+	// 退出并打印空/过期列表。失败不进入 online：连接已关闭则按关闭码/事件分类，存活则返回可重试错误
+	// （runMember 退避重连后重新同步），不丢事件、不死锁。
+	if ierr := s.syncInvitesFromConn(s.ctx, cc, s.nid, inviteSyncAttempts); ierr != nil {
+		return s.classifyMemberSyncFailure(cc, ierr)
+	}
+	if s.isStopped() || s.ctx.Err() != nil {
+		return nil, true
+	}
+
+	// 快照与初始可见邀请均已应用：标记在线并唤醒 WaitReady/ConnectNetwork。
+	s.m.onNetworkOnline(s.nid, false, p.MemberID)
+
+	// 把全局昵称与只读设备名同步到本网络成员资料（离线期间可能已变更；相同则服务端幂等；best-effort）。
 	if !s.isStopped() {
 		pctx, pcancel := context.WithTimeout(s.ctx, s.m.opts.RequestTimeout)
 		pdata, perr := callData[protocol.NetworkData](cc, pctx, protocol.TypeProfileUpdate, &protocol.ProfileUpdateRequest{
@@ -221,25 +234,65 @@ func (s *session) serveMemberConn(p config.NetworkProfile, cc *controlConn, rela
 		}
 	}
 
-	select {
-	case <-s.ctx.Done():
+	for {
+		select {
+		case <-s.ctx.Done():
+			return nil, true
+		case <-cc.closed:
+			if s.isStopped() {
+				return nil, true
+			}
+			s.mu.Lock()
+			kicked, deleted, replaced := s.kickedSeen, s.deletedSeen, s.replacedSeen
+			s.mu.Unlock()
+			if kicked || deleted {
+				// 事件回调已写入终态并作废本地凭据；这里只结束循环。
+				return nil, true
+			}
+			if replaced {
+				return newError(ErrCodeReplaced, apiErrorText(ErrCodeReplaced), true), true
+			}
+			return classifyMemberCloseError(cc.closedError()), true
+		case <-s.inviteWakeCh:
+			// 快照显示本人角色实际变化：服务端只在自身 active 邀请失效时推送 EVENT_INVITE_STATE；
+			// 例如访客/玩家被晋升管理员且尚无自己的邀请时不会收到全量事件，这里主动重拉，确保
+			// 长驻会话/桌面端无需重连即可看到新角色可见的完整邀请记录（降权也即时纠正缓存）。
+			if s.isStopped() || s.currentConn() != cc {
+				return nil, true
+			}
+			_ = s.syncInvitesFromConn(s.ctx, cc, s.nid, inviteSyncAttempts)
+		}
+	}
+}
+
+// classifyMemberSyncFailure 把“认证成功后初始邀请同步失败”分类为会话错误：
+//   - 会话已停止/ctx 取消：返回 (nil, _)，由调用方按主动停止处理；
+//   - 同步期间被踢/网络被删：事件回调已写入终态并作废本地凭据，返回 (nil, _) 仅结束循环；
+//   - 被另一连接接管：终态 REPLACED；
+//   - 连接已关闭：按关闭码分类（GOING_AWAY 可重试；KICKED/NETWORK_DELETED/协议错误等终态）；
+//   - 连接仍存活但同步失败（超时/限流/内部错误/繁忙等）：返回非终态错误，由 runMember 退避重连后
+//     重新认证并再次执行初始同步；WaitReady 继续等待直到真正就绪或终态/ctx 超时。
+func (s *session) classifyMemberSyncFailure(cc *controlConn, cause error) (*Error, bool) {
+	if s.isStopped() || s.ctx.Err() != nil {
 		return nil, true
-	case <-cc.closed:
-		if s.isStopped() {
-			return nil, true
-		}
-		s.mu.Lock()
-		kicked, deleted, replaced := s.kickedSeen, s.deletedSeen, s.replacedSeen
-		s.mu.Unlock()
-		if kicked || deleted {
-			// 事件回调已写入终态并作废本地凭据；这里只结束循环。
-			return nil, true
-		}
-		if replaced {
-			return newError(ErrCodeReplaced, apiErrorText(ErrCodeReplaced), true), true
-		}
+	}
+	s.mu.Lock()
+	kicked, deleted, replaced := s.kickedSeen, s.deletedSeen, s.replacedSeen
+	s.mu.Unlock()
+	if kicked || deleted {
+		return nil, true
+	}
+	if replaced {
+		return newError(ErrCodeReplaced, apiErrorText(ErrCodeReplaced), true), true
+	}
+	if cc.isClosed() {
 		return classifyMemberCloseError(cc.closedError()), true
 	}
+	ce := toClientError(cause)
+	if ce == nil {
+		ce = newError(ErrCodeConnectionLost, "同步可见邀请列表失败", false)
+	}
+	return &Error{Code: ce.Code, Message: ce.Message, RetryAfterMS: ce.RetryAfterMS, Terminal: false, Err: ce.Err}, true
 }
 
 // classifyMemberResumeError 把 MEMBER_RESUME 失败分类为终态/可重试错误（协议 §4.5.2/§8）。

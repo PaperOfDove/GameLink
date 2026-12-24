@@ -183,6 +183,8 @@ func TestQA04_PersistenceServer(t *testing.T) {
 	}
 
 	// ---- 服务端停机重启（同一 state_file/端口）----
+	// LN-003 审计：本用例仅使用原始协议客户端（不自动重连）；env.restart() 同步停机后旧连接均已关闭，
+	// 下面全部使用停机后新建的连接/会话，不存在“旧 online 状态满足等待后继续拨号”的窗口。
 	env.restart()
 
 	// 重启后：房主需重新 HOST_AUTH + NETWORK_OPEN；打开后宿主在线、房主隧道恢复在线，成员全部离线。
@@ -469,10 +471,30 @@ func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	}
 
 	// ---- 服务端重启：客户端自动重连恢复（房主 NETWORK_OPEN，成员 MEMBER_RESUME），角色/隧道/锁保持；数据面恢复 ----
-	env.restart()
-	for name, cl := range map[string]*qaClient{"host": c.host, "admin": admin, "player": player, "guest": guest} {
-		qaWaitStatus(t, cl.mgr, c.nid, 20*time.Second, name+" auto-reconnect after server restart", func(s client.NetworkStatus) bool {
-			return s.State == client.StateOnline && s.Connected && s.HasSnapshot && s.Snapshot.Host.Online
+	// LN-003：不得在停机后立即启动新服务端并仅等待 online —— 停机前遗留的 StateOnline/Connected/HostOnline
+	// 旧状态可能立刻满足等待，随后拨号撞上旧连接拆除/重连过渡而偶发 EOF。这里使用显式重启屏障：
+	// 先优雅停机 → 等待四个客户端都明确离开旧在线会话（online→reconnecting、Connected=false、HostOnline=false）
+	// → 才启动新服务端；之后的 online 必然来自新会话，并额外要求快照 revision 严格大于重启前值。
+	restartTargets := []qaReconnectClient{
+		{name: "host", mgr: c.host.mgr, nid: c.nid},
+		{name: "admin", mgr: admin.mgr, nid: c.nid},
+		{name: "player", mgr: player.mgr, nid: c.nid},
+		{name: "guest", mgr: guest.mgr, nid: c.nid},
+	}
+	revBeforeRestart := make(map[string]uint64, len(restartTargets))
+	for _, tgt := range restartTargets {
+		st, ok := tgt.mgr.Status(tgt.nid)
+		if !ok || st.State != client.StateOnline || !st.Connected || !st.HasSnapshot || !st.Snapshot.Host.Online {
+			t.Fatalf("%s not online with full snapshot before server restart: ok=%v %+v", tgt.name, ok, st)
+		}
+		revBeforeRestart[tgt.name] = st.Revision
+	}
+	env.restartWithClients(restartTargets...)
+	for _, tgt := range restartTargets {
+		name := tgt.name
+		minRev := revBeforeRestart[name] + 1 // 新会话打开/恢复在线必然递增服务端 revision
+		qaWaitStatus(t, tgt.mgr, tgt.nid, 20*time.Second, name+" auto-reconnect after server restart (new session, fresh snapshot)", func(s client.NetworkStatus) bool {
+			return s.State == client.StateOnline && s.Connected && s.HasSnapshot && s.Snapshot.Host.Online && s.Revision >= minRev
 		})
 	}
 	if qaStatus(t, admin.mgr, c.nid).MyRole != protocol.RoleAdmin || qaStatus(t, player.mgr, c.nid).MyRole != protocol.RolePlayer || qaStatus(t, guest.mgr, c.nid).MyRole != protocol.RoleGuest {

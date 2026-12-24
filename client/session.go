@@ -2,9 +2,11 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/game-link/game-link/pkg/config"
 	"github.com/game-link/game-link/pkg/protocol"
@@ -62,22 +64,31 @@ type session struct {
 	initial *memberEstablished
 	// wakeCh 用于通知运行中的房主会话：期望网络集合发生变化（新建网络），需立即 OPEN/CREATE。
 	wakeCh chan struct{}
+	// inviteSeq/inviteSyncMu：按网络记录当前连接已分发的 EVENT_INVITE_STATE 代次，并串行化
+	// “检查代次 → 应用邀请全量”（事件与初始/刷新 INVITE_LIST 响应），保证较旧的响应不会覆盖较新的事件。
+	inviteSyncMu sync.Mutex
+	inviteSeq    map[protocol.NetworkID]uint64
+	// inviteWakeCh 用于通知运行中的成员会话：快照显示本人角色已变化，需要主动重新拉取可见邀请列表
+	// （服务端只在自身 active 邀请失效时广播邀请事件；晋升且尚无自己邀请时不会推送，需客户端补齐）。
+	inviteWakeCh chan struct{}
 }
 
 func newSession(m *Manager, kind sessionKind, addr string, nid protocol.NetworkID, memberID protocol.MemberID) *session {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &session{
-		m:        m,
-		kind:     kind,
-		addr:     addr,
-		nid:      nid,
-		memberID: memberID,
-		ctx:      ctx,
-		cancel:   cancel,
-		done:     make(chan struct{}),
-		nets:     make(map[protocol.NetworkID]*attachedNet),
-		stateCh:  make(chan struct{}),
-		wakeCh:   make(chan struct{}, 1),
+		m:            m,
+		kind:         kind,
+		addr:         addr,
+		nid:          nid,
+		memberID:     memberID,
+		ctx:          ctx,
+		cancel:       cancel,
+		done:         make(chan struct{}),
+		nets:         make(map[protocol.NetworkID]*attachedNet),
+		stateCh:      make(chan struct{}),
+		wakeCh:       make(chan struct{}, 1),
+		inviteSeq:    make(map[protocol.NetworkID]uint64),
+		inviteWakeCh: make(chan struct{}, 1),
 	}
 }
 
@@ -239,6 +250,13 @@ func (s *session) applySnapshot(nid protocol.NetworkID, snap protocol.NetworkSta
 
 	roleChanged := prevRole != newRole && newRole.IsMember()
 	view := s.m.onSnapshotApplied(nid, s.isHost(), s.memberID, newRole, roleChanged, snap)
+	if roleChanged && !s.isHost() {
+		// 角色实际变化：通知成员会话运行循环重新同步可见邀请列表（非阻塞合并；不阻塞读循环回调）。
+		select {
+		case s.inviteWakeCh <- struct{}{}:
+		default:
+		}
+	}
 	if relay != nil && view.Loopback.IsValid() {
 		relay.syncNetwork(view)
 	}
@@ -260,6 +278,145 @@ func (s *session) syncRelay(nid protocol.NetworkID) {
 	}
 }
 
+// inviteSyncAttempts 是初始邀请同步/显式刷新对“暂时性失败”与“同连接事件抢先”的最大尝试次数。
+const inviteSyncAttempts = 3
+
+// inviteSyncRetryDelay 返回第 attempt 次（从 0 起）重试前的短暂等待（受 ctx 取消约束）。
+func inviteSyncRetryDelay(attempt int) time.Duration {
+	d := 50 * time.Millisecond
+	for i := 0; i < attempt && d < 400*time.Millisecond; i++ {
+		d *= 2
+	}
+	return d
+}
+
+// inviteSyncRetryable 报告邀请同步错误是否值得在同一条仍存活的连接上重试：
+// 取消、鉴权/参数类 API 错误不重试；超时、限流、内部错误、繁忙与传输层错误可重试。
+// （调用方还会检查连接是否已关闭/被替换/会话是否停止，那些情况一律不重试。）
+func inviteSyncRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var apiErr *protocol.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case protocol.CodeRateLimited, protocol.CodeInternal, protocol.CodeServerBusy:
+			return true
+		default:
+			return false
+		}
+	}
+	var ce *Error
+	if errors.As(err, &ce) {
+		switch ce.Code {
+		case ErrCodeTimeout, ErrCodeNetwork, ErrCodeConnectionLost, protocol.CodeRateLimited, protocol.CodeInternal, protocol.CodeServerBusy:
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// syncInvitesFromConn 在指定连接上拉取某网络的“当前角色可见邀请记录全量”并应用到 Manager 缓存。
+//
+//   - 事件代次保护：请求发出前记录该网络已分发的 EVENT_INVITE_STATE 次数；成功响应到达后在同一把
+//     inviteSyncMu 内比较代次——若期间读循环已分发同网络的更新事件（见 handlers 的 onInviteState），
+//     则丢弃本次可能较旧的响应并重试，避免旧响应覆盖新事件；重试耗尽仍被事件抢先时保留已应用的事件全量
+//     （事件全量替换且后续变化会继续推送）并视为成功。
+//   - 暂时性失败（单次请求超时、限流/内部错误/繁忙、传输错误且连接仍存活）重试最多 attempts 次；
+//     连接关闭/被替换、会话停止/ctx 取消、鉴权/参数类 API 错误立即返回错误。
+//   - 不持有任何锁等待网络响应（仅在“比较代次 → 应用全量”瞬间持有 inviteSyncMu），因此不会阻塞
+//     读循环分发事件，也不存在与读循环互等响应的死锁。
+//
+// ctx 为 nil 时使用会话 ctx；每次请求另加 RequestTimeout 上限。返回 nil 表示缓存已应用至少与请求时点
+// 一致（或由更新的同网络事件覆盖）的可见邀请全量。
+func (s *session) syncInvitesFromConn(ctx context.Context, cc *controlConn, nid protocol.NetworkID, attempts int) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	if ctx == nil {
+		ctx = s.ctx
+	}
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if s.isStopped() {
+			if lastErr != nil {
+				return lastErr
+			}
+			return context.Canceled
+		}
+		if ctx.Err() != nil {
+			if lastErr != nil {
+				return lastErr
+			}
+			return ctx.Err()
+		}
+		if cc == nil || s.currentConn() != cc || cc.isClosed() {
+			if lastErr != nil {
+				return lastErr
+			}
+			return newError(ErrCodeConnectionLost, "同步邀请列表时连接已关闭", false)
+		}
+		s.inviteSyncMu.Lock()
+		seq := s.inviteSeq[nid]
+		s.inviteSyncMu.Unlock()
+
+		cctx, cancel := context.WithTimeout(ctx, s.m.opts.RequestTimeout)
+		inv, err := callData[protocol.InviteListData](cc, cctx, protocol.TypeInviteList, &protocol.InviteListRequest{NetworkID: nid})
+		cancel()
+		if err != nil {
+			lastErr = err
+			if s.isStopped() || ctx.Err() != nil || cc.isClosed() || s.currentConn() != cc || !inviteSyncRetryable(err) {
+				return err
+			}
+			if attempt+1 < attempts {
+				if !sleepCtx(ctx, inviteSyncRetryDelay(attempt)) {
+					return err
+				}
+				continue
+			}
+			return err
+		}
+		// 仅测试钩子（生产为 nil）：在成功响应之后、应用之前调用，用于确定性门闩/延迟/错误注入。
+		if h := s.m.opts.testHooks; h != nil && h.beforeInviteListResponse != nil {
+			if herr := h.beforeInviteListResponse(ctx, nid); herr != nil {
+				lastErr = herr
+				if s.isStopped() || ctx.Err() != nil || cc.isClosed() || s.currentConn() != cc || !inviteSyncRetryable(herr) {
+					return herr
+				}
+				if attempt+1 < attempts {
+					if !sleepCtx(ctx, inviteSyncRetryDelay(attempt)) {
+						return herr
+					}
+					continue
+				}
+				return herr
+			}
+		}
+
+		s.inviteSyncMu.Lock()
+		if s.inviteSeq[nid] != seq {
+			s.inviteSyncMu.Unlock()
+			if attempt+1 < attempts {
+				continue
+			}
+			return nil // 事件已应用同网络更新（或至少全量）的可见列表；后续变化仍由事件推送。
+		}
+		if s.isStopped() || ctx.Err() != nil || cc.isClosed() || s.currentConn() != cc {
+			s.inviteSyncMu.Unlock()
+			return newError(ErrCodeConnectionLost, "同步邀请列表时连接已关闭", false)
+		}
+		s.m.onInviteState(nid, inv.Invites)
+		s.inviteSyncMu.Unlock()
+		return nil
+	}
+	return lastErr
+}
+
 // handlers 返回控制连接事件回调（会话整个生命周期使用同一组回调，按连接来源过滤旧连接）。
 func (s *session) handlers() controlHandlers {
 	return controlHandlers{
@@ -276,7 +433,12 @@ func (s *session) handlers() controlHandlers {
 			if !s.isAttached(ev.NetworkID) {
 				return
 			}
+			// 在同一把锁内递增事件代次并应用全量：与 syncInvitesFromConn 的“检查代次 → 应用响应”
+			// 互斥，保证同一连接上的事件按到达顺序生效且不会被更旧的 INVITE_LIST 响应覆盖。
+			s.inviteSyncMu.Lock()
+			s.inviteSeq[ev.NetworkID]++
 			s.m.onInviteState(ev.NetworkID, ev.Invites)
+			s.inviteSyncMu.Unlock()
 		},
 		onKicked: func(from *controlConn, ev protocol.KickedEvent) {
 			if !s.isCurrentConn(from) || s.isHost() {

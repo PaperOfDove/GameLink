@@ -103,6 +103,16 @@ func handlersEmpty(h controlHandlers) bool {
 // ctx 返回底层 QUIC 连接的上下文（连接关闭时取消）。
 func (cc *controlConn) ctx() context.Context { return cc.conn.Context() }
 
+// isClosed 报告控制连接是否已结束（非阻塞；用于同步循环快速判断是否还值得重试）。
+func (cc *controlConn) isClosed() bool {
+	select {
+	case <-cc.closed:
+		return true
+	default:
+		return false
+	}
+}
+
 func (cc *controlConn) allocID() uint64 {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()

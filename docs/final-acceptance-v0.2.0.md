@@ -1,5 +1,7 @@
 # Game Link（鸽链）v0.2.0 最终集成验收报告
 
+> **历史存档注记（v0.2.1，2026-12-25）**：本报告是 **v0.2.0** 最终集成验收原文（`t8/release-v2`），仅作历史记录。文中的结论、版本号、exe 大小/SHA-256/PE、质量门与独立 QA 数字、未实跑边界及发布交接**均对应 v0.2.0，不适用于 v0.2.1**；其中引用的 `release.md` 现已更新为 v0.2.1 发布清单。v0.2.1 是补丁版本（协议仍 `gamelink/2`）：**v0.2.1 最终集成验收原文见 [`final-acceptance-v0.2.1.md`](final-acceptance-v0.2.1.md)**；修复范围、升级须知、当前产物校验值与证据见 [`release-v0.2.1.md`](release-v0.2.1.md)、[`release.md`](release.md) 与 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §9（v0.2.0 QA 原文归档于 [`tests/QA-REPORT-v0.2.0.md`](../tests/QA-REPORT-v0.2.0.md)）；Linux 聚焦复测任务书见 [`server-retest-v0.2.1.md`](server-retest-v0.2.1.md)。下文正文保留 v0.2.0 原文。
+
 > **当前版本：v0.2.0（发布候选）**　**协议：`gamelink/2`（ProtocolVersion=2、ALPN `gamelink/2`）**　**验收日期：2026-12-25（Asia/Shanghai）**　**任务：`t8 [release-v2]`**（Timeline `tree-73d7a841228d648f`）　**执行：`architect`（协议架构师 / 集成工程师）**
 >
 > **适用范围**：本报告针对 **v0.2.0 / `gamelink/2`**，汇总最终集成阶段的差异/版本审查、在 Windows 开发机上实际复跑的质量门与独立 QA、无 `.git` 受控源码副本测试、Linux 交叉编译/静态检查、Windows 单 exe 只读复核、未实跑边界与发布交接。发布说明与升级指南见 [`release-v0.2.0.md`](release-v0.2.0.md)，完整发布清单见 [`release.md`](release.md)，独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md)，Linux 复测任务书见 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)，协议契约见 [`protocol.md`](protocol.md)。

@@ -87,7 +87,9 @@ func (m *Manager) statusForProfileLocked(p config.NetworkProfile) NetworkStatus 
 			st.HostOnline = rt.connected && rt.snapshot.Host.Online
 		}
 		if len(rt.invites) > 0 {
-			st.Invites = append([]protocol.InviteRecord{}, rt.invites...)
+			// 读取时按当前角色/最新快照再过滤一次（服务端已按角色过滤并全量下发；这里保证角色变更
+			// 与随后的邀请全量事件之间的短暂窗口内也不会展示越权记录，见 visibleInvitesForStatusLocked）。
+			st.Invites = m.visibleInvitesForStatusLocked(p, rt)
 		}
 		st.LastConnectedAt = rt.lastConnectedAt
 		if rt.updatedAt != 0 {
