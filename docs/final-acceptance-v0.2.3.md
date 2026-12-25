@@ -1,6 +1,6 @@
 # Game Link（鸽链）v0.2.3 最终集成验收报告
 
-> **当前版本：v0.2.3（发布候选，待 captain 冻结）**　**协议：`gamelink/2`（ProtocolVersion=2、ALPN `gamelink/2`，未改）**　**验收日期：2026-12-25（Asia/Shanghai）**　**任务：`t6 [release-v023]`**（Timeline `tree-9ba4eeabe6cda830`）　**执行：`architect`（集成架构师）**
+> **当前版本：v0.2.3（已由 captain 冻结发布）**　**协议：`gamelink/2`（ProtocolVersion=2、ALPN `gamelink/2`，未改）**　**验收日期：2026-12-25（Asia/Shanghai）**　**任务：`t6 [release-v023]`**（Timeline `tree-9ba4eeabe6cda830`）　**执行：`architect`（集成架构师）**
 >
 > **适用范围**：本报告针对 **v0.2.3 / `gamelink/2`**，汇总最终集成阶段相对 `v0.2.2`（基线提交 `e71d1c0`，annotated 标签 `v0.2.2`）的差异审查、LN-R022-01 修复性质与运行时审计、测试稳定性审计复核、版本/产物一致性、Windows 开发机上实际复跑的最终快照质量门与回归、无 `.git` 受控源码副本测试、Linux 交叉编译/静态检查、`dist/` 清理记录、未实跑边界与 captain 冻结交接清单。发布说明与升级指南见 [`release-v0.2.3.md`](release-v0.2.3.md)，完整发布清单见 [`release.md`](release.md)，独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §11，Linux 多轮 `-race`、Docker/systemd 实机与兼容升级复测任务书见 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)，协议契约见 [`protocol.md`](protocol.md)，桌面端说明见 [`desktop/README.md`](../desktop/README.md)。
 >
@@ -8,7 +8,7 @@
 >
 > **脱敏声明**：本报告仅使用仓库相对路径、占位符、回环地址与合成测试数据，不包含真实服务器、域名、密钥、邀请码、证书或本机绝对路径。文中的 `0.2.3.0`、`0.2.2.0` 等点分数字是版本号或 Windows 固定版本资源，不是 IPv4 地址。命令日志位于被忽略目录 `.tools/tmp/release-v023/`，不进入源码归档或发布包。
 >
-> **发布冻结注记（captain，待执行）**：截至 `t6` 交付本报告时，**captain 尚未执行最终冻结**——`git tag -l` 仍只有 `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、`v0.2.2`（无 `v0.2.3`）；`dist/` 仅保留经本报告只读核对的 `GameLink.exe` 候选，**尚无** `game-link-v0.2.3-source.tar.gz`/`.zip`、新版 `dist/SHA256SUMS`、`RETEST-HANDOFF-v0.2.3.md` 与 `dist/compat/` 的 v0.2.0 兼容输入/`COMPAT-SHA256SUMS`；这些均由 captain 在本报告所在最终提交上生成并冻结，`t6` 未创建标签、未推送、未生成归档或兼容归档。冻结后请以 git 标签 `v0.2.3`、随附 `SHA256SUMS`/`COMPAT-SHA256SUMS`、交接说明与 [`release.md`](release.md) 为准，并可由 captain 在本段追加冻结记录。仓库未配置远端，推送与 GitHub Release 上传由维护者执行。**外部高配云主机/独立 Linux 多轮完整 `-race`、UDP 长稳、Docker/systemd 0.2.3 实机、v0.2.0→v0.2.3 保数据升级（B4/C-upgrade）、公网/NAT 与真实 Windows 桌面人工复核均未执行，本报告不宣称这些项目已通过。**
+> **发布冻结注记（captain，2026-12-25）**：captain 已在本报告所在的最终发布提交上创建 annotated `v0.2.3` 标签，生成并冻结 `dist/game-link-v0.2.3-source.tar.gz`/`.zip`（265 个受控文件、顶层 `game-link-0.2.3/`）、新版 `dist/SHA256SUMS`（`GameLink.exe` 与两份归档三行实际 SHA-256，校验一致）与交付说明 `dist/RETEST-HANDOFF-v0.2.3.md`；并按任务书在 `dist/compat/` 附带由不可变 `v0.2.0` 标签生成的 `game-link-v0.2.0-source.tar.gz` 与 `COMPAT-SHA256SUMS`（仅作 B4/C-upgrade 兼容测试输入，不进入 v0.2.3 发布校验清单）。本报告正文中关于“t6 交付时 / 待 captain 冻结 / 归档、校验文件、兼容输入尚未生成 / dist 仅 exe”的表述为 **t6 交付时的历史快照**，不适用于冻结后的交付状态；当前状态以 git 标签 `v0.2.3`、[`docs/release.md`](release.md) 与 `dist/` 随附校验文件为准。仓库未配置远端，推送与 GitHub Release 上传由维护者执行。**外部高配云主机/独立 Linux 多轮完整 `-race`、UDP 长稳、Docker/systemd 0.2.3 实机、v0.2.0→v0.2.3 保数据升级（B4/C-upgrade）、公网/NAT 与真实 Windows 桌面人工复核均未执行，本报告不宣称这些项目已通过。**
 
 **最终集成结论：PASS（仅限本 Windows 开发机可执行范围 + 本机 WSL2 Linux 真实 `-race` 证据范围）；v0.2.3 发布候选就绪，可交 captain 冻结（annotated `v0.2.3` 标签、v0.2.3 源码归档、新版 `SHA256SUMS`、`RETEST-HANDOFF-v0.2.3.md`、v0.2.0 兼容测试输入）并交外部 Linux 测试机与 Windows 人工复测。**
 
