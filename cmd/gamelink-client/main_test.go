@@ -54,15 +54,15 @@ func TestCLIHelpVersionUsage(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "gamelink-client "+client.ClientVersion) || !strings.Contains(out, "gamelink/2") {
 		t.Fatalf("version output wrong: code=%d out=%q", code, out)
 	}
-	if client.ClientVersion != "2.0.1" {
-		t.Fatalf("CLI/client version = %q, want 2.0.1", client.ClientVersion)
+	if client.ClientVersion != "2.0.2" {
+		t.Fatalf("CLI/client version = %q, want 2.0.2", client.ClientVersion)
 	}
 	out, _, code = runCLI(t, "--json", "version")
 	if code != 0 {
 		t.Fatalf("version --json exit=%d", code)
 	}
 	vj := decodeJSONOut[map[string]any](t, out)
-	if vj["version"] != "2.0.1" || vj["alpn"] != "gamelink/2" {
+	if vj["version"] != "2.0.2" || vj["alpn"] != "gamelink/2" {
 		t.Fatalf("version json wrong: %v", vj)
 	}
 	_, errOut, code := runCLI(t, "does-not-exist")

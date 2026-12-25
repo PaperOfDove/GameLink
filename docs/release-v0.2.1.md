@@ -1,5 +1,7 @@
 # Game Link（鸽链）v0.2.1 发布说明与升级指南
 
+> **历史存档注记（v0.2.2，2026-12-25）**：本文是 **v0.2.1** 发布时的原文，仅作历史基线与 v0.2.1 修复记录（LN-001/002/003）。文中版本号、exe 大小/SHA-256/PE、源码归档、验证数字与发布状态**均针对 v0.2.1，不是 v0.2.2 的校验值或当前发布状态**。v0.2.2 是 v0.2.1 的**测试稳定性补丁**（协议仍 `gamelink/2`，修复 LN-R021-01 测试同步，继承 LN-001/002/003）：当前发布说明与升级指南见 [`release-v0.2.2.md`](release-v0.2.2.md)，完整发布清单见 [`release.md`](release.md)，Linux 多轮 `-race` 与 v0.2.0→v0.2.2 保数据升级复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)；v0.2.1 的最终集成验收与旧任务书同样仅作历史归档（[`final-acceptance-v0.2.1.md`](final-acceptance-v0.2.1.md)、[`server-retest-v0.2.1.md`](server-retest-v0.2.1.md)）。下文正文保留 v0.2.1 原文。
+
 > **版本**：`0.2.1`（补丁版本；协议仍为 `gamelink/2`；服务端 `0.2.1`、桌面 `0.2.1`、客户端核心/CLI `2.0.1`）　**日期**：2026-12-25（Asia/Shanghai）　**许可证**：[MIT](../LICENSE)　**安全披露**：[`SECURITY.md`](../SECURITY.md)
 >
 > 本文是面向用户、部署者与升级者的 v0.2.1 简版发布说明；完整发布清单、交付物位置、已执行证据、未实跑边界与检查表见 [`release.md`](release.md)。协议契约见 [`protocol.md`](protocol.md)（v0.2，`gamelink/2`，本补丁未改协议正文），安全边界见 [`security.md`](security.md)，独立 QA 复验见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §9，Linux 聚焦复测任务书见 [`server-retest-v0.2.1.md`](server-retest-v0.2.1.md)。v0.2.0 与 v0.1.x 的发布说明仅作历史归档：[`release-v0.2.0.md`](release-v0.2.0.md)、[`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)、[`release-v0.1.0.md`](release-v0.1.0.md)。
@@ -44,7 +46,7 @@ v0.2.1 是 **v0.2.0 的补丁版本**，不引入新协议/新功能：`Protocol
 
 ### 2.2 从 v0.1.x 升级：仍不兼容，全新初始化
 
-该边界自 v0.2.0 起、v0.2.1 沿用：旧 `GLI1` 邀请码、v1 `server.json`/`state_file`、客户端 v1 `config.json` 与 `GLDPAPI1` 密文均被拒绝且不迁移。必须备份并归档旧数据 → 用 v0.2.1 **全新 `gamelink-server init`**（Docker 必须 `--listen 0.0.0.0:8443`；systemd `--listen 0.0.0.0:443` 与原生 v2 路径）→ 空状态启动 → 客户端清空旧数据目录并用 v0.2.1 exe 重新添加服务器/固定新指纹/重建网络 → 重新分发 `GLI2` 邀请码。完整步骤见 [README「从 v0.1.x 升级」](../README.md#从-v01x-升级到-v021不兼容全新初始化)、[`deploy-docker.md`](deploy-docker.md) 第 10.4 节、[`deploy-systemd.md`](deploy-systemd.md) 第 10.4 节；原兼容性矩阵与旧产物记录见历史 [`release-v0.2.0.md`](release-v0.2.0.md) 第 2 节。旧 v0.2.0 的 exe/源码归档哈希仅作历史，**不要**拿旧哈希校验 v0.2.1 产物。
+该边界自 v0.2.0 起、v0.2.1 沿用：旧 `GLI1` 邀请码、v1 `server.json`/`state_file`、客户端 v1 `config.json` 与 `GLDPAPI1` 密文均被拒绝且不迁移。必须备份并归档旧数据 → 用 v0.2.1 **全新 `gamelink-server init`**（Docker 必须 `--listen 0.0.0.0:8443`；systemd `--listen 0.0.0.0:443` 与原生 v2 路径）→ 空状态启动 → 客户端清空旧数据目录并用 v0.2.1 exe 重新添加服务器/固定新指纹/重建网络 → 重新分发 `GLI2` 邀请码。完整步骤见 [README「从 v0.1.x 升级」](../README.md#从-v01x-升级到-v022不兼容全新初始化)、[`deploy-docker.md`](deploy-docker.md) 第 10.4 节、[`deploy-systemd.md`](deploy-systemd.md) 第 10.4 节；原兼容性矩阵与旧产物记录见历史 [`release-v0.2.0.md`](release-v0.2.0.md) 第 2 节。旧 v0.2.0 的 exe/源码归档哈希仅作历史，**不要**拿旧哈希校验 v0.2.1 产物。
 
 ## 3. 产物、校验值与获取方式
 

@@ -226,6 +226,18 @@ func TestServerRestartAndClientRestartRecovery(t *testing.T) {
 	}
 	aliceOwn, _ := alice.mgr.OwnTunnels(nid)
 	lockedSID := aliceOwn[0].ServiceID.String()
+	// 跨客户端同步（LN-R021-01）：LockTunnel 发请求前会先按房主本机快照预检隧道存在性、所有者角色与锁级别。
+	// Alice 的 CreateTunnel 返回只代表服务端已接受且 Alice 自己已应用响应快照；服务端广播的新隧道事件在并发负载下
+	// 可能尚未应用到房主缓存（此前直接 LockTunnel 会在这里得到本地 TUNNEL_NOT_FOUND，请求未到服务端）。
+	// 先带超时等待房主快照确实包含 AliceLocked，且权限状态就绪（成员 Alice 为管理员 → 房主可对其施加 host 级锁；
+	// 隧道启用中且尚未被锁），再发起锁定；不以固定 sleep 或弱化后续断言代替。
+	waitForTunnelInSnapshot(t, host.mgr, nid, lockedSID, 5*time.Second, "host snapshot has AliceLocked (admin-owned, enabled, unlocked) before LockTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		if tt.Name != "AliceLocked" || tt.OwnerType != protocol.OwnerTypeMember || tt.OwnerID.String() != aliceID || !tt.Enabled || tt.Lock != nil {
+			return false
+		}
+		mem, ok := st.FindMember(aliceID)
+		return ok && mem.Role == protocol.RoleAdmin && st.MyRole == protocol.RoleHost
+	})
 	if _, err := host.mgr.LockTunnel(ctx, nid, lockedSID); err != nil {
 		t.Fatalf("host lock alice tunnel: %v", err)
 	}

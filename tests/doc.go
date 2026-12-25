@@ -1,10 +1,11 @@
-// Package tests 是 Game Link（鸽链）v0.2.1（gamelink/2）的独立 QA 验证与安全审查测试包。
+// Package tests 是 Game Link（鸽链）v0.2.2（gamelink/2）的独立 QA 验证与安全审查测试包。
 //
 // 本包只通过各模块的公开 API 验证实现：server.New / server.Server（进程内真实 QUIC 服务端）、
 // client.NewManager（公开 API 的客户端核心）、pkg/protocol / pkg/invite / pkg/config /
 // pkg/transport。测试不引用任何实现内部符号，也不修改实现代码；发现缺陷报告给实现负责人。
 //
-// 测试与验收项的对应关系（详见 tests/QA-REPORT.md v0.2.1；v0.2.0 基线原文归档于 tests/QA-REPORT-v0.2.0.md）：
+// 测试与验收项的对应关系（详见 tests/QA-REPORT.md v0.2.2；v0.2.1 全文归档于 tests/QA-REPORT-v0.2.1.md，
+// v0.2.0 基线原文归档于 tests/QA-REPORT-v0.2.0.md）：
 //
 //	qa_harness_test.go            公共夹具：真实服务端环境/假时钟/日志缓冲、原始协议控制客户端（独立于 client 包）、
 //	                              公开 API 客户端驱动、TCP/UDP 回显后端、等待辅助；v0.2.1 起含真实 Manager
@@ -27,7 +28,8 @@
 //	                              托盘批量开关语义、Close/Stop 语义与释放、隐藏=不调用 Manager；关闭偏好由 desktop 测试与静态审查覆盖。
 //	qa_general_test.go            (9) 旧版（GLI1/v1 配置/状态/ALPN/HELLO 版本）不兼容明确拒绝、畸形/未知请求、无 .git 源码副本测试。
 //	qa_repo_review_test.go        (9)(10) QA09 仓库卫生/敏感扫描（更新到 v0.2 新文档/新向量，未放宽真实密钥检查）、
-//	                              QA10 部署清单静态审查（Dockerfile/compose/systemd/示例配置 v2、0.2.1 版本元数据）；
+//	                              QA10 部署清单静态审查（Dockerfile/compose/systemd/示例配置 v2、0.2.2 版本元数据：
+//	                              server 0.2.2 / client·CLI 2.0.2 / desktop 0.2.2（固定 0.2.2.0）/ Dockerfile·CI ARG 0.2.2）；
 //	                              v0.2.1 LN-001：非 Windows 测试回退容器断言/扫描正则/日志同步为 GLFILE2，
 //	                              并以 TestQA09_SecretStoreMagicSync 静态核对实现魔数防止再次漂移。
 //

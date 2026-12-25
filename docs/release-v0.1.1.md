@@ -1,6 +1,6 @@
 # Game Link（鸽链）v0.1.1 发布说明（历史存档）
 
-> **历史文档（v0.1.1）**：本文是 v0.1.1 发布时的简版说明原文，仅作历史记录保留；其中 `gamelink/1`、`GLI1` 邀请码、v1 数据格式、旧产物哈希与“当前版本”措辞**不适用于 v0.2.0**。v0.2.0 与 v0.1.x 协议/数据不兼容，当前发布说明见 [`release-v0.2.0.md`](release-v0.2.0.md) 与 [`release.md`](release.md)，Linux 复测任务书见 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)。文中指向 `release.md`、`deploy-docker.md`、`deploy-systemd.md`、`README.md` 的链接现指向 v0.2.0 文档；v0.1.1 的完整清单原文归档于 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)。
+> **历史文档（v0.1.1；v0.2.2 时更新链接）**：本文是 v0.1.1 发布时的简版说明原文，仅作历史记录保留；其中 `gamelink/1`、`GLI1` 邀请码、v1 数据格式、旧产物哈希与“当前版本”措辞**不适用于 v0.2.2**。v0.2.0 起与 v0.1.x 协议/数据不兼容，当前发布说明见 [`release-v0.2.2.md`](release-v0.2.2.md) 与 [`release.md`](release.md)，Linux 复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)（v0.2.1/v0.2.0 同名文档为历史归档）。文中指向 `release.md`、`deploy-docker.md`、`deploy-systemd.md`、`README.md` 的链接现指向 v0.2.2 文档；v0.1.1 的完整清单原文归档于 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)。
 >
 > 以下为原文：
 

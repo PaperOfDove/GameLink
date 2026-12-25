@@ -1,4 +1,4 @@
-// gamelink-client 是 Game Link（鸽链）v0.2.1 客户端核心的命令行入口（无 GUI 的测试/运维工具）。
+// gamelink-client 是 Game Link（鸽链）v0.2.2 客户端核心的命令行入口（无 GUI 的测试/运维工具）。
 // 完整能力：服务器管理（含 TOFU 指纹确认）、房主建网/删除网络、成员导入/恢复、全局昵称与只读设备名、
 // 四级角色与成员管理、每成员邀请码（玩家固定 10 分钟）、自建隧道 CRUD/启停/锁定/解锁与托盘批量开关语义。
 // 所有操作与图形客户端共用同一 client.Manager API；--json 输出机器可读结果。
@@ -118,7 +118,7 @@ parsed:
 }
 
 func usageTo(w io.Writer) {
-	fmt.Fprintf(w, `%s %s — Game Link（鸽链）v0.2.1 客户端核心命令行（gamelink/2）
+	fmt.Fprintf(w, `%s %s — Game Link（鸽链）v0.2.2 客户端核心命令行（gamelink/2）
 
 用法: %s [--data-dir DIR] [--json] [--timeout 秒] <命令> [参数]
 

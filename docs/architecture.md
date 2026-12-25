@@ -1,14 +1,14 @@
 # Game Link（鸽链）架构说明
 
-> 本文面向想了解「它是怎么工作的」的用户、部署者与贡献者，说明 v0.2.1（协议 `gamelink/2`）各组件的职责、数据如何流动、信任边界在哪里。
-> **v0.2.1 是 v0.2.0 的补丁版本**：协议 `gamelink/2`、数据格式、部署端口与权限模型均未变化；修复 LN-001（测试/文档的 `GLFILE2` 魔数同步）、LN-002（成员/管理员一次性 `invite list` 初始同步时序）、LN-003（测试重启竞态）。系统架构、角色与数据平面语义继承自 v0.2.0，下文不再逐条区分两者；历史发布说明见 [`release-v0.2.0.md`](release-v0.2.0.md)。
+> 本文面向想了解「它是怎么工作的」的用户、部署者与贡献者，说明 v0.2.2（协议 `gamelink/2`）各组件的职责、数据如何流动、信任边界在哪里。
+> **v0.2.2 是 v0.2.1 的测试稳定性补丁**：协议 `gamelink/2`、数据格式、部署端口、权限模型与产品运行逻辑均未变化；仅修复测试同步问题 LN-R021-01（`client/lifecycle_restart_test.go` 在跨客户端 `LockTunnel` 前等待 host 公开快照包含新隧道，消除 `-race` 高负载下偶发 `TUNNEL_NOT_FOUND`；同类测试同步审计一并完成）并同步版本元数据。v0.2.1 已修复的 LN-001（测试/文档 `GLFILE2` 魔数同步）、LN-002（成员/管理员一次性 `invite list` 初始同步时序）与 LN-003（QA04 重启测试夹具屏障）全部包含在本版中。系统架构、角色与数据平面语义继承自 v0.2.0/v0.2.1，下文不再逐条区分两者；历史发布说明见 [`release-v0.2.1.md`](release-v0.2.1.md) 与 [`release-v0.2.0.md`](release-v0.2.0.md)。
 > 线级细节（帧格式、字段、错误码、状态机、权限辅助）以 [`protocol.md`](protocol.md) 为唯一权威；本文与协议冲突时以协议为准。客户端 API 见 [`client-v2-api.md`](client-v2-api.md)，实现要点速查见 [`protocol-v2-notes.md`](protocol-v2-notes.md)。
 
 ## 1. 设计目标
 
 Game Link 想解决的是一个很小的场景：**几个朋友想联机玩一款只认局域网/本机地址的游戏，但房主没有公网 IP（或在 NAT 后面），也不想把自家电脑的端口直接暴露到公网。**
 
-v0.2.0 引入、v0.2.1 沿用的治理能力是「小圈子也要有基本治理」：网络不再随房主断开而消失，成员分四级角色、每人有自己的可撤销邀请码、被移出设备按指纹拉黑、成员也能分享自己的游戏端口（多所有者隧道），并限制玩家可声明的隧道数量。
+v0.2.0 引入、v0.2.1/v0.2.2 沿用的治理能力是「小圈子也要有基本治理」：网络不再随房主断开而消失，成员分四级角色、每人有自己的可撤销邀请码、被移出设备按指纹拉黑、成员也能分享自己的游戏端口（多所有者隧道），并限制玩家可声明的隧道数量。
 
 | 目标 | 做法 | 代价 |
 |---|---|---|
@@ -26,12 +26,12 @@ v0.2.0 引入、v0.2.1 沿用的治理能力是「小圈子也要有基本治理
 
 | 组件 | 位置 | 语言 / 形态 | 职责 |
 |---|---|---|---|
-| 中继服务端 `gamelink-server` | `server/`、`cmd/gamelink-server/` | Go 单二进制，Docker / systemd 部署，版本 `0.2.1` | 监听单个 UDP 端口（QUIC，ALPN `gamelink/2`）；认证房主与成员；管理持久化网络、角色、邀请记录（仅密钥哈希）、设备指纹绑定/拉黑、多所有者隧道与锁/配额/访客保留标记；按 `(network_id, service_id)` 在任意所有者的连接与成员连接之间中继 TCP 流与 UDP 数据报；状态变更落盘 v2 并广播事件；限速与资源上限 |
-| 客户端核心 `client` | `client/`、`cmd/gamelink-client/` | Go 库 + 测试 CLI（`2.0.1`） | 配置与 DPAPI 密钥存储、证书指纹固定、房主/成员会话、设备指纹采集与哈希、昵称/设备名、每成员邀请码、自建隧道登记与本机 `127.0.0.1` 拨号/监听、多所有者回环映射、断线重连、托盘批量开关语义与真实退出；CLI 与 GUI 共用同一 `Manager` |
-| Windows 图形客户端 | `desktop/` | 单 exe（Wails v2 外壳，内嵌 React 前端；`0.2.1`） | 暗色中文界面；昵称/设备名双层显示；角色/成员/邀请/隧道管理；原生通知区托盘；关闭主窗口偏好；调用客户端核心 |
+| 中继服务端 `gamelink-server` | `server/`、`cmd/gamelink-server/` | Go 单二进制，Docker / systemd 部署，版本 `0.2.2` | 监听单个 UDP 端口（QUIC，ALPN `gamelink/2`）；认证房主与成员；管理持久化网络、角色、邀请记录（仅密钥哈希）、设备指纹绑定/拉黑、多所有者隧道与锁/配额/访客保留标记；按 `(network_id, service_id)` 在任意所有者的连接与成员连接之间中继 TCP 流与 UDP 数据报；状态变更落盘 v2 并广播事件；限速与资源上限 |
+| 客户端核心 `client` | `client/`、`cmd/gamelink-client/` | Go 库 + 测试 CLI（`2.0.2`） | 配置与 DPAPI 密钥存储、证书指纹固定、房主/成员会话、设备指纹采集与哈希、昵称/设备名、每成员邀请码、自建隧道登记与本机 `127.0.0.1` 拨号/监听、多所有者回环映射、断线重连、托盘批量开关语义与真实退出；CLI 与 GUI 共用同一 `Manager` |
+| Windows 图形客户端 | `desktop/` | 单 exe（Wails v2 外壳，内嵌 React 前端；`0.2.2`） | 暗色中文界面；昵称/设备名双层显示；角色/成员/邀请/隧道管理；原生通知区托盘；关闭主窗口偏好；调用客户端核心 |
 | 共享协议包 | `pkg/protocol`、`pkg/invite`、`pkg/config`、`pkg/transport`、`pkg/zbase32` | 纯 Go 库 | 帧与消息、ID、角色权限辅助、昵称宽度、密钥与签名（`gamelink/v2/*` 域分离）、指纹哈希、限额；`GLI2` 邀请码；v2 配置与 `ServerState` 模型/原子读写；证书/指纹固定/QUIC 参数 |
 
-普通用户只需要图形客户端；房主或组织者需要额外部署一个服务端。服务端与客户端都是同一仓库的 Go 代码，协议版本 `2`，ALPN `gamelink/2`。v0.1.x（`gamelink/1`）与 v0.2.x（当前 v0.2.1）不能互通。
+普通用户只需要图形客户端；房主或组织者需要额外部署一个服务端。服务端与客户端都是同一仓库的 Go 代码，协议版本 `2`，ALPN `gamelink/2`。v0.1.x（`gamelink/1`）与 v0.2.x（当前 v0.2.2）不能互通。
 
 ## 3. 拓扑与数据流
 
@@ -253,10 +253,10 @@ v0.2 用**持久化网络（Network）**取代 v1 的「房间（Room）」。�
 
 ## 11. 部署形态
 
-- 服务端是单个 Go 可执行文件，只需要一个 UDP 端口与可写的状态目录：原生/systemd 与二进制 `init` 默认 `0.0.0.0:443`；Docker Compose 模板默认 `8443/udp`（非 root `65532`、不保留任何 capability，`init --listen 0.0.0.0:8443` 写入配置，见 [deploy-docker.md](deploy-docker.md)）。两种路径的默认端口与 v0.1.1 相同，**v0.2.0 未改动，v0.2.1 保持不变**。
+- 服务端是单个 Go 可执行文件，只需要一个 UDP 端口与可写的状态目录：原生/systemd 与二进制 `init` 默认 `0.0.0.0:443`；Docker Compose 模板默认 `8443/udp`（非 root `65532`、不保留任何 capability，`init --listen 0.0.0.0:8443` 写入配置，见 [deploy-docker.md](deploy-docker.md)）。两种路径的默认端口与 v0.1.1 相同，**v0.2.0 未改动，v0.2.1 与 v0.2.2 保持不变**。
 - 两种部署方式：[Docker / Compose](deploy-docker.md) 与 [systemd](deploy-systemd.md)。均要求以非 root 身份运行、只读程序文件、仅持久化 `state_file`（以及由操作者保管的配置、证书私钥）。两套路径的磁盘布局不同，切勿混用：Docker 卷 `./data → /var/lib/gamelink`（配置 `server.json`、`certs/`、状态 `data/state.json` 相对路径）；systemd `/etc/gamelink/server.json` + `/etc/gamelink/certs/` + `/var/lib/gamelink/state.json`。
 - 启用 `state_file`（默认与生产推荐）时，服务端重启恢复网络、角色、隧道参数与标记、邀请记录与封禁指纹（在线状态重置为离线），并依靠客户端自动重连恢复；`--no-state` 为纯内存模式，重启丢失全部状态。
-- v0.2.x（自 v0.2.0 起，当前 v0.2.1 沿用）与 v0.1.x 不兼容：旧的 `version: 1` 配置/状态会被拒绝且不迁移。升级必须按部署文档**全新初始化**（新建房密钥/证书/指纹、空状态），客户端清空旧数据并重新加入。
+- v0.2.x（自 v0.2.0 起，当前 v0.2.2 沿用）与 v0.1.x 不兼容：旧的 `version: 1` 配置/状态会被拒绝且不迁移。升级必须按部署文档**全新初始化**（新建房密钥/证书/指纹、空状态），客户端清空旧数据并重新加入。
 - 服务端只接受 UDP/QUIC，不监听 TCP；不需要域名或公网 CA 证书。
 
 ## 12. 已知限制（如实披露）
@@ -269,10 +269,10 @@ v0.2 用**持久化网络（Network）**取代 v1 的「房间（Room）」。�
 6. **网络内无服务级 ACL**：任何已绑定成员（含访客）都能访问非自有且在线隧道；访客可访问管理员/玩家/房主开放的隧道，因此每位所有者只应声明愿意让该网络成员访问的本机端口；所有者只拨号 `127.0.0.1`。
 7. **UDP 不可靠**：大包分片在丢包链路上容易整体丢失；无重传、无有序保证。
 8. **仅 IPv4 回环映射**：成员侧映射地址为 `127.77.0.0/16`；服务端地址支持域名/IPv4/IPv6。
-9. **客户端形态**：Windows 图形客户端 + Go 客户端核心/测试 CLI（CLI 版本 `2.0.1`）；没有移动端、常驻系统服务、自动更新器或企业集中管理/审计。非 Windows 密钥回退、设备指纹回退仅供自动化测试。
+9. **客户端形态**：Windows 图形客户端 + Go 客户端核心/测试 CLI（CLI 版本 `2.0.2`）；没有移动端、常驻系统服务、自动更新器或企业集中管理/审计。非 Windows 密钥回退、设备指纹回退仅供自动化测试。
 10. **网络/成员/邀请/封禁状态依赖服务端磁盘**：启用 `state_file` 且可写才可靠；`state_file` 丢失或被删除等于全新空服务端。房主/成员数据目录（`secrets.dat`）丢失则房主建房密钥/成员设备身份不可恢复（成员需新邀请码、房主可轮换建房密钥）。
-11. **v0.2.x（当前 v0.2.1）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1 沿用；无迁移工具、旧数据不读取；详见 [release-v0.2.1.md](release-v0.2.1.md)（升级路径）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
-12. **验证边界**：Windows 上已通过质量门与独立 QA；真实 Linux Docker/systemd、`-race`、真实硬件指纹变化、公网/WAN、真实托盘/WebView2/OS 关机尚未实跑（见 [release.md](release.md) 与 [server-retest-v0.2.1.md](server-retest-v0.2.1.md)）。
+11. **v0.2.x（当前 v0.2.2）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1 与 v0.2.2 沿用；无迁移工具、旧数据不读取；详见 [release-v0.2.2.md](release-v0.2.2.md)（升级路径）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
+12. **验证边界**：Windows 上已通过质量门与独立 QA（v0.2.2 为 Windows 可执行范围 PASS）；真实 Linux Docker/systemd、多轮 `-race`（LN-R021-01 最终关闭依据）、v0.2.0→v0.2.2 保数据升级、真实硬件指纹变化、公网/WAN、真实托盘/WebView2/OS 关机尚未实跑（见 [release.md](release.md) 与 [server-retest-v0.2.2.md](server-retest-v0.2.2.md)）。
 
 更完整的威胁模型与加固建议见 [security.md](security.md)；协议级细节见 [protocol.md](protocol.md) 与 [protocol-v2-notes.md](protocol-v2-notes.md)。
 
@@ -282,7 +282,7 @@ v0.2 用**持久化网络（Network）**取代 v1 的「房间（Room）」。�
 - [protocol-v2-notes.md](protocol-v2-notes.md)：gamelink/2 实现要点速查（给开发者/审查者）。
 - [client-v2-api.md](client-v2-api.md)：客户端核心稳定 API。
 - [security.md](security.md)：威胁模型、加密边界、邀请/角色/指纹/拉黑、建房密钥、部署加固清单。
-- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：把服务端跑起来（v0.2.1 全新初始化与升级）。
+- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：把服务端跑起来（v0.2.2 全新初始化与升级）。
 - [development.md](development.md)：构建、测试与贡献。
 - [faq.md](faq.md)：常见问题。
-- [release-v0.2.1.md](release-v0.2.1.md) / [release.md](release.md)：发布、升级、校验值与验证边界。
+- [release-v0.2.2.md](release-v0.2.2.md) / [release.md](release.md)：发布、升级、校验值与验证边界；历史 [release-v0.2.1.md](release-v0.2.1.md)。

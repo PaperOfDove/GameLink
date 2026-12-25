@@ -1,7 +1,7 @@
 # Game Link（鸽链）常见问题（FAQ）
 
-> 适用于 **v0.2.1（协议 `gamelink/2`）**。文档中的地址、域名、密钥、ID 均为占位或合成示例：`<YOUR_SERVER_IP>`、`relay.example.com`、`127.77.0.1` 等；请替换为你自己的值。旧版 v0.1.x 的问答与行为见归档的 [`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.x（当前 v0.2.1）与它们**不兼容**。
-> **v0.2.1 是补丁版本**：协议、邀请码/配置/状态格式、端口方案与权限语义均与 v0.2.0 相同；修复 LN-001（测试/文档 `GLFILE2` 同步）、LN-002（成员/管理员一次性 `invite list` 历史立即完整）、LN-003（测试重启竞态，产品无行为变化）。从 v0.2.0 升级只需服务端与所有客户端一起换成 0.2.1 并保留 v2 数据；从 v0.1.x 升级仍是全新初始化（见 A6/A7）。
+> 适用于 **v0.2.2（协议 `gamelink/2`）**。文档中的地址、域名、密钥、ID 均为占位或合成示例：`<YOUR_SERVER_IP>`、`relay.example.com`、`127.77.0.1` 等；请替换为你自己的值。旧版 v0.1.x 的问答与行为见归档的 [`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.x（当前 v0.2.2）与它们**不兼容**。
+> **v0.2.2 是测试稳定性补丁**：协议、邀请码/配置/状态格式、端口方案、权限语义与产品运行逻辑均与 v0.2.0/v0.2.1 相同；仅修复测试同步问题 LN-R021-01（跨客户端 `LockTunnel` 前等待 host 公开快照包含新隧道，消除 `-race` 下偶发 `TUNNEL_NOT_FOUND`）并同步版本元数据。LN-001/002/003 已在 v0.2.1 修复并全部包含在本版中（见 A7）。从 v0.2.0 或 v0.2.1 升级只需服务端与所有客户端一起换成 0.2.2 / CLI 2.0.2 并保留 v2 数据；从 v0.1.x 升级仍是全新初始化（见 A6/A7）。
 > 想了解原理请看 [architecture.md](architecture.md)，安全与权限边界请看 [security.md](security.md)，部署请看 [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)。
 
 ## A. 定位与概念
@@ -10,7 +10,7 @@
 
 传统的端口映射（路由器上的 port-forward、或者把某个公网端口直接转发到一台主机的通用端口转发工具）本质上是**把一台主机的端口暴露到公网**：要么房主有公网 IP 并配置入站规则，要么把端口暴露在公网服务器上让任何人来连。
 
-Game Link v0.2.1 的做法相反：
+Game Link v0.2.2 的做法相反：
 
 - **房主不开放任何入站端口**。房主客户端只主动向外连中继；房主的游戏服务继续待在 `127.0.0.1:local_port`（仅本机可达）。
 - **成员不直连房主或彼此**。每个成员在自己电脑的 `127.77.x.y:external_port` 回环地址上得到他人隧道的映射，游戏把那里当成本机端口来连；映射只在本机回环可达，不对局域网或公网开放。
@@ -32,21 +32,21 @@ Game Link 不是 VPN，不创建虚拟网卡，不改路由表，不让你访问
 
 ### A5. 房主有公网 IP，能不能不用中继服务器直接连？
 
-v0.2.1 不支持直连/打洞模式；房主与成员都要连到同一个中继服务端。房主自己有一台公网服务器时，把服务端和房主客户端跑在同一台或不同机器上都可以。
+v0.2.2 不支持直连/打洞模式；房主与成员都要连到同一个中继服务端。房主自己有一台公网服务器时，把服务端和房主客户端跑在同一台或不同机器上都可以。
 
 ### A6. v0.1.x 的数据/邀请码能继续用吗？升级要注意什么？
 
-不能。自 v0.2.0 起（当前 v0.2.1 沿用）协议、ALPN（`gamelink/2`）、签名域、邀请码格式（`GLI2`）、配置（`version: 2`）、`state_file`（`version: 2`）与客户端 DPAPI 容器（`GLDPAPI2`）全部更换；旧 `GLI1` 邀请码、v1 配置/状态与旧客户端密文会被明确拒绝且**不迁移、不覆盖**。服务端与所有客户端必须一起升级：备份旧数据 → 停旧服务、归档并移走旧配置/证书/状态 → 重新 `gamelink-server init`（新建房密钥/新证书/新指纹）→ 房主重新添加服务器并固定新指纹、重建网络/隧道/邀请 → 成员清空旧数据目录并重新导入新码。旧房主建房密钥、旧证书、旧成员/邀请/封禁记录都不保留。详见 [release-v0.2.1.md](release-v0.2.1.md) 与 [README「从 v0.1.x 升级」](../README.md#从-v01x-升级到-v021不兼容全新初始化)。
+不能。自 v0.2.0 起（当前 v0.2.2 沿用）协议、ALPN（`gamelink/2`）、签名域、邀请码格式（`GLI2`）、配置（`version: 2`）、`state_file`（`version: 2`）与客户端 DPAPI 容器（`GLDPAPI2`）全部更换；旧 `GLI1` 邀请码、v1 配置/状态与旧客户端密文会被明确拒绝且**不迁移、不覆盖**。服务端与所有客户端必须一起升级：备份旧数据 → 停旧服务、归档并移走旧配置/证书/状态 → 重新 `gamelink-server init`（新建房密钥/新证书/新指纹）→ 房主重新添加服务器并固定新指纹、重建网络/隧道/邀请 → 成员清空旧数据目录并重新导入新码。旧房主建房密钥、旧证书、旧成员/邀请/封禁记录都不保留。详见 [release-v0.2.2.md](release-v0.2.2.md) 与 [README「从 v0.1.x 升级」](../README.md#从-v01x-升级到-v022不兼容全新初始化)。
 
-### A7. v0.2.1 改了什么？需要重新初始化吗？
+### A7. v0.2.2 改了什么？需要重新初始化吗？
 
-**不需要重新初始化。** v0.2.1 是 v0.2.0 的补丁版本，协议仍为 `gamelink/2`，`state_file`/`config.json` 的 v2 格式、`GLDPAPI2`、`GLI2` 邀请码、角色/权限与端口方案（Docker 8443/udp、systemd 443/udp）均不变。从 v0.2.0 升级时：服务端（Docker 镜像/systemd 二进制）与所有客户端（Windows `GameLink.exe`、CLI `gamelink-client`）一起升级到 0.2.1 / CLI 2.0.1，保留原 v2 配置、证书/私钥与 `state_file`；先备份再替换，沿用原证书则指纹不变，网络/角色/隧道/邀请/封禁延续，无需重新分发邀请码。更新内容：
+**不需要重新初始化。** v0.2.2 是 v0.2.1 的**测试稳定性补丁**，协议仍为 `gamelink/2`，`state_file`/`config.json` 的 v2 格式、`GLFILE2` 测试回退与 `GLDPAPI2` 生产密文、`GLI2` 邀请码、角色/权限与端口方案（Docker 8443/udp、systemd 443/udp）均不变，产品运行逻辑除版本字符串/注释/帮助横幅外未改。从 v0.2.0 或 v0.2.1 升级时：服务端（Docker 镜像/systemd 二进制）与所有客户端（Windows `GameLink.exe`、CLI `gamelink-client`）一起升级到 0.2.2 / CLI 2.0.2，保留原 v2 配置、证书/私钥、`state_file` 与客户端数据；先备份再替换，沿用原证书则指纹不变，网络/角色/隧道/邀请/封禁延续，无需重新分发仍有效的邀请码。**v0.2.0/v0.2.1→v0.2.2 保数据升级路径在真实 Linux 上尚未实跑，已列入 `server-retest-v0.2.2.md` 的 B4/C-upgrade 补测。** 更新内容：
 
-- **LN-001（测试/文档）**：非 Windows 测试回退密钥存储 `secrets.json` 的实际魔数是 `GLFILE2`（0600、仅测试回退）；v0.2.0 的测试断言、扫描正则、日志与当前文档误写为旧魔数，已同步并新增静态防漂移断言。Windows 生产仍严格使用 `GLDPAPI2`/`secrets.dat`，未放宽。**不是运行时故障，也不改变密钥存储格式。**
-- **LN-002（客户端修复，影响用户）**：v0.2.0 的成员/管理员在重新打开客户端后立即查询 `invite list`（一次性 CLI 命令或桌面首屏）时，可能在初始 `INVITE_LIST` 到达前返回空/不完整历史；随后刷新才补齐。v0.2.1 客户端在 `WaitReady`/上线状态可见前同步并应用邀请列表（带重试、事件代次保护与角色变化重拉），`Status.Invites` 按当前角色二次过滤，`RefreshNetwork` 不再吞掉同步错误，`gamelink-client invite list` 主动同步刷新；桌面 exe 已编入修复后的 client 2.0.1。CLI/客户端版本为 `2.0.1`。成员立即看到自己的完整历史（如 `replaced`、`invalid/role_changed`、`active`），管理员额外看到当前玩家/访客可见记录，访客仍为空；**不改变可见范围与权限**。
-- **LN-003（测试夹具修复，不改产品）**：QA04 的服务端重启测试在停机后立即重启，等待条件可能被旧在线状态提前满足而偶发 EOF；夹具改为等所有重连客户端离开旧在线会话后再启动新服务端，并加强重启前快照与 `Revision` 严格递增断言。修复前 `-count=200` 可复现 35 FAIL，修复后 50/50、200/200 PASS；产品服务端/客户端数据面逻辑未因此改动。
+- **LN-R021-01（v0.2.2 修复，仅测试同步，不影响产品行为）**：旧版 `client/lifecycle_restart_test.go` 的 `TestServerRestartAndClientRestartRecovery` 在 Alice `CreateTunnel("AliceLocked")` 返回后立即调用 `host.mgr.LockTunnel`。`LockTunnel` 会按房主本机快照预检隧道存在性/所有者/锁级别，而服务端广播的新隧道事件在 `-race` 高负载下可能尚未应用到 host 缓存，导致本机预检直接返回 `TUNNEL_NOT_FOUND`（请求未到服务端，产品权限/预检语义正确）。v0.2.2 在 `LockTunnel` 前用 `waitForTunnelInSnapshot(host.mgr, …)` 轮询房主**公开快照**，直到包含 `AliceLocked` 且 admin-owned、enabled、unlocked、Alice admin、`MyRole=host`（5s 超时 `t.Fatalf`，10ms 仅为采样间隔，不是 sleep 替代同步，后续断言未弱化）。同类审计为 `testenv_test.go` 新增两个快照等待助手，并在 `cluster.join`/`setRole`、`roles_invites_test.go`、`tray_test.go`、`tunnels_test.go` 的跨客户端操作前补同类等待。**产品运行逻辑、协议、权限与状态格式无变化。** Windows 非 `-race` 对照显示删去等待也 100/100 通过，因此真实 Linux 多轮 `-race` 结论仍待外部复测。
+- **v0.2.1 已修复、v0.2.2 全部继承**：LN-001（测试/文档回退容器魔数 `GLFILE2` 与实现同步，新增 `TestQA09_SecretStoreMagicSync` 静态防漂移；Windows 生产仍严格 `GLDPAPI2`/`secrets.dat`）；LN-002（v0.2.0 成员/管理员一次性 `invite list` 或桌面首屏可能在初始 `INVITE_LIST` 到达前返回空/不完整历史；v0.2.1 起在 `WaitReady`/上线可见前同步并应用邀请列表，`Status.Invites` 按当前角色二次过滤，`RefreshNetwork` 不再静默吞错，CLI `invite list` 主动同步刷新；可见范围与权限不变）；LN-003（QA04 重启测试夹具增加确定性屏障与 `Revision` 严格递增断言，修复前本机 `-count=200` 复现 35 FAIL，修复后 50/50、200/200 PASS；产品数据面未改）。
+- **版本元数据**：服务端 `0.2.2`（`gamelink-server 0.2.2 (protocol v2)`）、客户端核心/CLI `2.0.2`、桌面 `0.2.2`（PE 固定 `0.2.2.0`）、Dockerfile 默认 `ARG VERSION=0.2.2`、CI `--build-arg VERSION=0.2.2`；重建的 `dist/GameLink.exe` 15,794,176 字节（约 15.06 MB），SHA-256 `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`（旧 v0.2.1 `e2ba25a3…7434` 仅历史）。
 
-从 v0.2.0 升级的可选核对：服务端 `version` 输出 `gamelink-server 0.2.1 (protocol v2)`，CLI `--version` 输出 `gamelink-client 2.0.1 (gamelink/2, ALPN gamelink/2)`，桌面「关于」显示 `0.2.1`；邀请记录与之前的码（仍有效的）应继续可用。完整说明见 [`release-v0.2.1.md`](release-v0.2.1.md)。
+从 v0.2.0 或 v0.2.1 升级的可选核对：服务端 `version` 输出 `gamelink-server 0.2.2 (protocol v2)`，CLI `--version` 输出 `gamelink-client 2.0.2 (gamelink/2, ALPN gamelink/2)`，桌面「关于」显示 `0.2.2`；邀请记录与之前的码（仍有效的）应继续可用。完整说明见 [`release-v0.2.2.md`](release-v0.2.2.md)。
 
 ## B. 连接与游戏
 
@@ -91,7 +91,7 @@ Game Link 只转发声明的单播 TCP/UDP 端口，不转发局域网广播/组
 
 ### C1. 邀请码长什么样？为什么这么长？能发截图吗？
 
-形如 `GLI2-XXXXX-XXXXX-…-XXXXX` 的长字符串（216 字符），内部打包了服务端地址、证书指纹、网络标识、256 bit 邀请密钥、有效期和校验和，所以无法很短。它**等同于一张限权凭证**：拿到的人可以在有效期内、成员上限内以新设备加入为**访客**。请通过私聊/当面发送，不要发到公开群、论坛、截图或仓库里；粘贴时允许换行/空白与大小写差异，客户端会规范化。旧 `GLI1-...` 码在 v0.2.1 中被明确拒绝（`INVITE_VERSION_UNSUPPORTED`，不兼容，请索取新码）。
+形如 `GLI2-XXXXX-XXXXX-…-XXXXX` 的长字符串（216 字符），内部打包了服务端地址、证书指纹、网络标识、256 bit 邀请密钥、有效期和校验和，所以无法很短。它**等同于一张限权凭证**：拿到的人可以在有效期内、成员上限内以新设备加入为**访客**。请通过私聊/当面发送，不要发到公开群、论坛、截图或仓库里；粘贴时允许换行/空白与大小写差异，客户端会规范化。旧 `GLI1-...` 码在 v0.2.2 中被明确拒绝（`INVITE_VERSION_UNSUPPORTED`，不兼容，请索取新码）。
 
 ### C2. 邀请码有效期有哪些？过期会把在线成员踢掉吗？
 
@@ -115,7 +115,7 @@ Game Link 只转发声明的单播 TCP/UDP 端口，不转发局域网广播/组
 ### C6. 更换邀请码会有什么影响？被踢的人能靠新邀请码回来吗？
 
 - 换自己的码只让**自己原来的旧码**对新加入失效；其他邀请者与已加入成员不受影响。
-- 被移出设备**不能**靠任何新邀请码回来（永久拉黑直到删除网络）。v0.2.1 不再有「更换邀请码清空封禁」的语义。
+- 被移出设备**不能**靠任何新邀请码回来（永久拉黑直到删除网络）。v0.2.2 不再有「更换邀请码清空封禁」的语义。
 - 仅调整有效期是通过重新生成一张新码替换旧码实现的；旧码失效，新码按新 TTL。
 - 房主删除网络会清除该网络的全部封禁与邀请；重建后是全新网络，旧成员/旧码都不复存在，任何人（包括曾被移出者）都需要全新邀请码才能加入新网络。
 
@@ -151,7 +151,7 @@ Game Link 只转发声明的单播 TCP/UDP 端口，不转发局域网广播/组
 | `INVITE_INVALID` | 邀请密钥没有对应的 active 记录：写错、被替换、被撤销、邀请者被移出、角色变更失效，或网络不存在 | 向邀请者/房主索取当前有效的 `GLI2` 邀请码；用 `preview`/界面确认码是否被替换 |
 | `INVITE_EXPIRED` | 邀请记录有效但已过期（仅阻止新加入） | 向邀请者/房主索取新码；已加入的设备不需要 |
 | `INVITE_TTL_INVALID` | 请求的时长不符合当前角色：房主/管理员只能 0/86400/259200/604800；玩家只能 600 | 房主/管理员选 1/3/7 日或长期；玩家只能生成/刷新固定的 600 秒码 |
-| `INVITE_VERSION_UNSUPPORTED`（客户端） | 粘贴的是旧 `GLI1` 邀请码或其它版本 | v0.2.1 不兼容旧码，向房主/邀请者索取新的 `GLI2` 码 |
+| `INVITE_VERSION_UNSUPPORTED`（客户端） | 粘贴的是旧 `GLI1` 邀请码或其它版本 | v0.2.2 不兼容旧码，向房主/邀请者索取新的 `GLI2` 码 |
 | `INVITE_MALFORMED` / `INVITE_CHECKSUM`（客户端） | 邀请码格式错误/校验和不符 | 完整复制、不要手工改字符；仍失败请让对方重新复制 |
 | `DEVICE_BANNED` | 本机设备指纹在该网络被永久拉黑（此前被移出） | 同网络换码无用；用新设备/新指纹并索取有效邀请码，或请房主删除并重建网络（会清空全部成员/隧道/邀请） |
 | `FINGERPRINT_IN_USE` | 同网络已有成员（含离线）绑定该设备指纹 | 该设备已是此网络成员：用原数据目录恢复（`network start`/打开客户端）；不要另建数据目录重复加入 |
@@ -161,7 +161,7 @@ Game Link 只转发声明的单播 TCP/UDP 端口，不转发局域网广播/组
 | `MEMBER_NOT_FOUND` | 服务端没有该成员记录（被移出、移除、或纯内存模式重启丢失） | 本地身份作废，需新邀请码重新加入；纯内存重启还需房主重建网络 |
 | `NETWORK_NOT_FOUND` | 网络不存在（被房主删除、纯内存重启丢失），或房主会话未在本连接打开该网络 | 成员：网络已被删除，需新网络与新码；房主：重新创建网络 |
 | `NETWORK_EXISTS` / `NETWORK_LIMIT` | `network_id` 冲突 / 服务端网络数达上限 | 重试创建或请运营者调高 `max_networks` |
-| `UNAUTHORIZED` | 建房密钥错误或认证签名无效 | 检查建房密钥（`glhost_...` 完整 59 字符、无多余空白；v0.2.1 必须用新 `init` 生成的密钥） |
+| `UNAUTHORIZED` | 建房密钥错误或认证签名无效 | 检查建房密钥（`glhost_...` 完整 59 字符、无多余空白；v0.2.2 必须用新 `init` 生成的密钥） |
 | `FORBIDDEN` | 当前角色/所有权/可见范围无权执行 | 联系房主（例如让房主授予管理员/玩家）；不要用其他账户的码尝试越权 |
 | `QUOTA_EXCEEDED` | 玩家自有隧道超过配额（创建超额或启用被配额禁用的旧隧道） | 玩家最多 2 条；删除不需要的隧道，或由房主提升角色 |
 | `TUNNEL_LOCKED` / `TUNNEL_NOT_LOCKED` | 尝试启用被管理员/房主锁定的隧道 / 解锁没有锁的隧道 | 联系锁定者（管理员锁可由任一管理员/房主解除，房主锁只能由房主解除）；所有者可停用/改参数/删除但不能启用 |
@@ -170,7 +170,7 @@ Game Link 只转发声明的单播 TCP/UDP 端口，不转发局域网广播/组
 | `RATE_LIMITED` | 请求过于频繁（同一 IP 的加入/认证尝试、连接或控制操作过快） | 等待重试；NAT 后共享出口 IP 时运营者可调高 `rate_limits` |
 | `SERVER_BUSY` | 服务端连接/资源达到上限 | 稍后重试；运营者评估调高 `max_connections` 或排查异常占用 |
 | `BAD_REQUEST` | 字段非法（名称/昵称/端口/协议/角色 0 或 1 等） | 检查输入；角色只能 2/3/4 |
-| `UNSUPPORTED_VERSION` / 握手失败 | 客户端与服务端协议版本不一致（例如一端仍是 v0.1.x） | 服务端与**所有**客户端一起升级到 v0.2.1 |
+| `UNSUPPORTED_VERSION` / 握手失败 | 客户端与服务端协议版本不一致（例如一端仍是 v0.1.x） | 服务端与**所有**客户端一起升级到 v0.2.2 |
 | 证书指纹不匹配（`CERT_FINGERPRINT_MISMATCH`） | 服务端证书与固定指纹不同 | 见 D2；注意与设备指纹错误区分 |
 | `NEEDS_INVITE` / `NO_INVITE` | 本地没有有效成员身份或自己的邀请码明文（已过期/被替换/被撤销/被移出/指纹变化） | 加入新网络需有效邀请码；分享邀请前重新生成自己的码 |
 | `CLOSED` | 客户端 `Manager` 已真实退出 | 重新启动客户端；隐藏到托盘不会关闭核心 |
@@ -189,13 +189,13 @@ Game Link 只转发声明的单播 TCP/UDP 端口，不转发局域网广播/组
 
 ### D2. 客户端提示证书指纹不匹配怎么办？
 
-说明对端出示的证书与邀请码（成员）或本地已固定档案（房主）里的指纹不同。可能原因：服务端重新执行了 `init`（新证书）、你连错了地址、或路径上有中间人攻击。**不要忽略。** 请向房主核对服务端 `init` 时打印的指纹；若确实重装过，成员需清掉旧网络档案并导入新 `GLI2` 邀请码，房主需重新确认并固定新指纹；若无法解释，按中间人风险处理（见 [security.md](security.md) 第 2.2 节）。从 v0.1.x 升级到 v0.2.1 会生成新证书，因此新旧指纹不同是预期，但仍需人工核对。
+说明对端出示的证书与邀请码（成员）或本地已固定档案（房主）里的指纹不同。可能原因：服务端重新执行了 `init`（新证书）、你连错了地址、或路径上有中间人攻击。**不要忽略。** 请向房主核对服务端 `init` 时打印的指纹；若确实重装过，成员需清掉旧网络档案并导入新 `GLI2` 邀请码，房主需重新确认并固定新指纹；若无法解释，按中间人风险处理（见 [security.md](security.md) 第 2.2 节）。从 v0.1.x 升级到 v0.2.2 会生成新证书，因此新旧指纹不同是预期，但仍需人工核对。
 
 ### D3. 服务器重启/升级后网络还在吗？成员要重新导入邀请码吗？
 
 - **启用 `state_file` v2（默认与生产推荐）**：优雅停机落盘；重启后网络、成员资料与角色、隧道参数与锁/配额/访客保留标记、邀请记录（哈希/状态/TTL/metadata）与封禁指纹全部保留（在线状态重置为离线）；客户端自动重连：房主 `NETWORK_OPEN` 恢复并核对隧道，成员 `MEMBER_RESUME` 恢复原成员 ID/角色/隧道，无需重新导入。ordinary 重启（`SIGTERM`/崩溃后自动拉起）同样适用；停机时客户端收到 `EVENT_GOING_AWAY{server shutdown}` 后自动退避重连。
 - **纯内存模式（`--no-state`）**：重启丢失全部网络、成员、邀请与封禁。房主需重新创建网络、重新添加隧道并生成新邀请码；成员旧身份 `MEMBER_NOT_FOUND`/`NETWORK_NOT_FOUND`，需新码重新加入。被移出者的拉黑也丢失，所以生产必须启用 `state_file` 并备份。
-- **小版本升级（0.2.x→0.2.x）**：只换二进制/镜像、保留 v2 配置/证书/私钥/`state_file`；原证书不变则指纹不变。**从 v0.1.x 升级到 v0.2.1 不适用**：见 A6 与 D16。
+- **小版本升级（0.2.x→0.2.x）**：只换二进制/镜像、保留 v2 配置/证书/私钥/`state_file`；原证书不变则指纹不变。**从 v0.1.x 升级到 v0.2.2 不适用**：见 A6 与 D16。
 
 ### D4. 换服务器或迁机怎么做？
 
@@ -246,7 +246,7 @@ Game Link 只转发声明的单播 TCP/UDP 端口，不转发局域网广播/组
 
 ### D13. Docker 部署为什么默认用 8443/udp 而不是 443？还能用 443 吗？
 
-v0.1.0 的 Docker 模板曾用非 root `65532` + host 网络 + `cap_add: [NET_BIND_SERVICE]` 去绑定 443/udp，但在真实 Linux 实机测试中 Docker 并没有把该 capability 授予非 root 容器进程的有效集合，绑定失败（D1）。因此 Docker Compose 模板默认使用高位 **`8443/udp`**，并删除 `cap_add`（只保留 `cap_drop: [ALL]`）：初始化时必须 `docker compose run --rm gamelink-server init --listen 0.0.0.0:8443` 把监听地址写入配置，`run` 与 `healthcheck` 都读取它；防火墙/云安全组放行 **8443/udp**，客户端服务器地址与邀请码写 `宿主地址:8443`。不要把 `cap_add`、`privileged` 或 root 加回去换 443。**v0.2.1 保持这一方案不变。**
+v0.1.0 的 Docker 模板曾用非 root `65532` + host 网络 + `cap_add: [NET_BIND_SERVICE]` 去绑定 443/udp，但在真实 Linux 实机测试中 Docker 并没有把该 capability 授予非 root 容器进程的有效集合，绑定失败（D1）。因此 Docker Compose 模板默认使用高位 **`8443/udp`**，并删除 `cap_add`（只保留 `cap_drop: [ALL]`）：初始化时必须 `docker compose run --rm gamelink-server init --listen 0.0.0.0:8443` 把监听地址写入配置，`run` 与 `healthcheck` 都读取它；防火墙/云安全组放行 **8443/udp**，客户端服务器地址与邀请码写 `宿主地址:8443`。不要把 `cap_add`、`privileged` 或 root 加回去换 443。**v0.2.2 保持这一方案不变。**
 
 **原生/systemd 默认仍是 443/udp**（systemd 的 ambient capability 机制不同；单元模板保持 443 + `CAP_NET_BIND_SERVICE`，仍待真实 Linux 复测）。如果 Docker 部署确需对外 443，可选方案是保持容器监听 8443、不加任何 capability，在宿主机网络层用 nftables 等把 443/udp 重定向到 8443/udp，并**保留真实客户端源 IP**；该方案不是默认配置、未实现未验证，必须自行在目标 Linux 实机上验证后才能上线；或改用原生 systemd 默认 443。详见 [deploy-docker.md](deploy-docker.md) 第 5.1 节与 [security.md](security.md) 第 6 节。
 
@@ -256,17 +256,17 @@ v0.1.0 的 Docker 模板曾用非 root `65532` + host 网络 + `cap_add: [NET_BI
 
 ### D15. 从旧版升级后启动失败了，提示 version/state 不兼容？
 
-这是 v0.2.1 的预期保护：旧的 `version: 1` 配置、`version: 1` `state_file`、损坏的 v2 状态都会被明确拒绝，服务端**拒绝启动且不覆盖旧文件**。请不要手工把 `version` 改成 2（字段/语义完全不同，校验会失败）。按 A6/D16 备份并归档旧文件，全新 `init` 并使用空状态；如果只想恢复到能启动的旧版，请把旧二进制、旧配置/证书/v1 状态一起从备份回滚。
+这是 v0.2.2 的预期保护：旧的 `version: 1` 配置、`version: 1` `state_file`、损坏的 v2 状态都会被明确拒绝，服务端**拒绝启动且不覆盖旧文件**。请不要手工把 `version` 改成 2（字段/语义完全不同，校验会失败）。按 A6/D16 备份并归档旧文件，全新 `init` 并使用空状态；如果只想恢复到能启动的旧版，请把旧二进制、旧配置/证书/v1 状态一起从备份回滚。
 
-### D16. 从 v0.1.x 升级到 v0.2.1，Docker 和 systemd 各怎么做？
+### D16. 从 v0.1.x 升级到 v0.2.2，Docker 和 systemd 各怎么做？
 
-**共同原则**：先备份并停旧服务 → 把旧 `server.json`、`certs/`、旧 v1 `state_file` 移出运行目录（归档，不回放）→ 用 v0.2.1 全新 `init` 生成新密钥/证书/配置（新指纹）→ 启动全新空状态 → 房主重新固定新指纹、创建网络/隧道、生成 `GLI2` 邀请码 → 成员清空旧数据目录后导入新码。
+**共同原则**：先备份并停旧服务 → 把旧 `server.json`、`certs/`、旧 v1 `state_file` 移出运行目录（归档，不回放）→ 用 v0.2.2 全新 `init` 生成新密钥/证书/配置（新指纹）→ 启动全新空状态 → 房主重新固定新指纹、创建网络/隧道、生成 `GLI2` 邀请码 → 成员清空旧数据目录后导入新码。
 
-- **Docker（保持 8443/udp）**：`cd deploy && docker compose build`（`ARG VERSION=0.2.1`）→ `docker compose run --rm gamelink-server init --listen 0.0.0.0:8443`（不能在已存在旧文件上直接 init；若保留旧卷，先按文档备份并移走旧文件/卷，使 `deploy/data` 为空且属主 `65532`）→ `docker compose up -d`。旧数据若留在卷里，v0.2.1 会因 v1 配置/状态拒绝启动。建议使用全新空卷或清空后重新 `chown -R 65532:65532 deploy/data && chmod 700 deploy/data`。详见 [deploy-docker.md](deploy-docker.md) 第 10.4 节。
-- **systemd（保持 443/udp）**：停旧服务并备份 `/etc/gamelink`、`/var/lib/gamelink/state.json` → 移走旧配置/证书/旧状态 → root 执行 v0.2.1 `gamelink-server init --config /etc/gamelink/server.json --cert /etc/gamelink/certs/server.crt.pem --key /etc/gamelink/certs/server.key.pem --state /var/lib/gamelink/state.json --listen 0.0.0.0:443 --server-name "Game Link Relay"` → 做一次权限收尾（私钥归 `gamelink:gamelink` 0600；配置 `root:gamelink` 0640；证书 `root:gamelink` 0644）→ `systemctl start`。详见 [deploy-systemd.md](deploy-systemd.md) 第 10.3 节。
-- 完整升级说明：[release-v0.2.1.md](release-v0.2.1.md)；Linux 实机复测步骤（含 v1 拒绝、全新 init、持久化与回滚）：[server-retest-v0.2.1.md](server-retest-v0.2.1.md)。
+- **Docker（保持 8443/udp）**：`cd deploy && docker compose build`（`ARG VERSION=0.2.2`）→ `docker compose run --rm gamelink-server init --listen 0.0.0.0:8443`（不能在已存在旧文件上直接 init；若保留旧卷，先按文档备份并移走旧文件/卷，使 `deploy/data` 为空且属主 `65532`）→ `docker compose up -d`。旧数据若留在卷里，v0.2.2 会因 v1 配置/状态拒绝启动。建议使用全新空卷或清空后重新 `chown -R 65532:65532 deploy/data && chmod 700 deploy/data`。详见 [deploy-docker.md](deploy-docker.md) 第 10.4 节。
+- **systemd（保持 443/udp）**：停旧服务并备份 `/etc/gamelink`、`/var/lib/gamelink/state.json` → 移走旧配置/证书/旧状态 → root 执行 v0.2.2 `gamelink-server init --config /etc/gamelink/server.json --cert /etc/gamelink/certs/server.crt.pem --key /etc/gamelink/certs/server.key.pem --state /var/lib/gamelink/state.json --listen 0.0.0.0:443 --server-name "Game Link Relay"` → 做一次权限收尾（私钥归 `gamelink:gamelink` 0600；配置 `root:gamelink` 0640；证书 `root:gamelink` 0644）→ `systemctl start`。详见 [deploy-systemd.md](deploy-systemd.md) 第 10.4 节。
+- 完整升级说明：[release-v0.2.2.md](release-v0.2.2.md)；Linux 多轮 `-race`、Docker/systemd 冒烟与 v0.2.0→v0.2.2 保数据升级复测步骤：[server-retest-v0.2.2.md](server-retest-v0.2.2.md)；v0.1.x 完整角色/邀请/拉黑/持久化语义脚本见历史 [server-retest-v0.2.0.md](server-retest-v0.2.0.md)。
 
-### D17. v0.2.1 的 Docker/systemd 路径布局有什么不同？备份要备哪些？
+### D17. v0.2.2 的 Docker/systemd 路径布局有什么不同？备份要备哪些？
 
 - **Docker**：唯一卷 `deploy/data → /var/lib/gamelink`；容器内配置 `/var/lib/gamelink/server.json`、证书 `/var/lib/gamelink/certs/server.crt.pem`、私钥 `/var/lib/gamelink/certs/server.key.pem`、默认状态 `/var/lib/gamelink/data/state.json`（相对 `data/state.json`）。房主备份 `deploy/data/`（含 `data/state.json`）；`init --force`/`--rotate-host-key` 不触碰状态文件；1 次 `init` 不写状态文件，首次状态变更后才生成。
 - **systemd**：配置 `/etc/gamelink/server.json`、证书 `/etc/gamelink/certs/server.crt.pem`、私钥 `/etc/gamelink/certs/server.key.pem`、状态 `/var/lib/gamelink/state.json`。备份 `/etc/gamelink` 与 `/var/lib/gamelink/state.json`。
@@ -276,11 +276,11 @@ v0.1.0 的 Docker 模板曾用非 root `65532` + host 网络 + `cap_add: [NET_BI
 
 ### E1. 支持哪些系统？需要管理员权限或装虚拟网卡吗？
 
-v0.2.1 的图形客户端是 Windows 单 exe `GameLink.exe`：Windows 10 2004 (19041) 及以上或 Windows 11 x64，需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带）。exe 未做代码签名，首次运行可能出现 SmartScreen「未知发布者」提示，请核对来源与 SHA-256 后自行决定是否运行。Go 客户端核心与测试 CLI（`2.0.1`）可在 Go 支持的平台上构建运行，但非 Windows 的文件密钥存储只是测试回退、设备指纹是合成回退，没有正式图形界面。不需要管理员权限、不装虚拟网卡或驱动：客户端只使用普通 UDP 出站套接字、`127.77.0.0/16` 回环监听以及本机 `127.0.0.1` 连接/监听游戏端口。
+v0.2.2 的图形客户端是 Windows 单 exe `GameLink.exe`：Windows 10 2004 (19041) 及以上或 Windows 11 x64，需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带）。exe 未做代码签名，首次运行可能出现 SmartScreen「未知发布者」提示，请核对来源与 SHA-256 后自行决定是否运行。Go 客户端核心与测试 CLI（`2.0.2`）可在 Go 支持的平台上构建运行，但非 Windows 的文件密钥存储只是测试回退、设备指纹是合成回退，没有正式图形界面。不需要管理员权限、不装虚拟网卡或驱动：客户端只使用普通 UDP 出站套接字、`127.77.0.0/16` 回环监听以及本机 `127.0.0.1` 连接/监听游戏端口。
 
 ### E2. 客户端把数据存在哪里？卸载/重装会怎样？
 
-图形客户端与命令行核心共用同一套客户端核心存储。默认数据目录为 `%APPDATA%\GameLink`（当前用户 Roaming 配置目录下的 `GameLink`，即 `client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（仅用于隔离测试/便携运行；指向不受信任目录时请自行确保权限，核心以 `0700` 创建）。目录内文件（v0.2.1）：
+图形客户端与命令行核心共用同一套客户端核心存储。默认数据目录为 `%APPDATA%\GameLink`（当前用户 Roaming 配置目录下的 `GameLink`，即 `client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（仅用于隔离测试/便携运行；指向不受信任目录时请自行确保权限，核心以 `0700` 创建）。目录内文件（v0.2.2）：
 
 - `secrets.dat`：建房密钥、自己的当前邀请密钥明文、各网络设备种子。Windows 下为 `GLDPAPI2` 前缀 + DPAPI（`CryptProtectData`，当前用户作用域 + v2 应用固定 entropy）密文，没有明文；绑定当前 Windows 用户，复制到其他电脑或用户无法解密。v1 的 `GLDPAPI1` 密文不被读取/迁移。
 - `config.json`（`version: 2`）：非敏感档案（全局昵称、服务器地址、已固定证书指纹、备注、网络档案：成员 ID/当前角色/指纹**哈希**/只读设备名/回环地址/隧道登记/自己的邀请摘要 `own_invite`）。
@@ -332,7 +332,7 @@ Windows 原生通知区图标：左键单击/双击恢复或显示主窗口；�
 - **设备名**由客户端自动采集（Windows 计算机名，清洗失败回退 `Windows-PC-xxxx`），只读、不可编辑，清空昵称也不会改变它。
 - **双层显示**：有昵称时主显示昵称、下方小字显示设备名；没有昵称或清空后主显示设备名（无第二行）。所有成员/房主、隧道所有者、邀请创建者都按此规则。同名是允许的，身份区分还看设备名/角色/成员 ID；请不要用易冒充的昵称混合使用设备名。
 
-### E9. 命令行（`gamelink-client` 2.0.1）能做什么？和旧版命令有什么不同？
+### E9. 命令行（`gamelink-client` 2.0.2）能做什么？和旧版命令有什么不同？
 
 测试/自动化 CLI 与图形客户端共用 `client.Manager`。主要命令（完整输出以 `gamelink-client --help` 为准）：
 
@@ -361,7 +361,7 @@ Windows 原生通知区图标：左键单击/双击恢复或显示主窗口；�
 
 ### F2. 需要 2FA 或更细的权限吗？
 
-v0.2.1 提供四级角色与服务端强制权限、每成员独立可撤销邀请码、指纹级拉黑、玩家隧道配额与管理员/房主锁定，但**没有**第二因素、多房主、加入审批、按成员/按服务的访问 ACL、设备证明或防多开。建房密钥是单因素高熵随机密钥，邀请码是持有即凭证（虽然加入仅访客），设备指纹是客户端自报哈希可被伪造。需要更强身份治理时不要把 Game Link 当作唯一防线：只对可信小圈子开放、用短有效期、按人分发、定期更换、及时移出、妥善保管建房密钥与 `state_file`。
+v0.2.2 提供四级角色与服务端强制权限、每成员独立可撤销邀请码、指纹级拉黑、玩家隧道配额与管理员/房主锁定，但**没有**第二因素、多房主、加入审批、按成员/按服务的访问 ACL、设备证明或防多开。建房密钥是单因素高熵随机密钥，邀请码是持有即凭证（虽然加入仅访客），设备指纹是客户端自报哈希可被伪造。需要更强身份治理时不要把 Game Link 当作唯一防线：只对可信小圈子开放、用短有效期、按人分发、定期更换、及时移出、妥善保管建房密钥与 `state_file`。
 
 ### F3. 如何确认我没有把真实密钥/配置提交到仓库？
 
@@ -371,7 +371,7 @@ v0.2.1 提供四级角色与服务端强制权限、每成员独立可撤销邀�
 
 ### G1. 客户端连不上服务器，按什么顺序排查？
 
-1. **服务端在跑吗、版本对吗**：服务器上确认 v0.2.1 进程/容器状态正常、日志无报错；`gamelink-server version` 应为 `gamelink-server 0.2.1 (protocol v2)`；`ss -lunp` 只看到预期的 UDP 监听。若启动日志报 version/state 错误，见 D15。
+1. **服务端在跑吗、版本对吗**：服务器上确认 v0.2.2 进程/容器状态正常、日志无报错；`gamelink-server version` 应为 `gamelink-server 0.2.2 (protocol v2)`；`ss -lunp` 只看到预期的 UDP 监听。若启动日志报 version/state 错误，见 D15。
 2. **外网 UDP 可达吗**：云安全组/防火墙/UFW 是否放行该 UDP 端口；从**另一台外网机器**测试，而不是只在本机 `127.0.0.1` 测试；Docker 用户参见 D10 与安全文档第 6 节。
 3. **地址对吗**：邀请码/房主设置里的 `host:port` 是否指向可达地址与正确端口（原生/systemd 默认 443；Docker Compose 模板默认 8443，地址必须写 `宿主地址:8443`）。域名能解析到正确 IP。
 4. **证书指纹对吗**：服务端是否重新 `init` 过导致证书变化；成员需导入新 `GLI2` 邀请码，房主需重新确认指纹（见 D2）。若提示的是设备指纹类错误（`DEVICE_BANNED`/`FINGERPRINT_IN_USE`/`FINGERPRINT_CHANGED`），见 C7/C8/C11。
@@ -384,8 +384,8 @@ v0.2.1 提供四级角色与服务端强制权限、每成员独立可撤销邀�
 
 ### G2. 如何从源码构建和运行测试？
 
-见 [development.md](development.md)：Windows 下用 `scripts/bootstrap-go.ps1` 准备固定版本 Go 1.27.5，再用 `scripts/go.ps1` / `scripts/check.ps1` 执行测试、静态检查与构建；Linux/macOS/CI 使用同版本 Go 直接运行同名 `go` 命令。桌面端在 `desktop/` 内单独构建/测试（`desktop/scripts/check.ps1`、`build.ps1`）。独立 QA 套件为 `scripts/go.ps1 test ./tests/ -count=2 -shuffle=on`（Windows 已通过；Linux 复测见 [server-retest-v0.2.1.md](server-retest-v0.2.1.md)）。
+见 [development.md](development.md)：Windows 下用 `scripts/bootstrap-go.ps1` 准备固定版本 Go 1.27.5，再用 `scripts/go.ps1` / `scripts/check.ps1` 执行测试、静态检查与构建；Linux/macOS/CI 使用同版本 Go 直接运行同名 `go` 命令。桌面端在 `desktop/` 内单独构建/测试（`desktop/scripts/check.ps1`、`build.ps1`）。独立 QA 套件为 `scripts/go.ps1 test ./tests/ -count=2 -shuffle=on`（Windows 已通过；Linux 多轮 `-race` 与兼容升级复测见 [server-retest-v0.2.2.md](server-retest-v0.2.2.md)）。
 
 ### G3. 文档里的 `gamelink-server` / `gamelink-client` 命令在哪能看全？
 
-部署与命令以 [deploy-systemd.md](deploy-systemd.md)、[deploy-docker.md](deploy-docker.md)、[development.md](development.md) 和 [README.md](../README.md) 为准；协议层细节在 [protocol.md](protocol.md)，客户端 API 在 [client-v2-api.md](client-v2-api.md)。若你发现文档与实际二进制输出不一致，请以 `--help` 输出为准并反馈文档问题。v0.2.1 的本机实跑核对：`gamelink-server version` → `gamelink-server 0.2.1 (protocol v2)`；`gamelink-client --version` → `gamelink-client 2.0.1 (gamelink/2, ALPN gamelink/2)`。
+部署与命令以 [deploy-systemd.md](deploy-systemd.md)、[deploy-docker.md](deploy-docker.md)、[development.md](development.md) 和 [README.md](../README.md) 为准；协议层细节在 [protocol.md](protocol.md)，客户端 API 在 [client-v2-api.md](client-v2-api.md)。若你发现文档与实际二进制输出不一致，请以 `--help` 输出为准并反馈文档问题。v0.2.2 的本机实跑核对：`gamelink-server version` → `gamelink-server 0.2.2 (protocol v2)`；`gamelink-client --version` → `gamelink-client 2.0.2 (gamelink/2, ALPN gamelink/2)`。

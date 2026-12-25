@@ -1,8 +1,8 @@
-# Game Link v0.2.1 客户端核心（`client` 包）稳定 API 契约
+# Game Link v0.2.2 客户端核心（`client` 包）稳定 API 契约
 
 > 面向 gui-dev（桌面 v0.2）与 cmd/gamelink-client。**实现以 `client/` 代码与本文件为准**；协议语义见 `docs/protocol.md`（gamelink/2）。
-> 版本：`client.ClientVersion = "2.0.1"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.1，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.1"`、`protocol=2`，协议仍为 `gamelink/2`）。
-> v0.2.1 是补丁版本（v0.2.0 的 API/协议不变，无破坏性变更）：本轮客户端只改 `client/`、`cmd/gamelink-client/` 与本文件（含包内新增回归测试）；未改 `server/`、`desktop/`、`tests/`、`pkg/`、`go.mod`/`go.sum`。LN-002 修复详见 §16。
+> 版本：`client.ClientVersion = "2.0.2"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.2，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.2"`、`protocol=2`，协议仍为 `gamelink/2`）。
+> v0.2.2 是测试稳定性补丁（v0.2.1 的 API/协议不变，无破坏性变更）：**除版本字符串外不改产品运行逻辑**；本轮客户端只改 `client/`、`cmd/gamelink-client/` 与本文件（修复 LN-R021-01 测试同步、审计同类测试同步假设、版本升 2.0.2）；未改 `server/`、`desktop/`、`tests/`、`pkg/`、`go.mod`/`go.sum`。LN-R021-01 详见 §17；v0.2.1 的 LN-002 说明保留于 §16。
 
 ## 1. 入口与生命周期
 
@@ -332,8 +332,8 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
   - `profile_fingerprint_test.go`：昵称/设备名房主与成员同步、离线变更重连同步、重复昵称；指纹绑定/原始标识不落盘/DPAPI 密文不含明文种子、同指纹唯一、指纹变化启动即失效并停止重连、旧记录留待踢出/旧指纹拉黑、新指纹重新加入、多网络独立身份/种子/回环、客户端重启恢复。
   - `tray_test.go`：托盘 toggle 语义（房主/管理员被锁/玩家部分跳过不绕过/降访客置灰）。
   - `lifecycle_restart_test.go`：Stop/Close/RemoveNetwork 本地语义 vs 显式 `NETWORK_DELETE`、在线/离线成员删除终态与持久化、服务端重启恢复（角色/邀请/隧道/锁/中继）、成员/房主客户端重启恢复、state_file v2。
-- CLI 测试（`cmd/gamelink-client/main_test.go`）：帮助/版本/用法（版本断言已更新为 2.0.1）、昵称/资料/空状态/GLI1 拒绝、真实 server v2 的完整房主 CLI 端到端（add→trust→nickname→create→status --connect→invite new/show/list→tunnel create/check-port/list/toggle×2→member list→delete→空列表）；v0.2.1 新增 `TestCLIEndToEndMemberInviteListAfterRoleChange`：真实 server v2 + 两个独立数据目录，全程为独立的一次性 CLI 调用（每次都是新 Manager→`ensureOnline`→`WaitReady`→读取/打印）：房主建网/发码 → 成员导入（访客）→ `invite list --json` 输出 `[]` → 房主提升管理员 → `invite new` 7d 码 A 再替换为 1d 码 B → 连续 6 次独立进程 `invite list --json` 均立即得到 A(replaced)+B(active)（原始 JSON 无 `code`/`key`/`key_hash` 字段；修复前复测报告环境为 `[]`）→ `invite show --json` 立即返回 B → 房主降为玩家（B→invalid/role_changed）→ 连续 8 次独立进程 `invite list --json` 均得到自己的全部历史 A(replaced)+B(invalid/role_changed) → 玩家 7d 被拒 `INVITE_TTL_INVALID`、600 生成新码 C → 连续 4 次列表为 A+B+C → `invite show` 返回 C → 房主 `invite list --json` 看到全部 4 条（自己的 active + 成员 A/B/C）。测试夹具放宽测试服务端按 IP 加入/连接速率窗口以承载短时间多次一次性重连，产品默认限流不变。
-- 验收命令：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`、重复 LN-002 回归（`-run 'TestLN002' -count=10`、CLI 用例 `-count=10`）、`build ./client/... ./cmd/gamelink-client/...`、`vet`、`gofmt -l client cmd/gamelink-client` 为空；与 server-dev 真实 `server` 包联调通过（`client/` 集成测试与 `cmd/gamelink-client/` 端到端均使用真实 `server` 包 v2）。CLI/客户端核心版本 **2.0.1**（协议仍 `gamelink/2`）。
+- CLI 测试（`cmd/gamelink-client/main_test.go`）：帮助/版本/用法（版本断言已更新为 2.0.2）、昵称/资料/空状态/GLI1 拒绝、真实 server v2 的完整房主 CLI 端到端（add→trust→nickname→create→status --connect→invite new/show/list→tunnel create/check-port/list/toggle×2→member list→delete→空列表）；v0.2.1 新增 `TestCLIEndToEndMemberInviteListAfterRoleChange`：真实 server v2 + 两个独立数据目录，全程为独立的一次性 CLI 调用（每次都是新 Manager→`ensureOnline`→`WaitReady`→读取/打印）：房主建网/发码 → 成员导入（访客）→ `invite list --json` 输出 `[]` → 房主提升管理员 → `invite new` 7d 码 A 再替换为 1d 码 B → 连续 6 次独立进程 `invite list --json` 均立即得到 A(replaced)+B(active)（原始 JSON 无 `code`/`key`/`key_hash` 字段；修复前复测报告环境为 `[]`）→ `invite show --json` 立即返回 B → 房主降为玩家（B→invalid/role_changed）→ 连续 8 次独立进程 `invite list --json` 均得到自己的全部历史 A(replaced)+B(invalid/role_changed) → 玩家 7d 被拒 `INVITE_TTL_INVALID`、600 生成新码 C → 连续 4 次列表为 A+B+C → `invite show` 返回 C → 房主 `invite list --json` 看到全部 4 条（自己的 active + 成员 A/B/C）。测试夹具放宽测试服务端按 IP 加入/连接速率窗口以承载短时间多次一次性重连，产品默认限流不变。
+- 验收命令（v0.2.2）：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1` 与 `-count=3`；`pwsh -NoProfile -File scripts/go.ps1 test ./client/ -run 'TestServerRestartAndClientRestartRecovery' -count=100`；审计涉及的同类用例多轮（见 §17）；`build ./client/... ./cmd/gamelink-client/...`、`vet ./client/... ./cmd/gamelink-client/...`、`gofmt -l client cmd/gamelink-client` 为空；Linux 交叉构建与测试编译通过。本机 Windows 无 gcc 未执行 `-race`，真实 `-race` 由外部 Linux 复测阶段确认（命令建议见 §17）。CLI/客户端核心版本 **2.0.2**（协议仍 `gamelink/2`）。
 
 ## 16. v0.2.1 补丁说明（LN-002：成员初始可见邀请列表同步时序）
 
@@ -345,3 +345,37 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
 - **CLI 确定性**：`gamelink-client invite list --json` 在 `ensureOnline` 后同步调用 `RefreshNetwork` 并打印其返回的 `st.Invites`（失败非 0 退出）；不依赖 `sleep`/长驻 `run`。`invite show`/`CurrentInvite` 依赖 `WaitReady` 返回前的初始同步。`version`/`--json version`/HELLO `client_version` 均为 `2.0.1`，`protocol=2`、`ALPN=gamelink/2` 不变。
 - **测试钩子（仅包内测试）**：`client.Options.testHooks`（未导出字段，生产恒为 `nil`）允许包内 LN-002 测试在“成功的 `INVITE_LIST` 响应之后、应用之前”确定性门闩/延迟/注入错误；不影响外部 API、生产行为或协议。
 - **边界**：修复不改变服务端广播策略（仅在邀请记录变化/自身 active 邀请被角色变更失效时推送 `EVENT_INVITE_STATE`）；晋升/降权导致的可见范围变化由客户端读取时过滤 + 角色变化主动重拉补齐（重拉在异步一次 RTT 内完成；`Status` 在快照显示新角色的同一刻即按新角色过滤已缓存记录）。邀请列表反映服务端在请求处理/事件生成时刻的状态；同步开始后并发发生的邀请变化由后续事件继续送达。测试服务端为承载短时间多次一次性重连放宽了测试夹具的按 IP 加入/连接速率窗口；产品默认限流与生产 server 未改。
+
+## 17. v0.2.2 测试稳定性补丁（LN-R021-01：跨客户端测试的快照同步假设）
+
+- **缺陷现象（v0.2.1 Linux 复测 LN-R021-01）**：完整 `CGO_ENABLED=1 go test -race -count=1 ./...` 3 轮中，run1 的 `client` 包 `TestServerRestartAndClientRestartRecovery` 偶发失败 `lifecycle_restart_test.go:230: host lock alice tunnel: TUNNEL_NOT_FOUND`；同一轮 0 DATA RACE；单测 `-race -count=5` 与普通 `-count=10` 均通过。服务端状态正确，请求并未到达服务端。
+- **根因（测试同步假设，非产品运行逻辑缺陷）**：该测试在 `alice.mgr.CreateTunnel(...AliceLocked...)` 成功后立即从 Alice 自己的快照取 `service_id` 并调用 `host.mgr.LockTunnel(...)`；而 `Manager.LockTunnel` 在发请求前先按**调用方（房主）本机快照**预检 `st.FindTunnel(serviceID)` 与权限（`client/manager_tunnels.go`）。`CreateTunnel` 返回只代表服务端已接受且 Alice 已应用自己的响应快照；服务端用 `EVENT_NETWORK_STATE` 向包括房主在内的其他会话广播的新快照，在 `-race`/高并发负载下可能尚未被房主的读循环应用到缓存，于是房主在本地预检得到 `TUNNEL_NOT_FOUND`，`TUNNEL_LOCK` 请求未发送。客户端按 revision 幂等应用快照、服务端为最终裁决者的运行逻辑保持不变。
+- **LN-R021-01 修复**：`client/lifecycle_restart_test.go` 在 `host.mgr.LockTunnel(ctx, nid, lockedSID)` 之前调用 `waitForTunnelInSnapshot(t, host.mgr, nid, lockedSID, 5*time.Second, ...)`，带超时等待**房主自己的** `Status(nid).Snapshot` 满足：`HasSnapshot`、已包含 `AliceLocked` 的 `service_id`、`OwnerType=member`/`OwnerID=Alice`、`Enabled=true`、`Lock=nil`，且同一快照中成员 Alice 当前角色为 `RoleAdmin`、房主自身 `MyRole=RoleHost`（即房主可对该管理员隧道施加 host 级锁的权限状态已就绪）。等待成功后照常调用 `LockTunnel`（请求真正到达服务端）；不以固定 `sleep`、缩短/弱化断言或跳过测试代替。锁持久化与重启恢复验证保持不变：重启后房主快照仍为 4 条隧道，被锁隧道保持 `Lock.Level=host`、离线且 `Enabled` 不变，成员/房主客户端重启后仍恢复该状态。
+- **审计 helper（`client/testenv_test.go`）**：
+  - `waitForTunnelInSnapshot(t, m, nid, sid, timeout, what, cond)`：轮询 `m.Status(nid)` 的本地快照，直到出现指定 `service_id` 且 `cond(NetworkStatus, Tunnel)` 成立；超时失败信息包含 `snapshot/found/name/enabled/online/retained/lock/ownerRole/myRole/rev`，便于区分“事件未到”与语义不符。
+  - `waitForMemberInSnapshot(t, m, nid, mid, timeout, what, cond)`：同类成员同步点，供 `SetMemberRole`/`KickMember` 等会按调用方快照预检目标成员存在性与角色的操作使用。
+  - `cluster.join`：`importInvite` 返回后除等待房主在线外，再等房主自己的快照已包含新成员（`waitForMemberInSnapshot`）。
+  - `cluster.setRole`：调用房主 `SetMemberRole` 前先等房主快照包含目标成员；操作后仍等待目标客户端自己的状态反映新角色及房主快照反映新角色。
+- **审计修复的同类同步假设**（均为“A 客户端创建/修改后，B 客户端依赖自己本地快照预检的操作”，只改测试同步点，不改产品逻辑）：
+  - `tray_test.go`：房主锁定 Alice 的 A1 前，等房主快照包含 A1 且 Alice 为管理员、隧道启用无锁；Alice 锁定 Bob 的 B2 前，等 Alice 快照包含 B2 且 Bob 为其快照中的玩家、隧道启用无锁。
+  - `tunnels_test.go`：房主对 Bob 隧道 `SetTunnelEnabled(false)` 断言 `FORBIDDEN` 前，等房主快照包含该玩家隧道（避免误走 `TUNNEL_NOT_FOUND` 分支）；Alice 锁定 Bob 的 `BobTCP` 前等自己的快照看到在线且 Bob 为玩家；房主把 admin 锁升级为 host 锁前，等房主快照已应用 Bob 修改后的名称、admin 锁、离线及 Bob 仍为玩家；Alice 对 host 锁执行解锁/再锁定断言 `FORBIDDEN` 前，等 Alice 快照也看到 host 级锁（命中本地预检而非靠服务端拒绝）；房主锁定 Alice 的管理员隧道前，等房主快照看到在线、无锁的管理员隧道；Alice 与房主锁定 Charlie 的访客保留隧道断言 `FORBIDDEN` 前，各自等自己的快照看到 `GuestRetained`、停用且 Charlie 当前为访客；Alice 删除 Bob 的 UDP 隧道、房主删除 Alice 的管理员隧道前各自等自己的快照包含目标且所有者角色符合；房主逐条删除 Bob 剩余隧道（列表来自 Bob 自己的快照）前，逐条等房主快照包含该玩家隧道。
+  - `roles_invites_test.go`：Charlie 晋升管理员改用 `c.setRole(t, charlie, charlieID, RoleAdmin)`（等待 Charlie 自己看到新角色）后再 `CreateTunnel`，避免 Charlie 仍以访客缓存命中本地角色预检 `FORBIDDEN`；Alice 在对其执行降级/踢出并断言 `FORBIDDEN` 前，等自己的快照看到 Charlie 为管理员（否则可能 `MEMBER_NOT_FOUND`）；Alice 对 Charlie 的管理员隧道执行锁定/删除/启停并断言 `FORBIDDEN` 前，等自己的快照看到该隧道且所有者为管理员；Alice 把 Bob 由访客升玩家前等自己的快照看到 Bob 为访客；Bob 作为玩家对 Charlie 执行降级/踢出并断言 `FORBIDDEN` 前等自己的快照看到 Charlie 为管理员。
+  - `invite_sync_ln002_test.go`：`TestLN002KickDuringInitialInviteSync` 中房主踢出 Bob 依赖 `c.join` 的房主快照成员等待，确保房主本地快照已有目标成员，不会在“初始邀请同步被门闩卡住”场景下偶发 `MEMBER_NOT_FOUND`；测试本身的门闩与终态断言未改。
+- **审计结论（未改的运行逻辑与无需修改的站点）**：未发现产品运行逻辑缺陷。`LockTunnel`/`UnlockTunnel`/`DeleteTunnel`/`UpdateTunnel` 的本地预检是既定的“客户端快速失败 + 服务端权威”，`SetTunnelEnabled` 对可变状态失败已有 `RefreshNetwork` 重评估自愈；其余测试中的同客户端操作都基于自己的响应快照按 revision 应用，或已有 `waitStatus`/`waitTunnel` 等同步点，不属于本次同类缺陷。`RevokeInvite` 对不可见/未缓存记录不做本地拒绝而交由服务端裁决，角色变更/邀请同步的既有门闩测试断言均保留。
+- **版本**：`client.ClientVersion` 与 CLI/HELLO/`version`/`--json version`/`--help` 标题统一为 **2.0.2**（`cmd/gamelink-client/main_test.go` 版本断言同步）；`protocol=2`、`ALPN=gamelink/2`、邀请码 GLI2、配置/状态 schema 与全部 API 不变。除版本常量与包/CLI 说明文字外无产品代码改动。
+- **本机验证证据（Windows amd64，Go 1.27.5 工作区工具链；本机无 gcc）**：
+  - `pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`：`client` 4.348s、`cmd/gamelink-client` 2.647s，均 `ok`。
+  - 同上 `-count=3`：`client` 13.400s、`cmd/gamelink-client` 1.674s，均 `ok`。
+  - `pwsh -NoProfile -File scripts/go.ps1 test ./client/ -run 'TestServerRestartAndClientRestartRecovery' -count=100`：`ok ... 23.493s`（100 轮 PASS）。
+  - 审计同类用例多轮：`-run '^(TestTunnelLockQuotaRetained|TestTrayToggleSemantics)$' -count=25`：`ok ... 38.118s`（两用例各 25 轮）；`-run '^(TestInviteAndRoleLifecycle|TestLN002KickDuringInitialInviteSync)$' -count=25`：`ok ... 10.298s`（两用例各 25 轮）。
+  - 额外并发压力（模拟并发负载下的广播延迟）：4 个独立进程同时执行 `-run '^TestServerRestartAndClientRestartRecovery$' -count=40`，4 个 worker 均 exit 0（`ok ... 11.525s / 11.559s / 11.599s / 11.699s`），合计 160 轮 PASS，无 `TUNNEL_NOT_FOUND`。这是普通构建下的额外时序压力，不替代 `-race`。
+  - `gofmt -l client cmd/gamelink-client` 为空；`vet ./client/... ./cmd/gamelink-client/...`、`build ./client/... ./cmd/gamelink-client/...` 通过；`GOOS=linux GOARCH=amd64 CGO_ENABLED=0` 下上述构建通过，`client` 与 `cmd/gamelink-client` 的测试二进制（`go test -c`）及 Linux CLI 可执行文件均编译成功（仅交叉编译，未在 Linux 运行）。
+- **未实跑边界与 Linux `-race` 复测建议**：本机无 gcc/CGO `-race` 不可执行，以上普通构建/测试结果不代表 `-race` 已通过；真实 `-race` 须由外部 Linux 复测阶段确认。建议在具备 gcc 的 Linux 检出上执行（`-timeout` 可按机器性能放宽）：
+  ```bash
+  gofmt -l client cmd/gamelink-client            # 期望为空
+  CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./client/... ./cmd/gamelink-client/...
+  CGO_ENABLED=1 go test -race -count=100 -timeout 20m -run '^TestServerRestartAndClientRestartRecovery$' ./client/
+  CGO_ENABLED=1 go test -race -count=10 -timeout 20m -run '^(TestTunnelLockQuotaRetained|TestTrayToggleSemantics|TestInviteAndRoleLifecycle|TestLN002KickDuringInitialInviteSync)$' ./client/
+  for i in 1 2 3; do CGO_ENABLED=1 go test -race -count=1 -timeout 30m ./... || break; done
+  ```
+  预期：targeted `-race -count=100` 无 `TUNNEL_NOT_FOUND`/`MEMBER_NOT_FOUND` 类本地预检失败，同类用例 `-race -count=10` 通过，完整套件 3 轮均 `ok` 且无 DATA RACE。若仍出现失败，请保留 `-v` 输出与失败行的 `snapshot/found/ownerRole/myRole/rev`（helper 超时信息）以区分事件未到达与权限/语义错误。`-race` 完整套件耗时明显高于普通模式，测试内的 3–5 秒同步超时在正常 Linux 机器上应足够；若复测环境极慢且超时集中在 helper，应先评估机器负载而不是放宽同步条件。

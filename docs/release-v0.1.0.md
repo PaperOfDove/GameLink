@@ -1,6 +1,6 @@
 # Game Link（鸽链）发布清单与发布说明（v0.1.0 · 历史存档）
 
-> **历史文档（v0.1.0）**：本文件是 Game Link v0.1.0 发布时的发布清单与发布说明原文，仅作历史记录保留。文中的版本号、产物哈希、测试计数、部署默认端口（Docker 443/udp + `cap_add`）与发布状态都是 **v0.1.0 当时的事实与记录，不适用于 v0.1.1**。当前版本（v0.2.0）请见 [`release.md`](release.md)（发布清单与说明）与 [`release-v0.2.0.md`](release-v0.2.0.md)（发布说明与升级指南）；v0.1.1 的发布说明与完整清单归档于 [`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.1.0 最终验收记录见 [`final-acceptance.md`](final-acceptance.md)；v0.1.1 的 Linux 复测任务书见 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)（历史），v0.2.0 的见 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)。
+> **历史文档（v0.1.0；v0.2.2 时更新链接）**：本文件是 Game Link v0.1.0 发布时的发布清单与发布说明原文，仅作历史记录保留。文中的版本号、产物哈希、测试计数、部署默认端口（Docker 443/udp + `cap_add`）与发布状态都是 **v0.1.0 当时的事实与记录，不适用于 v0.1.1，更不适用于 v0.2.2**。当前版本（v0.2.2）请见 [`release.md`](release.md)（发布清单与说明）与 [`release-v0.2.2.md`](release-v0.2.2.md)（发布说明与升级指南）；v0.2.1/v0.2.0 发布说明作为历史归档于 [`release-v0.2.1.md`](release-v0.2.1.md)、[`release-v0.2.0.md`](release-v0.2.0.md)；v0.1.1 的发布说明与完整清单归档于 [`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.1.0 最终验收记录见 [`final-acceptance.md`](final-acceptance.md)；v0.1.1 的 Linux 复测任务书见 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)（历史），v0.2.2 的见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)。
 
 > **版本**：`0.1.0`（协议版本 `1`，ALPN `gamelink/1`）　**发布日期**：2026-12-23　**许可证**：[MIT](../LICENSE)　**安全披露**：[`SECURITY.md`](../SECURITY.md)
 >

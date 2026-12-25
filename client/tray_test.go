@@ -86,6 +86,15 @@ func TestTrayToggleSemantics(t *testing.T) {
 		t.Fatalf("alice CreateTunnel A1: %v", err)
 	}
 	a1id := waitTunnelID(t, alice.mgr, nid, "A1")
+	// 跨客户端同步（LN-R021-01）：host 的 LockTunnel 先按房主本机快照预检；等待房主快照已包含 Alice 的 A1
+	// 且权限状态就绪（所有者 Alice 为管理员 → 房主可施加 host 级锁；启用中、尚未被锁）。
+	waitForTunnelInSnapshot(t, host.mgr, nid, a1id, 4*time.Second, "host snapshot has alice A1 (admin-owned, enabled, unlocked) before LockTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		if tt.OwnerType != protocol.OwnerTypeMember || tt.OwnerID.String() != aliceID || !tt.Enabled || tt.Lock != nil {
+			return false
+		}
+		mem, ok := st.FindMember(aliceID)
+		return ok && mem.Role == protocol.RoleAdmin && st.MyRole == protocol.RoleHost
+	})
 	if _, err := host.mgr.LockTunnel(ctx, nid, a1id); err != nil {
 		t.Fatalf("host lock alice A1: %v", err)
 	}
@@ -150,6 +159,15 @@ func TestTrayToggleSemantics(t *testing.T) {
 	}
 	b1id := waitTunnelID(t, bob.mgr, nid, "B1")
 	b2id := waitTunnelID(t, bob.mgr, nid, "B2")
+	// 跨客户端同步（LN-R021-01）：alice 的 LockTunnel 先按自己的本机快照预检；等待 Alice 已看到 Bob（玩家）
+	// 的 B2 且启用中、尚未被锁，同时 Alice 自己为管理员、Bob 在其快照中的当前角色为玩家（可施加 admin 级锁）。
+	waitForTunnelInSnapshot(t, alice.mgr, nid, b2id, 4*time.Second, "alice snapshot has bob B2 (player-owned, enabled, unlocked) before LockTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		if tt.OwnerType != protocol.OwnerTypeMember || tt.OwnerID.String() != bobID || !tt.Enabled || tt.Lock != nil {
+			return false
+		}
+		mem, ok := st.FindMember(bobID)
+		return ok && mem.Role == protocol.RolePlayer && st.MyRole == protocol.RoleAdmin
+	})
 	if _, err := alice.mgr.LockTunnel(ctx, nid, b2id); err != nil {
 		t.Fatalf("admin lock bob B2: %v", err)
 	}

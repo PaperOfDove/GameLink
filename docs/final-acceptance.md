@@ -1,6 +1,6 @@
 # Game Link（鸽链）t9 最终集成验收报告
 
-> **历史文档（v0.1.0 最终验收）**：本文件是 v0.1.0 发布时的 t9 最终集成验收报告，仅作历史记录保留；其中的版本号、exe 大小/SHA-256、测试计数与部署默认端口（Docker 443/udp + `cap_add`）均为 v0.1.0 当时的事实，**不适用于 v0.1.1，更不适用于 v0.2.0**。v0.1.1 的最终集成验收报告见 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)（历史）；v0.2.0 的发布清单、发布说明与验证边界见 [`release.md`](release.md)、[`release-v0.2.0.md`](release-v0.2.0.md)；v0.2.0 的独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md)，v0.2.0 Linux 复测任务书见 [`server-retest-v0.2.0.md`](server-retest-v0.2.0.md)。v0.1.1 的 Linux 实机复测任务书作为历史保留于 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)。
+> **历史文档（v0.1.0 最终验收）**：本文件是 v0.1.0 发布时的 t9 最终集成验收报告，仅作历史记录保留；其中的版本号、exe 大小/SHA-256、测试计数与部署默认端口（Docker 443/udp + `cap_add`）均为 v0.1.0 当时的事实，**不适用于 v0.1.1，更不适用于 v0.2.2**。v0.1.1 的最终集成验收报告见 [`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)（历史）；v0.2.2 的发布清单、发布说明与验证边界见 [`release.md`](release.md)、[`release-v0.2.2.md`](release-v0.2.2.md)；v0.2.2 的独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §10，Linux 复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)。v0.1.1 的 Linux 实机复测任务书作为历史保留于 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)。
 
 > 任务：`t9 [final-integration]`（Timeline `tree-450b6df078e8bf34`）　执行：`architect`（基础架构师 / Go 工程师）　日期：2026-12-23
 >

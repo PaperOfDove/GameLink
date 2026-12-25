@@ -480,12 +480,18 @@ func (c *cluster) join(t *testing.T, name string, fp *fpBox) (*testClient, Netwo
 	cl := newTestClient(t, c.env, fp, name)
 	st := cl.importInvite(inv.Code)
 	waitOnline(t, c.host.mgr, c.nid)
+	// 跨客户端同步：importInvite 返回只代表新成员自己的会话已就绪；房主（以及后续调用 c.setRole 的预检）
+	// 依赖房主本机快照已包含该成员，先等到加入事件已应用到房主缓存再返回。
+	waitForMemberInSnapshot(t, c.host.mgr, c.nid, st.MyMemberID, 4*time.Second, "host snapshot contains joined member "+name, nil)
 	return cl, st
 }
 
 // setRole 由 host 修改成员角色并等待目标客户端状态反映新角色。
 func (c *cluster) setRole(t *testing.T, target *testClient, mid string, role protocol.Role) {
 	t.Helper()
+	// 跨客户端同步：SetMemberRole 在发请求前按房主本机快照预检目标成员的存在性与当前角色。
+	// 不能假设新成员加入（或此前由他人触发的改动）已先应用到房主缓存，先等待目标成员出现在房主快照。
+	waitForMemberInSnapshot(t, c.host.mgr, c.nid, mid, 4*time.Second, "host snapshot contains member before SetMemberRole", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := c.host.mgr.SetMemberRole(ctx, c.nid, mid, role); err != nil {
@@ -522,6 +528,67 @@ func waitTunnel(t *testing.T, m *Manager, nid, sid string, timeout time.Duration
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for tunnel %s %s (found=%v enabled=%v online=%v lock=%v quota=%v retained=%v)", shortID(sid), what, found, last.Enabled, last.Online, last.Lock, last.QuotaDisabled, last.GuestRetained)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitForTunnelInSnapshot 等待 m 的本机网络快照已包含 service_id 对应隧道，且满足 cond（nil 表示只要出现即可）。
+//
+// 跨客户端同步点（LN-R021-01）：LockTunnel/UnlockTunnel/DeleteTunnel/UpdateTunnel 等操作在发请求前会先按
+// 调用方本机快照预检；另一客户端创建/修改隧道后，服务端广播的快照事件在并发负载下可能尚未应用到调用方。
+// 因此跨客户端操作前必须等到调用方自己的快照已包含该隧道及所需权限状态（如所有者角色、锁级别），
+// 不能用固定 sleep 或缩短/弱化之后的断言代替。
+func waitForTunnelInSnapshot(t *testing.T, m *Manager, nid, sid string, timeout time.Duration, what string, cond func(NetworkStatus, protocol.Tunnel) bool) protocol.Tunnel {
+	t.Helper()
+	var last NetworkStatus
+	var tt protocol.Tunnel
+	var found, hasSnapshot bool
+	deadline := time.Now().Add(timeout)
+	for {
+		if st, ok := m.Status(nid); ok && st.HasSnapshot {
+			last, hasSnapshot = st, true
+			if cur, ok := st.FindTunnel(sid); ok {
+				tt, found = cur, true
+				if cond == nil || cond(st, cur) {
+					return cur
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			lock := "nil"
+			if tt.Lock != nil {
+				lock = tt.Lock.Level
+			}
+			t.Fatalf("timed out waiting for tunnel %s in local snapshot: %s (snapshot=%v found=%v name=%q enabled=%v online=%v retained=%v lock=%s ownerRole=%v myRole=%v rev=%d)",
+				shortID(sid), what, hasSnapshot, found, tt.Name, tt.Enabled, tt.Online, tt.GuestRetained, lock, last.TunnelOwnerRole(tt), last.MyRole, last.Revision)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitForMemberInSnapshot 等待 m 的本机网络快照已包含 member_id 且满足 cond（nil 表示只要出现即可）。
+// 与 waitForTunnelInSnapshot 同类：SetMemberRole/KickMember 等会先按调用方本机快照预检目标成员的存在性
+// 与当前角色，跨客户端管理操作前必须等调用方自己的快照同步到位。
+func waitForMemberInSnapshot(t *testing.T, m *Manager, nid, mid string, timeout time.Duration, what string, cond func(NetworkStatus, protocol.Member) bool) protocol.Member {
+	t.Helper()
+	var last NetworkStatus
+	var mbr protocol.Member
+	var found, hasSnapshot bool
+	deadline := time.Now().Add(timeout)
+	for {
+		if st, ok := m.Status(nid); ok && st.HasSnapshot {
+			last, hasSnapshot = st, true
+			if cur, ok := st.FindMember(mid); ok {
+				mbr, found = cur, true
+				if cond == nil || cond(st, cur) {
+					return cur
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for member %s in local snapshot: %s (snapshot=%v found=%v role=%v online=%v members=%d myRole=%v rev=%d)",
+				shortID(mid), what, hasSnapshot, found, mbr.Role, mbr.Online, len(last.Snapshot.Members), last.MyRole, last.Revision)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

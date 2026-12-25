@@ -173,6 +173,11 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 	if _, err := alice.mgr.UpdateTunnel(ctx, nid, hid, TunnelInput{Name: "hack", Protocol: "tcp", LocalPort: 1, ExternalPort: hostExt}); ErrorCode(err) != protocol.CodeForbidden {
 		t.Fatalf("admin updating host tunnel: code=%s, want FORBIDDEN", ErrorCode(err))
 	}
+	// 跨客户端同步（LN-R021-01）：房主启停成员隧道会先按房主本机快照预检隧道存在性与所有权；等待房主快照已包含
+	// Bob 的 TCP 隧道且 Bob 当前角色为玩家，确保 FORBIDDEN 来自所有权预检而非快照尚未同步（TUNNEL_NOT_FOUND）。
+	waitForTunnelInSnapshot(t, c.host.mgr, nid, b1.ServiceID.String(), 4*time.Second, "host snapshot has bob TCP tunnel (player-owned) before SetTunnelEnabled", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == bobID && st.TunnelOwnerRole(tt) == protocol.RolePlayer
+	})
 	if _, err := c.host.mgr.SetTunnelEnabled(ctx, nid, b1.ServiceID.String(), false); ErrorCode(err) != protocol.CodeForbidden {
 		t.Fatalf("host toggling member tunnel: code=%s, want FORBIDDEN", ErrorCode(err))
 	}
@@ -193,7 +198,10 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 
 	// 管理员锁定 Bob 的 TCP 隧道 → admin 级锁。
 	b1id := b1.ServiceID.String()
-	waitTunnel(t, alice.mgr, nid, b1id, 3*time.Second, "alice sees bob tunnel", func(tt protocol.Tunnel) bool { return tt.Online })
+	// 跨客户端同步（LN-R021-01）：LockTunnel 先按 Alice 自己的快照预检存在性与所有者角色（Bob 为玩家）。
+	waitForTunnelInSnapshot(t, alice.mgr, nid, b1id, 3*time.Second, "alice sees bob tunnel online (player-owned) before LockTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.Online && tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == bobID && st.TunnelOwnerRole(tt) == protocol.RolePlayer
+	})
 	if _, err := alice.mgr.LockTunnel(ctx, nid, b1id); err != nil {
 		t.Fatalf("admin LockTunnel(bob): %v", err)
 	}
@@ -218,8 +226,9 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 	if _, err := bob.mgr.UpdateTunnel(ctx, nid, b1id, TunnelInput{Name: "BobTCP-renamed", Protocol: "tcp", LocalPort: bobLocal1, ExternalPort: bobExt1}); err != nil {
 		t.Fatalf("owner UpdateTunnel while locked: %v", err)
 	}
-	waitTunnel(t, c.host.mgr, nid, b1id, 3*time.Second, "renamed tunnel visible", func(tt protocol.Tunnel) bool {
-		return tt.Name == "BobTCP-renamed" && tt.Lock != nil && tt.Lock.Level == protocol.LockLevelAdmin && !tt.Online
+	// 跨客户端同步：房主随后的 LockTunnel 升级依赖房主本机快照已应用 Bob 的改名与 admin 级锁，且 Bob 仍为玩家。
+	waitForTunnelInSnapshot(t, c.host.mgr, nid, b1id, 3*time.Second, "renamed tunnel visible (admin-locked, player-owned) before host LockTunnel upgrade", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.Name == "BobTCP-renamed" && tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == bobID && tt.Lock != nil && tt.Lock.Level == protocol.LockLevelAdmin && !tt.Online && st.TunnelOwnerRole(tt) == protocol.RolePlayer
 	})
 	// 修改参数与他人端口冲突 → PORT_CONFLICT（排除自身端口）。
 	if _, err := bob.mgr.UpdateTunnel(ctx, nid, b1id, TunnelInput{Name: "BobTCP-renamed", Protocol: "tcp", LocalPort: bobLocal1, ExternalPort: hostExt}); !asErrCode(err, protocol.CodePortConflict) {
@@ -236,6 +245,11 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 	}
 	waitTunnel(t, bob.mgr, nid, b1id, 3*time.Second, "lock upgraded to host", func(tt protocol.Tunnel) bool {
 		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelHost && tt.Lock.ActorRole == protocol.RoleHost && tt.Lock.ActorID.IsZero()
+	})
+	// 跨客户端同步：等待 Alice 自己的快照也看到 host 级锁，后续管理员解锁/再锁定才会命中本地预检（FORBIDDEN），
+	// 而不是凭旧的 admin 锁快照把请求发给服务端后再被拒绝。
+	waitForTunnelInSnapshot(t, alice.mgr, nid, b1id, 3*time.Second, "alice sees host-level lock before admin unlock/lock attempts", func(_ NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelHost
 	})
 	if _, err := alice.mgr.UnlockTunnel(ctx, nid, b1id); ErrorCode(err) != protocol.CodeForbidden {
 		t.Fatalf("admin unlocking host lock: code=%s, want FORBIDDEN", ErrorCode(err))
@@ -261,7 +275,10 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 	// 房主锁定管理员隧道：管理员不能解锁/启用，可停用；房主解锁后管理员可重新启用。
 	au := aliceOwn[0]
 	auid := au.ServiceID.String()
-	waitTunnel(t, c.host.mgr, nid, auid, 3*time.Second, "host sees admin tunnel", func(tt protocol.Tunnel) bool { return tt.Online })
+	// 跨客户端同步：LockTunnel 先按房主快照预检存在性与所有者角色（Alice 为管理员 → 可施加 host 级锁）。
+	waitForTunnelInSnapshot(t, c.host.mgr, nid, auid, 3*time.Second, "host sees admin tunnel online (admin-owned, unlocked) before LockTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.Online && tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == aliceID && tt.Lock == nil && st.TunnelOwnerRole(tt) == protocol.RoleAdmin
+	})
 	if _, err := c.host.mgr.LockTunnel(ctx, nid, auid); err != nil {
 		t.Fatalf("host LockTunnel(admin): %v", err)
 	}
@@ -330,6 +347,16 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 		t.Fatalf("guest update retained: code=%s, want TUNNEL_RETAINED", ErrorCode(err))
 	}
 	// 管理员不能锁定访客保留隧道；房主也不能锁（访客保留应删除）。
+	// 跨客户端同步（LN-R021-01）：Alice 与房主都须先在自己的快照中看到 Charlie 的保留隧道且 Charlie 当前为访客
+	// （guest_retained），锁定请求才会命中“管理员/房主不能锁访客保留隧道”的本地预检（FORBIDDEN）而非 TUNNEL_NOT_FOUND。
+	for _, who := range []struct {
+		m   *Manager
+		lbl string
+	}{{alice.mgr, "alice"}, {c.host.mgr, "host"}} {
+		waitForTunnelInSnapshot(t, who.m, nid, ctid, 4*time.Second, who.lbl+" snapshot has charlie guest-retained tunnel before LockTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+			return tt.GuestRetained && !tt.Enabled && tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == charlieID && st.TunnelOwnerRole(tt) == protocol.RoleGuest
+		})
+	}
 	if _, err := alice.mgr.LockTunnel(ctx, nid, ctid); ErrorCode(err) != protocol.CodeForbidden {
 		t.Fatalf("admin locking guest-retained tunnel: code=%s, want FORBIDDEN", ErrorCode(err))
 	}
@@ -350,6 +377,10 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 
 	// 管理员删除玩家隧道（Alice 删 Bob 的 UDP 隧道）→ 释放配额；Bob 可再建。
 	b2id := b2.ServiceID.String()
+	// 跨客户端同步：删除前确认 Alice 自己的快照包含 Bob 的 UDP 隧道且 Bob 当前角色为玩家（管理员可删）。
+	waitForTunnelInSnapshot(t, alice.mgr, nid, b2id, 3*time.Second, "alice snapshot has bob UDP tunnel (player-owned) before DeleteTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == bobID && st.TunnelOwnerRole(tt) == protocol.RolePlayer
+	})
 	if _, err := alice.mgr.DeleteTunnel(ctx, nid, b2id); err != nil {
 		t.Fatalf("admin delete player tunnel: %v", err)
 	}
@@ -361,6 +392,10 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 		t.Fatalf("bob own registry after admin delete = %d, want 1", len(own))
 	}
 	// 房主删除管理员隧道 → Alice 登记清理。
+	// 跨客户端同步：确认房主快照包含 Alice 的管理员隧道（所有者 Alice 当前仍为管理员；房主可删任意隧道）。
+	waitForTunnelInSnapshot(t, c.host.mgr, nid, auid, 3*time.Second, "host snapshot has alice admin tunnel before DeleteTunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == aliceID && st.TunnelOwnerRole(tt) == protocol.RoleAdmin
+	})
 	if _, err := c.host.mgr.DeleteTunnel(ctx, nid, auid); err != nil {
 		t.Fatalf("host delete admin tunnel: %v", err)
 	}
@@ -439,6 +474,11 @@ func TestTunnelLockQuotaRetained(t *testing.T) {
 	}
 	// 房主删除 Bob 的剩余隧道均允许；最终网络快照里 Bob 无隧道。
 	for _, tt := range own {
+		// 跨客户端同步（LN-R021-01）：own 来自 Bob 自己的快照；host 逐条删除前先等房主快照也包含该隧道
+		// （所有者 Bob 当前为玩家），避免房主缓存尚未应用最新隧道列表时本地预检 TUNNEL_NOT_FOUND。
+		waitForTunnelInSnapshot(t, c.host.mgr, nid, tt.ServiceID.String(), 4*time.Second, "host snapshot has bob tunnel before DeleteTunnel", func(st NetworkStatus, cur protocol.Tunnel) bool {
+			return cur.OwnerType == protocol.OwnerTypeMember && cur.OwnerID.String() == bobID && st.TunnelOwnerRole(cur) == protocol.RolePlayer
+		})
 		if _, err := c.host.mgr.DeleteTunnel(ctx, nid, tt.ServiceID.String()); err != nil {
 			t.Fatalf("host delete bob tunnel: %v", err)
 		}

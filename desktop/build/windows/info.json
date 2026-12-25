@@ -1,29 +1,29 @@
 {
 	"fixed": {
-		"file_version": "0.2.1.0",
-		"product_version": "0.2.1.0"
+		"file_version": "0.2.2.0",
+		"product_version": "0.2.2.0"
 	},
 	"info": {
 		"0804": {
 			"CompanyName": "Game Link",
 			"FileDescription": "Game Link（鸽链）桌面客户端",
-			"FileVersion": "0.2.1",
+			"FileVersion": "0.2.2",
 			"InternalName": "GameLink",
 			"LegalCopyright": "Copyright © 2026 Game Link contributors",
 			"OriginalFilename": "GameLink.exe",
 			"ProductName": "Game Link（鸽链）",
-			"ProductVersion": "0.2.1",
+			"ProductVersion": "0.2.2",
 			"Comments": "基于 QUIC 的游戏联机中继客户端（Windows 桌面版）"
 		},
 		"0409": {
 			"CompanyName": "Game Link",
 			"FileDescription": "Game Link desktop client",
-			"FileVersion": "0.2.1",
+			"FileVersion": "0.2.2",
 			"InternalName": "GameLink",
 			"LegalCopyright": "Copyright © 2026 Game Link contributors",
 			"OriginalFilename": "GameLink.exe",
 			"ProductName": "Game Link",
-			"ProductVersion": "0.2.1",
+			"ProductVersion": "0.2.2",
 			"Comments": "QUIC-based game relay desktop client for Windows"
 		}
 	}

@@ -151,7 +151,14 @@ func TestInviteAndRoleLifecycle(t *testing.T) {
 		t.Fatalf("admin self-demote: code=%s, want FORBIDDEN", ErrorCode(err))
 	}
 	// 先把 Charlie 升为管理员（只有房主能授予管理员），Alice 不能踢/降级 Charlie，也不能锁 Charlie 的隧道。
-	c.setRole(t, nil, charlieID, protocol.RoleAdmin)
+	// 传入 charlie 作为目标：c.setRole 会等待 Charlie 自己的状态已反映新角色，随后 Charlie 才能通过
+	// CreateTunnel 的本机角色预检（此前 target=nil 时 Charlie 的缓存可能仍是访客 → 偶发 FORBIDDEN）。
+	c.setRole(t, charlie, charlieID, protocol.RoleAdmin)
+	// 跨客户端同步：Alice 自己的快照也必须先反映 Charlie 已升为管理员，随后对其降级/踢出的请求才会命中
+	// “管理员不能管理/踢出管理员”的本机预检（FORBIDDEN），而不是快照尚无该成员时的 MEMBER_NOT_FOUND。
+	waitForMemberInSnapshot(t, alice.mgr, c.nid, charlieID, 4*time.Second, "alice sees charlie as admin before admin-manages-admin checks", func(_ NetworkStatus, m protocol.Member) bool {
+		return m.Role == protocol.RoleAdmin
+	})
 	if _, err := alice.mgr.SetMemberRole(ctx, c.nid, charlieID, protocol.RolePlayer); ErrorCode(err) != protocol.CodeForbidden {
 		t.Fatalf("admin managing admin: code=%s, want FORBIDDEN", ErrorCode(err))
 	}
@@ -165,6 +172,11 @@ func TestInviteAndRoleLifecycle(t *testing.T) {
 	}
 	_ = ctun
 	ctid := charlie.mgr.Statuses()[0].Snapshot.Tunnels[0].ServiceID.String()
+	// 跨客户端同步（LN-R021-01）：Alice 的 LockTunnel/DeleteTunnel/SetTunnelEnabled 均先按 Alice 自己的快照预检；
+	// 等待 Alice 已看到 Charlie 创建的隧道且 Charlie 当前为管理员（管理员不能锁/删/启停其他管理员的隧道）。
+	waitForTunnelInSnapshot(t, alice.mgr, c.nid, ctid, 4*time.Second, "alice snapshot has charlie's admin-owned tunnel", func(st NetworkStatus, tt protocol.Tunnel) bool {
+		return tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == charlieID && st.TunnelOwnerRole(tt) == protocol.RoleAdmin
+	})
 	if _, err := alice.mgr.LockTunnel(ctx, c.nid, ctid); ErrorCode(err) != protocol.CodeForbidden {
 		t.Fatalf("admin locking other admin tunnel: code=%s, want FORBIDDEN", ErrorCode(err))
 	}
@@ -176,6 +188,9 @@ func TestInviteAndRoleLifecycle(t *testing.T) {
 	}
 
 	// 管理员把 Bob(访客→玩家)；Bob 获得玩家能力，实时更新。
+	waitForMemberInSnapshot(t, alice.mgr, c.nid, bobID, 4*time.Second, "alice sees bob as guest before promoting", func(_ NetworkStatus, m protocol.Member) bool {
+		return m.Role == protocol.RoleGuest
+	})
 	if _, err := alice.mgr.SetMemberRole(ctx, c.nid, bobID, protocol.RolePlayer); err != nil {
 		t.Fatalf("admin promoting guest to player: %v", err)
 	}
@@ -227,6 +242,11 @@ func TestInviteAndRoleLifecycle(t *testing.T) {
 		return false
 	})
 	// 玩家无管理权限。
+	// 跨客户端同步：先等 Bob 自己的快照看到 Charlie 仍为管理员，后续越权请求才命中本地预检（FORBIDDEN）
+	// 而不是目标成员尚未出现在 Bob 快照中的 MEMBER_NOT_FOUND。
+	waitForMemberInSnapshot(t, bob.mgr, c.nid, charlieID, 4*time.Second, "bob sees charlie as admin before player-manages-admin checks", func(_ NetworkStatus, m protocol.Member) bool {
+		return m.Role == protocol.RoleAdmin
+	})
 	if _, err := bob.mgr.SetMemberRole(ctx, c.nid, charlieID, protocol.RoleGuest); ErrorCode(err) != protocol.CodeForbidden {
 		t.Fatalf("player SetMemberRole: code=%s, want FORBIDDEN", ErrorCode(err))
 	}

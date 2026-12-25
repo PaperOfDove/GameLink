@@ -16,9 +16,9 @@ import (
 )
 
 func TestCLIUsageVersionHelp(t *testing.T) {
-	const wantVersionOutput = "gamelink-server 0.2.1 (protocol v2)\n"
-	if version != "0.2.1" || defaultVersion != "0.2.1" {
-		t.Fatalf("server version = %q (default %q), want 0.2.1", version, defaultVersion)
+	const wantVersionOutput = "gamelink-server 0.2.2 (protocol v2)\n"
+	if version != "0.2.2" || defaultVersion != "0.2.2" {
+		t.Fatalf("server version = %q (default %q), want 0.2.2", version, defaultVersion)
 	}
 	var out, errOut bytes.Buffer
 	if code := run([]string{"version"}, &out, &errOut); code != 0 {

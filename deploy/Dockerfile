@@ -24,7 +24,7 @@
 # 构建（在仓库根目录）：
 #   docker build -f deploy/Dockerfile -t gamelink-server:local .
 # 或在 deploy/ 目录：docker compose build
-# 版本默认 0.2.1，可用 --build-arg VERSION=... 覆盖（经 -ldflags -X main.version 注入）。
+# 版本默认 0.2.2（测试稳定性补丁，协议与功能不变），可用 --build-arg VERSION=... 覆盖（经 -ldflags -X main.version 注入）。
 
 # ---------- 构建阶段 ----------
 FROM golang:1.27.5-alpine AS build
@@ -39,7 +39,7 @@ COPY pkg ./pkg
 COPY server ./server
 COPY cmd/gamelink-server ./cmd/gamelink-server
 
-ARG VERSION=0.2.1
+ARG VERSION=0.2.2
 # 纯 Go 静态二进制（CGO_ENABLED=0）；-trimpath 去除本机路径；-s -w 去除符号表以缩小镜像。
 ENV CGO_ENABLED=0 GOOS=linux
 RUN go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/gamelink-server ./cmd/gamelink-server

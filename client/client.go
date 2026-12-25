@@ -1,4 +1,4 @@
-// Package client 是 Game Link（鸽链）v0.2.1（gamelink/2）客户端核心：被 cmd/gamelink-client
+// Package client 是 Game Link（鸽链）v0.2.2（gamelink/2）客户端核心：被 cmd/gamelink-client
 // （无 GUI 的测试/命令行入口）与 Windows 图形客户端共同调用。
 //
 // 职责范围（对应 docs/protocol.md §5.9 与 §9.3）：
@@ -30,8 +30,8 @@ import (
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.1 发布约定一致：CLI/客户端核心 2.0.1；协议仍为 gamelink/2）。
-const ClientVersion = "2.0.1"
+// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.2 发布约定一致：CLI/客户端核心 2.0.2；协议仍为 gamelink/2）。
+const ClientVersion = "2.0.2"
 
 // 邀请码有效期预设（秒；与 protocol.InviteTTL*Seconds 相同）。
 // 房主/管理员可选 1 日/3 日/7 日/长期有效（0）；玩家固定 10 分钟（600 秒），不可自选。
