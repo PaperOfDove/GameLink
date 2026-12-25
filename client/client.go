@@ -1,4 +1,4 @@
-// Package client 是 Game Link（鸽链）v0.2.2（gamelink/2）客户端核心：被 cmd/gamelink-client
+// Package client 是 Game Link（鸽链）v0.2.3（gamelink/2）客户端核心：被 cmd/gamelink-client
 // （无 GUI 的测试/命令行入口）与 Windows 图形客户端共同调用。
 //
 // 职责范围（对应 docs/protocol.md §5.9 与 §9.3）：
@@ -30,8 +30,8 @@ import (
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.2 发布约定一致：CLI/客户端核心 2.0.2；协议仍为 gamelink/2）。
-const ClientVersion = "2.0.2"
+// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.3 发布约定一致：CLI/客户端核心 2.0.3；协议仍为 gamelink/2）。
+const ClientVersion = "2.0.3"
 
 // 邀请码有效期预设（秒；与 protocol.InviteTTL*Seconds 相同）。
 // 房主/管理员可选 1 日/3 日/7 日/长期有效（0）；玩家固定 10 分钟（600 秒），不可自选。
@@ -361,8 +361,9 @@ type Options struct {
 	// 普通单实例客户端保持默认 0 即可（其多个网络在同实例内自动分配唯一 127.77.x.y）。
 	LoopbackBase int
 
-	// testHooks 仅包内测试使用（未导出）：在真实 server 集成测试中确定性地门闩/延迟 INVITE_LIST 响应，
-	// 以复现同步时序并验证“不应用过期响应”的事件代次保护；生产路径恒为 nil，无任何行为影响。
+	// testHooks 仅包内测试使用（未导出）：在真实 server 集成测试中确定性地门闩/延迟 INVITE_LIST 响应
+	// （LN-002 事件代次保护），或在成员认证成功后、认证快照应用前停住/观测所有者侧首个网络视图的登记窗口
+	// （LN-R022-01 回归）。生产路径恒为 nil，无任何行为影响。
 	testHooks *testHooks
 }
 
@@ -371,6 +372,13 @@ type testHooks struct {
 	// beforeInviteListResponse 在收到成功的 INVITE_LIST 响应之后、应用/校验事件代次之前调用；
 	// 返回非 nil 错误时放弃本次响应（并参与同步失败/重试路径）。
 	beforeInviteListResponse func(ctx context.Context, networkID protocol.NetworkID) error
+	// beforeRelaySync 在成员连接认证成功、setConnected 之后、applySnapshot（进而 syncNetwork 登记
+	// relayConn.nets/own）之前调用；用于确定性复现“服务端已广播隧道 online 并转发请求，而所有者客户端
+	// 尚未完成首个网络视图登记”的重连窗口。生产路径恒为 nil。
+	beforeRelaySync func(networkID protocol.NetworkID)
+	// onOwnerDatagramAwaitingSync 在所有者侧 relayConn 收到 DATAGRAM 时网络视图尚未登记、进入短暂等待时调用；
+	// 用于确定性验证该窗口内的数据报被保留而不是丢弃。生产路径恒为 nil。
+	onOwnerDatagramAwaitingSync func(networkID protocol.NetworkID, serviceID protocol.ServiceID)
 }
 
 func (o Options) withDefaults() Options {

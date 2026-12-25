@@ -1,6 +1,6 @@
 # Game Link（鸽链）v0.1.0 服务端 Linux 实机测试任务书
 
-> **历史文档（v0.1.0 任务书）**：本文件是 v0.1.0 的 Linux 实机测试任务书，仅作历史记录保留；其中的 Docker 默认 `443/udp` 流程、`cap_add: [NET_BIND_SERVICE]` 步骤、归档哈希、源码/版本引用与验收项均为 v0.1.0 当时的要求，**不适用于 v0.1.1，更不适用于 v0.2.2**。v0.1.0 实机测试暴露的 D1–D4 已在 v0.1.1 修复；v0.1.1 的复测任务书作为历史保留于 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)；**当前 v0.2.2 复测请使用 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)**（Docker 默认仍 `8443/udp`、systemd 默认 `443/udp`，归档校验以交付的 `SHA256SUMS` 为准；另含多轮 `-race` 与 v0.2.0→v0.2.2 保数据升级 B4/C-upgrade）。v0.1.0 发布与验收历史见 [`release-v0.1.0.md`](release-v0.1.0.md) 与 [`final-acceptance.md`](final-acceptance.md)。
+> **历史文档（v0.1.0 任务书；v0.2.2 时更新链接，v0.2.3 再更新）**：本文件是 v0.1.0 的 Linux 实机测试任务书，仅作历史记录保留；其中的 Docker 默认 `443/udp` 流程、`cap_add: [NET_BIND_SERVICE]` 步骤、归档哈希、源码/版本引用与验收项均为 v0.1.0 当时的要求，**不适用于 v0.1.1，更不适用于 v0.2.3**。v0.1.0 实机测试暴露的 D1–D4 已在 v0.1.1 修复；v0.1.1 的复测任务书作为历史保留于 [`server-retest-v0.1.1.md`](server-retest-v0.1.1.md)；**当前 v0.2.3 复测请使用 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)**（Docker 默认仍 `8443/udp`、systemd 默认 `443/udp`，归档校验以交付的 `SHA256SUMS` 为准；另含连续多轮完整 `-race`、多所有者 UDP/owner-ready 定向压力与 v0.2.0→v0.2.3 保数据升级 B4/C-upgrade）。v0.1.0 发布与验收历史见 [`release-v0.1.0.md`](release-v0.1.0.md) 与 [`final-acceptance.md`](final-acceptance.md)。
 
 > **交付对象**：能够登录/操作 Linux 测试机的测试 Agent 或工程师  
 > **被测版本**：Game Link（鸽链）`v0.1.0`（协议 `gamelink/1`）  

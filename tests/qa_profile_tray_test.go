@@ -96,7 +96,7 @@ func TestQA07_NicknameRules(t *testing.T) {
 // 成员/邀请者/隧道所有者展示规则所需数据正确。
 func TestQA07_NicknameSyncAndDisplay(t *testing.T) {
 	c := newQACluster(t, "QA 昵称网络")
-	ctx := qaCtx(t, 12*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	// 初始：无昵称；设备名为注入的只读设备名。
 	if c.host.mgr.Nickname() != "" {
@@ -342,7 +342,7 @@ func TestQA07_NicknameSyncAndDisplay(t *testing.T) {
 		t.Fatalf("player tunnel owner display (empty nickname) = %q/%q", dp, ds)
 	}
 	// 踢出管理员：其邀请记录（仍对房主可见）的 InviterProfile 变为不存在。
-	if _, err := c.host.mgr.KickMember(ctx, c.nid, adminMID); err != nil {
+	if _, err := c.host.mgr.KickMember(qaOpCtx(t), c.nid, adminMID); err != nil {
 		t.Fatalf("host kick admin: %v", err)
 	}
 	qaWaitFor(t, 5*time.Second, "admin removed from snapshot", func() bool {
@@ -513,7 +513,7 @@ func TestQA07_DeviceNameFallbackAndPersistence(t *testing.T) {
 // 锁/配额不绕过、逐项结果与 EventTray）以及 Manager.Close 的真退出/幂等/并发/只读查询与释放语义。
 func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	c := newQACluster(t, "QA 托盘网络")
-	ctx := qaCtx(t, 15*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	// 房主两条隧道（不同回显后端）。
 	e1, e2 := startQATCPEcho(t, "H1"), startQATCPEcho(t, "H2")
@@ -542,7 +542,7 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	if !info.CanToggle || !info.WillDisable || info.Action != "disable" || info.Label != "关闭所有隧道" || info.OwnTunnelCount != 3 || info.EnabledCount != 3 || info.EligibleCount != 0 {
 		t.Fatalf("host tray state before disable wrong: %+v", info)
 	}
-	res, err := c.host.mgr.ToggleAllTunnels(ctx)
+	res, err := c.host.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("host ToggleAllTunnels(disable): %v", err)
 	}
@@ -577,7 +577,7 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	tcpExpectNoListener(t, loopbackAddr(t, guest.mgr, c.nid, x2), 4*time.Second)
 
 	// ---- 全部关闭 → 逐项按权限开启（全部有资格 → 3 条 ok）；事件恢复“关闭所有隧道” ----
-	res, err = c.host.mgr.ToggleAllTunnels(ctx)
+	res, err = c.host.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("host ToggleAllTunnels(enable): %v", err)
 	}
@@ -605,7 +605,7 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	a1 := mustCreateTunnel(t, admin.mgr, c.nid, client.TunnelInput{Name: "admin-1", Protocol: "tcp", LocalPort: a1Echo.port, ExternalPort: ax1})
 	a2 := mustCreateTunnel(t, admin.mgr, c.nid, client.TunnelInput{Name: "admin-2", Protocol: "tcp", LocalPort: a2Echo.port, ExternalPort: ax2})
 	// 房主锁管理员的一条隧道（host 级）。
-	if _, err := c.host.mgr.LockTunnel(ctx, c.nid, a2); err != nil {
+	if _, err := c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, a2); err != nil {
 		t.Fatalf("host LockTunnel(admin a2): %v", err)
 	}
 	qaWaitTunnel(t, admin.mgr, c.nid, a2, 6*time.Second, "admin sees own tunnel host-locked", func(tt protocol.Tunnel) bool {
@@ -617,7 +617,7 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	}
 	ach := admin.mgr.Subscribe()
 	defer admin.mgr.Unsubscribe(ach)
-	ares, err := admin.mgr.ToggleAllTunnels(ctx)
+	ares, err := admin.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("admin ToggleAllTunnels(disable): %v", err)
 	}
@@ -631,7 +631,7 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	if after := admin.mgr.TunnelSwitchState(); !after.CanToggle || after.WillDisable || after.EligibleCount != 1 || after.EnabledCount != 0 || after.Label != "开启所有隧道" {
 		t.Fatalf("admin tray state before enable wrong: %+v", after)
 	}
-	ares, err = admin.mgr.ToggleAllTunnels(ctx)
+	ares, err = admin.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("admin ToggleAllTunnels(enable): %v", err)
 	}
@@ -649,7 +649,10 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 		t.Fatalf("admin a2 enable must be skipped TUNNEL_LOCKED (no bypass): %+v", it)
 	}
 	qaWaitTunnelOnline(t, admin.mgr, c.nid, a1, 6*time.Second)
-	time.Sleep(200 * time.Millisecond)
+	// 事件驱动屏障：管理员自己看到 a1 在线后，再让访客经 a1 完成真实 TCP 回显，然后断言被锁的 a2 仍为
+	// 未启用/离线/带锁状态（不再用固定 200ms sleep 观察；若托盘绕过锁，a2 会与 a1 一同恢复并在该屏障中暴露）。
+	qaWaitTunnelOnline(t, guest.mgr, c.nid, a1, 6*time.Second)
+	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, ax1), "A1", []byte("a1-online-a2-stays-locked"))
 	if tt := mustTunnel(t, qaStatus(t, admin.mgr, c.nid), a2); tt.Enabled || tt.Online || tt.Lock == nil {
 		t.Fatalf("locked a2 was bypassed by tray: %+v", tt)
 	}
@@ -657,11 +660,11 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 		return ev.Type == client.EventTray && ev.Tray != nil && ev.Tray.WillDisable && ev.Tray.EnabledCount == 1
 	})
 	// 房主再锁定 a1：管理员两条均被锁且停用 → 无可启用者，菜单置灰，Toggle 为 no-op。
-	if _, err := c.host.mgr.LockTunnel(ctx, c.nid, a1); err != nil {
+	if _, err := c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, a1); err != nil {
 		t.Fatalf("host LockTunnel(a1): %v", err)
 	}
 	qaWaitTunnel(t, admin.mgr, c.nid, a1, 6*time.Second, "a1 locked offline", func(tt protocol.Tunnel) bool { return tt.Lock != nil && !tt.Online && tt.Enabled })
-	ares, err = admin.mgr.ToggleAllTunnels(ctx) // 当前 a1 仍 enabled=true → disable 它
+	ares, err = admin.mgr.ToggleAllTunnels(qaOpCtx(t)) // 当前 a1 仍 enabled=true → disable 它
 	if err != nil {
 		t.Fatalf("admin ToggleAllTunnels(disable a1): %v", err)
 	}
@@ -671,7 +674,7 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	if gray := admin.mgr.TunnelSwitchState(); gray.CanToggle || gray.WillDisable || gray.Action != "none" || gray.EligibleCount != 0 || gray.Label != "" {
 		t.Fatalf("admin tray should be grayed when only locked+disabled tunnels remain: %+v", gray)
 	}
-	noop, err := admin.mgr.ToggleAllTunnels(ctx)
+	noop, err := admin.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("admin ToggleAllTunnels(noop): %v", err)
 	}
@@ -721,11 +724,11 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	// 业务方法返回 CLOSED。
 	err = guest.mgr.StartNetwork(c.nid)
 	qaExpectErrCode(t, err, client.ErrCodeClosed)
-	_, err = guest.mgr.GenerateInvite(ctx, c.nid, client.TTLPlayerSeconds)
+	_, err = guest.mgr.GenerateInvite(qaOpCtx(t), c.nid, client.TTLPlayerSeconds)
 	qaExpectErrCode(t, err, client.ErrCodeClosed)
-	_, err = guest.mgr.ToggleAllTunnels(ctx)
+	_, err = guest.mgr.ToggleAllTunnels(qaOpCtx(t))
 	qaExpectErrCode(t, err, client.ErrCodeClosed)
-	_, err = guest.mgr.CreateTunnel(ctx, c.nid, client.TunnelInput{Name: "x", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
+	_, err = guest.mgr.CreateTunnel(qaOpCtx(t), c.nid, client.TunnelInput{Name: "x", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
 	qaExpectErrCode(t, err, client.ErrCodeClosed)
 	// 访客关闭后其回环监听关闭；远端成员记录保留（离线），房主隧道仍在线。
 	tcpExpectNoListener(t, guestAddr1, 4*time.Second)

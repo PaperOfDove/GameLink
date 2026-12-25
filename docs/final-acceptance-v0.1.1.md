@@ -1,6 +1,6 @@
 # Game Link（鸽链）v0.1.1 最终集成验收报告
 
-> **历史文档（v0.1.1 最终验收）**：本报告仅记录 v0.1.1 的验收结果，不适用于 v0.2.2。v0.2.2 的发布说明、升级与验证边界见 [`release-v0.2.2.md`](release-v0.2.2.md)、[`release.md`](release.md)，独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §10，Linux 多轮 `-race` 与兼容升级复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)。v0.2.0/v0.2.1 对应文档为历史归档。
+> **历史文档（v0.1.1 最终验收；v0.2.2 时更新链接，v0.2.3 再更新）**：本报告仅记录 v0.1.1 的验收结果，不适用于 v0.2.3。v0.2.3 的发布说明、升级与验证边界见 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release.md`](release.md)，独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §11，Linux 多轮 `-race`、Docker/systemd 实机与兼容升级复测任务书见 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)。v0.2.2/v0.2.1/v0.2.0 对应文档为历史归档（[`final-acceptance-v0.2.2.md`](final-acceptance-v0.2.2.md)、[`final-acceptance-v0.2.1.md`](final-acceptance-v0.2.1.md)、[`final-acceptance-v0.2.0.md`](final-acceptance-v0.2.0.md)）。
 >
 > **当时版本：v0.1.1（发布候选）**　**验收日期：2026-12-23（Asia/Shanghai）**　**任务：`t7 [release-integrate]`**（Timeline `tree-cf0e116a19f0d05a`）　**执行：`architect`（集成架构师）**
 >

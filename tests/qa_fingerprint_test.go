@@ -264,7 +264,7 @@ func TestQA03_FingerprintBindingServer(t *testing.T) {
 // 旧服务端记录离线留待房主踢出、换新指纹后重新加入、旧指纹拉黑。
 func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 	c := newQACluster(t, "QA 指纹客户端")
-	ctx := qaCtx(t, 15*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 	fpA := newQAFP("qa/fp", "guest-device-A")
 	guest, gst := c.join(t, "GuestFPPC", fpA)
 	oldMID := gst.MyMemberID
@@ -289,7 +289,7 @@ func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 	// 同网络同指纹（另一客户端实例，新邀请码）→ FINGERPRINT_IN_USE，且不创建本地档案。
 	invDup := c.hostInvite(86400)
 	dup := newQAClient(t, c.env, newQAFP("qa/fp", "guest-device-A"), "DupFPPC")
-	_, err = dup.mgr.ImportInvite(ctx, invDup.Code, client.ImportOptions{})
+	_, err = dup.mgr.ImportInvite(qaOpCtx(t), invDup.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeFingerprintInUse)
 	if sts := dup.mgr.Statuses(); len(sts) != 0 {
 		t.Fatalf("failed duplicate-fingerprint import created local profile: %+v", sts)
@@ -329,7 +329,7 @@ func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 	}
 
 	// ---- 仅从第一网络踢出：guest 第一网络终态 KICKED 且本地身份作废；第二网络不受影响 ----
-	if _, err := c.host.mgr.KickMember(ctx, c.nid, oldMID); err != nil {
+	if _, err := c.host.mgr.KickMember(qaOpCtx(t), c.nid, oldMID); err != nil {
 		t.Fatalf("host KickMember(guest in net1): %v", err)
 	}
 	qaWaitStatus(t, guest.mgr, c.nid, 6*time.Second, "kicked guest terminal", func(s client.NetworkStatus) bool {
@@ -345,7 +345,7 @@ func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 	// 被踢指纹在第一网络用新邀请码加入 → DEVICE_BANNED（另一客户端实例同指纹）。
 	invNew := c.hostInvite(86400)
 	rejoin := newQAClient(t, c.env, newQAFP("qa/fp", "guest-device-A"), "RejoinFPPC")
-	_, err = rejoin.mgr.ImportInvite(ctx, invNew.Code, client.ImportOptions{})
+	_, err = rejoin.mgr.ImportInvite(qaOpCtx(t), invNew.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeDeviceBanned)
 	// 不同指纹用新邀请码可加入第一网络。
 	fpD := newQAFP("qa/fp", "guest-device-D")
@@ -390,7 +390,7 @@ func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 	}
 	err = guest.mgr.StartNetwork(nid2)
 	qaExpectErrCode(t, err, client.ErrCodeNeedsInvite)
-	err = guest.mgr.ConnectNetwork(ctx, nid2)
+	err = guest.mgr.ConnectNetwork(qaOpCtx(t), nid2)
 	qaExpectErrCode(t, err, client.ErrCodeNeedsInvite)
 	// 本地配置已清除旧成员 ID 与旧指纹哈希。
 	cfgChanged, _ := os.ReadFile(filepath.Join(guest.dir, "config.json"))
@@ -407,7 +407,7 @@ func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 		return ok && !m.Online
 	})
 	// 房主踢出旧记录 → 旧指纹进入永久拉黑集合（不是新指纹）。
-	if _, err := c.host.mgr.KickMember(ctx, nid2, mid2); err != nil {
+	if _, err := c.host.mgr.KickMember(qaOpCtx(t), nid2, mid2); err != nil {
 		t.Fatalf("host kick old fingerprint record: %v", err)
 	}
 	qaWaitFor(t, 5*time.Second, "old member removed after kick", func() bool {
@@ -423,7 +423,7 @@ func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 	}
 	// 旧指纹（被踢者）用同一新邀请码从另一客户端加入 → DEVICE_BANNED。
 	oldfpAgain := newQAClient(t, c.env, newQAFP("qa/fp", "guest-device-A"), "OldFPAgainPC")
-	_, err = oldfpAgain.mgr.ImportInvite(ctx, invN2.Code, client.ImportOptions{})
+	_, err = oldfpAgain.mgr.ImportInvite(qaOpCtx(t), invN2.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeDeviceBanned)
 	// 被拉黑旧指纹不会让新指纹受影响：host 快照里新成员在线。
 	qaWaitFor(t, 5*time.Second, "host sees rejoined member online", func() bool {

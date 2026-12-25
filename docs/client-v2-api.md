@@ -1,8 +1,8 @@
-# Game Link v0.2.2 客户端核心（`client` 包）稳定 API 契约
+# Game Link v0.2.3 客户端核心（`client` 包）稳定 API 契约
 
 > 面向 gui-dev（桌面 v0.2）与 cmd/gamelink-client。**实现以 `client/` 代码与本文件为准**；协议语义见 `docs/protocol.md`（gamelink/2）。
-> 版本：`client.ClientVersion = "2.0.2"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.2，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.2"`、`protocol=2`，协议仍为 `gamelink/2`）。
-> v0.2.2 是测试稳定性补丁（v0.2.1 的 API/协议不变，无破坏性变更）：**除版本字符串外不改产品运行逻辑**；本轮客户端只改 `client/`、`cmd/gamelink-client/` 与本文件（修复 LN-R021-01 测试同步、审计同类测试同步假设、版本升 2.0.2）；未改 `server/`、`desktop/`、`tests/`、`pkg/`、`go.mod`/`go.sum`。LN-R021-01 详见 §17；v0.2.1 的 LN-002 说明保留于 §16。
+> 版本：`client.ClientVersion = "2.0.3"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.3，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.3"`、`protocol=2`，协议仍为 `gamelink/2`）。
+> v0.2.3 是面向 LN-R022-01 的客户端稳定性补丁（协议 `gamelink/2`、公开 API 签名、配置/状态格式与角色/权限/中继语义均不变）：修复所有者客户端在重连认证窗口内提前到达的 DATAGRAM/入站 TCP 流被误丢弃/重置的真实运行时竞态（`client/relay_session.go`，详见 §18），并按公开快照强化多所有者 UDP/重启回显测试的同步点与失败诊断；同时同步版本元数据为 Client/CLI 2.0.3 与包/CLI 文案 v0.2.3。本轮客户端范围仅 `client/`、`cmd/gamelink-client/` 与本文件；LN-R021-01（§17）、LN-002（§16）及更早修复全部继承。
 
 ## 1. 入口与生命周期
 
@@ -334,6 +334,7 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
   - `lifecycle_restart_test.go`：Stop/Close/RemoveNetwork 本地语义 vs 显式 `NETWORK_DELETE`、在线/离线成员删除终态与持久化、服务端重启恢复（角色/邀请/隧道/锁/中继）、成员/房主客户端重启恢复、state_file v2。
 - CLI 测试（`cmd/gamelink-client/main_test.go`）：帮助/版本/用法（版本断言已更新为 2.0.2）、昵称/资料/空状态/GLI1 拒绝、真实 server v2 的完整房主 CLI 端到端（add→trust→nickname→create→status --connect→invite new/show/list→tunnel create/check-port/list/toggle×2→member list→delete→空列表）；v0.2.1 新增 `TestCLIEndToEndMemberInviteListAfterRoleChange`：真实 server v2 + 两个独立数据目录，全程为独立的一次性 CLI 调用（每次都是新 Manager→`ensureOnline`→`WaitReady`→读取/打印）：房主建网/发码 → 成员导入（访客）→ `invite list --json` 输出 `[]` → 房主提升管理员 → `invite new` 7d 码 A 再替换为 1d 码 B → 连续 6 次独立进程 `invite list --json` 均立即得到 A(replaced)+B(active)（原始 JSON 无 `code`/`key`/`key_hash` 字段；修复前复测报告环境为 `[]`）→ `invite show --json` 立即返回 B → 房主降为玩家（B→invalid/role_changed）→ 连续 8 次独立进程 `invite list --json` 均得到自己的全部历史 A(replaced)+B(invalid/role_changed) → 玩家 7d 被拒 `INVITE_TTL_INVALID`、600 生成新码 C → 连续 4 次列表为 A+B+C → `invite show` 返回 C → 房主 `invite list --json` 看到全部 4 条（自己的 active + 成员 A/B/C）。测试夹具放宽测试服务端按 IP 加入/连接速率窗口以承载短时间多次一次性重连，产品默认限流不变。
 - 验收命令（v0.2.2）：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1` 与 `-count=3`；`pwsh -NoProfile -File scripts/go.ps1 test ./client/ -run 'TestServerRestartAndClientRestartRecovery' -count=100`；审计涉及的同类用例多轮（见 §17）；`build ./client/... ./cmd/gamelink-client/...`、`vet ./client/... ./cmd/gamelink-client/...`、`gofmt -l client cmd/gamelink-client` 为空；Linux 交叉构建与测试编译通过。本机 Windows 无 gcc 未执行 `-race`，真实 `-race` 由外部 Linux 复测阶段确认（命令建议见 §17）。CLI/客户端核心版本 **2.0.2**（协议仍 `gamelink/2`）。
+> 注：以上 §14–§17 中出现的 2.0.1/2.0.2 为对应历史版本的证据原文；当前 v0.2.3 的版本与验收命令见 §18。
 
 ## 16. v0.2.1 补丁说明（LN-002：成员初始可见邀请列表同步时序）
 
@@ -379,3 +380,70 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
   for i in 1 2 3; do CGO_ENABLED=1 go test -race -count=1 -timeout 30m ./... || break; done
   ```
   预期：targeted `-race -count=100` 无 `TUNNEL_NOT_FOUND`/`MEMBER_NOT_FOUND` 类本地预检失败，同类用例 `-race -count=10` 通过，完整套件 3 轮均 `ok` 且无 DATA RACE。若仍出现失败，请保留 `-v` 输出与失败行的 `snapshot/found/ownerRole/myRole/rev`（helper 超时信息）以区分事件未到达与权限/语义错误。`-race` 完整套件耗时明显高于普通模式，测试内的 3–5 秒同步超时在正常 Linux 机器上应足够；若复测环境极慢且超时集中在 helper，应先评估机器负载而不是放宽同步条件。
+
+## 18. v0.2.3 稳定性补丁（LN-R022-01：多所有者 UDP 重连恢复、所有者认证窗口与测试同步）
+
+### 18.1 缺陷现象与本地复现边界
+
+- **外部 Linux 复测 LN-R022-01**：v0.2.2 完整 `CGO_ENABLED=1 go test -race -count=1 ./...` 5 轮中第 4 轮，`client` 包 `TestMultiOwnerTCPAndUDP (6.35s)` 失败于 `client/relay_integration_test.go:216: udp echo via 127.77.31.1:46714 timed out (payload 19 bytes)`（Bob 关闭→重开→`waitOnline(bob.mgr)`→Charlie 看到 BobTCP online→BobTCP 回显成功后，立即向 Charlie 的 BobUDP 回显地址发单包 `bob-udp-back-online`，6s 重试耗尽）；同轮 0 DATA RACE，其余 4 轮与定向 `-race -count=10`、普通 `-count=10` 通过。
+- **本地未能复现该 6.35s 超时**：Windows 普通构建下 `TestMultiOwnerTCPAndUDP -count=200` 200/200、回归与重启两用例各 100 轮、`client` 全包 `-count=5 -shuffle=on` 全过；Linux `-race` 下（见 §18.6）目标/同类测试、`client` 全包乱序、多包并发累计超过 300 轮全部 PASS、0 DATA RACE，其中多轮因调度出现 0.57–0.86s 慢轮但均在重试预算内恢复。因此**本报告不把外部 6.35s 超时唯一归因于某个已被复现证实的运行时缺陷**；下表区分“已确定性复现并修复的真实竞态”与“测试同步弱点/诊断缺口”。
+
+### 18.2 审计发现（跨端时序）
+
+1. **真实客户端运行时竞态——所有者侧“认证快照应用前”的提前交付被丢弃（已确定性复现并修复）**：
+   - 服务端（server-dev 独立审计确认，见 `server/udp_lifecycle_test.go`）：`handleMemberResume` 持 `s.mu` 时回收旧连接全部 route/流、把 `rec.conn` 绑定到新连接，并在解锁前向包括该新连接在内的所有绑定会话广播 `online=true`；随后才 `sendOK`。因此 Charlie 可能早于 Bob 客户端处理完认证响应就看到 Bob 的隧道 online 并立即发送 DATAGRAM；服务端会把它转发到 Bob 的新 QUIC 连接，quic-go 在 Bob 应用层 `ReceiveDatagram` 前最多缓存 128 个数据报。入站 TCP 中继流同理可在 Bob 认证响应处理完成前到达。
+   - 旧客户端：`newRelayConn` 在 `memberConnectAndServe` 中一创建就启动 `receiveDatagrams`/`acceptInboundStreams`，但 `relayConn.nets`（含 `own` 本地登记）要等 `serveMemberConn` 应用认证快照 `applySnapshot→syncNetwork` 才建立；旧 `handleDatagram` 在 `rn==nil` 时直接 `return`（丢包），旧 `handleOwnerTCPStream` 在 `rn==nil` 时以 `RelayErrServiceNotFound` 重置流。**这是真实产品竞态**：请求者/游戏在所有者重连瞬间发出的首个 UDP 数据报或首次 TCP 建连会无谓失败（协议不重传 DATAGRAM，游戏侧仅看到一次丢包/断连）。它并不等同于外部 6.35s 超时（该测试在 Bob `waitOnline` 后才发 UDP，此时 Bob 已应用快照），但属于同一“重连恢复窗口”审计范围且已被确定性回归覆盖。
+   - 确定性证据（Linux `-race`）：新增 `TestOwnerRelayDeliversDuringAuthSnapshotWindow` 在保留新测试/新钩子、仅把 `client/relay_session.go` 换回旧运行时时 **FAIL**（`relay_owner_ready_test.go:154: early owner-side UDP datagram never reached the waiting relay path while snapshot sync was held`，4.19s）；应用新运行时后 `-race -count=100` 100/100 PASS。
+2. **测试同步弱点与诊断缺口（已按公开 API 强化，不以加大超时或 sleep 掩盖）**：
+   - 旧 `TestMultiOwnerTCPAndUDP` 在 Bob 重开/房主重开后只 `waitOnline(重开者)` + `waitTunnel(charlie, 仅 BobTCP/HostTCP online)` 就依次做 TCP、UDP 回显；没有独立确认同一所有者另一协议隧道（BobUDP/HostUDP）也在请求者公开快照中 online，没有检查 `Status.ListenErrors`（回环监听绑定失败由 `sweepLoop` 周期重试，期间 public `Status` 已显示隧道 online），失败信息也不含状态/尝试次数。
+   - `Manager.Status` 的快照在 `session.applySnapshot→onSnapshotApplied` 中先更新并广播，随后才调用 `relay.syncNetwork` 完成监听/映射对账；因此 `waitTunnel` 看到 online 的瞬间，请求者侧回环监听可能尚未绑定。`tcpEchoThrough` 通过 5s 拨号重试吸收该窗口；旧 `udpEchoThrough` 的首包若落在该窗口会被内核拒绝并需等下一次 360ms 重试（本地观测到的 0.57–0.86s 慢轮属于此类调度/对账窗口）。同所有者的 TCP 与 UDP 隧道来自同一快照、同时 online，所以**单独补等 BobUDP online 本身并不能解释/消除持续 6s 的超时**；但强化后的同步点可确保两条隧道都已可见且监听无遗留错误后才开始回显，并把任何再次失败定位到具体状态。
+   - 同类审计：`client/` 中实际做 UDP 中继回显的测试只有 `relay_integration_test.go` 与 `lifecycle_restart_test.go`，二者在 Bob 重连/服务端重启/房主重开后的 UDP 回显点均已补强；`tunnels_test.go`、`tray_test.go` 只做 UDP 隧道的创建/预检/启停/锁定/配额状态断言（不发送 UDP 中继数据），`unit_test.go`/`smoke_test.go`/`profile_fingerprint_test.go`/`roles_invites_test.go` 不涉及 UDP 数据面回显，无同类“只等单条隧道就断言 UDP”假设。新增的 owner-ready 回归另用确定性钩子，不依赖固定 sleep。
+3. **服务端审计（server-dev t2，结论引用）**：UDP route 四份索引只在 `s.mu` 下变更、`removeRouteLocked` 幂等；`handleMemberResume` 先回收旧连接路由再绑定新连接；`cleanupConn` 先回收且仅当 `rec.conn==c` 才标离线；`rt.owner != 当前 owner` 惰性重建；新 `route_id` 在所有者连接内唯一；回程按 `route_id` 查表改回 `requesterFlowID`；服务端/旧连接/并发重连压测未发现导致 >6s 或永久丢回显的服务端缺陷。**服务端未改产品代码**（仅新增审计测试；server/ 与版本升 0.2.3 由 server-dev 负责）。
+
+### 18.3 客户端运行时修复（`client/relay_session.go`）
+
+- `relayConn` 新增 `syncCh`（受 `r.mu` 保护）与 `relayOwnerSyncWait = 2s` 兜底上限：`syncNetwork` 在 desired/own/监听对账整体生效后调用 `signalSyncedLocked()`（关闭并替换通道）；`dropNetwork` 也唤醒等待者。
+- `handleDatagram`：当 `rn==nil` 且该网络未被 `dropNetwork` 显式移除时，不再立即丢包，而是在 `syncCh`/`stopCh`/上限之间等待网络视图登记，然后重新按“自有隧道→所有者入站”或“请求者回程 flow”处理；等待后以实际处理时刻更新 `now`（flow lastActivity/重组超时）。所有其他丢弃条件（非法报文、过大、已移除网络、非自有且无匹配 flow、监听已关闭、重组未完成等）保持原语义。
+- `handleOwnerTCPStream`：读完 `STREAM_HELLO` 后若 `rn==nil` 且未显式移除，同样等待 `syncCh` 登记后再查 `rn.own`；`r.closed`/超时/已移除网络仍按原错误码重置（OwnerOffline/ServiceNotFound）。TCP 流处理在独立协程中等待，不阻塞其他流；UDP `receiveDatagrams` 为单协程，提前数据报等待期间后续数据报由 quic-go 接收队列（≤128）暂存，正常同步在毫秒级完成。
+- 显式移除保护：新增 `droppedNets`（仅 `dropNetwork` 标记、`syncNetwork` 清理）；已移除网络的迟到 DATAGRAM/流立即按原语义丢弃，不会因等待同步而阻塞同一连接上其他网络的交付；`close()` 关闭 `stopCh` 立即唤醒所有等待。
+- **不改协议、帧/数据报格式、公开 API 签名、配置/状态 schema、限速/配额/权限语义**；仅消除所有者侧认证快照登记前的错误丢弃/重置。正常热路径（`rn` 已登记）不分配定时器。
+
+### 18.4 测试修复、回归与诊断（客户端范围）
+
+- `client/testenv_test.go`：
+  - 新增 `waitTunnelsReady(t, m, nid, timeout, what, sids...) NetworkStatus`：轮询**公开** `Status(nid)`，要求网络 `online + connected + hasSnapshot`、`ListenErrors` 为空、全部指定隧道存在且 `Enabled && Online`；超时 `t.Fatalf` 输出 `state/connected/hasSnapshot/rev/listen_errors/relay_errors` 与逐隧道 `[found/enabled/online]`（`describeTunnelStatus`）。轮询间隔 10ms 仅为采样，无固定 sleep。
+  - 新增 `udpEchoThroughDiag`（`udpEchoThrough` 保持原签名与 **6s 上限、300ms 读超时、60ms 间隔**不变）：失败信息增加 `attempts` 与可选 `tunnelDiagnostics`（公开 `Status` 的监听错误/相关隧道状态），仅在失败时采样；不弱化成功断言。
+- `client/relay_integration_test.go`：保留全部原断言；在初始 UDP 矩阵前、Bob 离线期间 HostUDP 回显前、Bob 重开后（新增等待 Bob 自己的快照与 Charlie 的公开快照均同时 `BobTCP+BobUDP online` 且无 `ListenErrors`）、房主离线期间 BobUDP 回显前、房主重开后（`HostTCP+HostUDP online` 且无 `ListenErrors`）增加 `waitTunnelsReady`；关键 UDP 回显改用 `udpEchoThroughDiag` 输出尝试次数与 Charlie 状态诊断。
+- `client/lifecycle_restart_test.go`：服务端重启后 Charlie 回显前等待 `HostTCP+BobTCP+BobUDP online` 且无 `ListenErrors`；Bob 客户端重启后新增等待 Bob 自己与 Charlie 快照均同时 `BobTCP+BobUDP online` 且无 `ListenErrors`；房主重启后 Bob 等待 `HostTCP online` 且无 `ListenErrors`；UDP 回显改用诊断版本。原中继恢复/角色/邀请/锁/终态断言未变。
+- **新增确定性回归 `client/relay_owner_ready_test.go`**（`TestOwnerRelayDeliversDuringAuthSnapshotWindow`）：Bob（玩家）+ Charlie（访客）分别创建/访问 BobUDP 与 BobTCP 并先验证基线回显；Bob `Close` 后安装仅包内可见的 `testHooks`，重开时 `beforeRelaySync` 在 `setConnected` 之后、`applySnapshot` 之前停住 Bob；等 Charlie 公开快照看到 `BobUDP+BobTCP online`（服务端已绑定新连接）后，在 Bob 尚未登记 `rn` 时建立 Charlie→BobTCP 的 TCP 连接并写入、向 BobUDP 回环端口发送 UDP（在 Bob 窗口内小间隔重发直到 `onOwnerDatagramAwaitingSync` 证明首包已在“等待视图登记”路径而非被丢弃），随后放行快照应用，要求 TCP 与**未重发的 UDP 首包/在途包**均成功回显，且放行后 Bob 正常 `waitOnline`、后续常规回显仍成功。旧运行时在该步骤确定性失败（见 §18.2/§18.6）。
+- 仅包内测试钩子扩展（`client.Options.testHooks`，生产恒 `nil`）：`beforeRelaySync(networkID)`、`onOwnerDatagramAwaitingSync(networkID, serviceID)`；不导出、不改变任何生产路径（除上述运行时等待修复本身）。
+- 版本：`client.ClientVersion` 与 CLI/HELLO/`version`/`--json version`/`--help` 标题统一为 **2.0.3**；包注释/CLI 说明标题更新为 v0.2.3；`protocol=2`、`ALPN=gamelink/2`、`GLI2`、v2 配置/状态与全部公开 API 不变；`cmd/gamelink-client/main_test.go` 版本断言同步为 2.0.3。
+
+### 18.5 验证证据（本机 final 代码）
+
+- **Linux `-race`（WSL2 Ubuntu 24.04，真实 Linux 内核/Go race 检测器，Go 1.27.5 linux/amd64，gcc 13.3，20 vCPU；非高配空载云主机/公网）**，对象为包含本文改动与 server-dev 当前版本的同步快照：
+  - `go test -race ./client/ -run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=100 -v`：**100/100 PASS，0 FAIL，0 DATA RACE**，`ok ... 17.690s`。
+  - `go test -race ./client/ -run '^(TestMultiOwnerTCPAndUDP|TestServerRestartAndClientRestartRecovery|TestOwnerRelayDeliversDuringAuthSnapshotWindow)$' -count=50 -v`：三用例各 **50/50 PASS（共 150）**，0 FAIL，0 DATA RACE，`ok ... 40.257s`。
+  - `go test -race ./client/ -count=5 -shuffle=on -v`：**135 PASS / 0 FAIL / 0 DATA RACE**（`TestMultiOwnerTCPAndUDP` 5/5），`ok ... 29.649s`。
+  - `go test -race ./client/ ./cmd/gamelink-client/ ./pkg/... ./server/ -count=1 -v`：8 个包全部 `ok`（client、cmd/gamelink-client、pkg/config、pkg/invite、pkg/protocol、pkg/transport、pkg/zbase32、server），186 PASS / 0 FAIL / 0 DATA RACE；server 含 server-dev 新增 UDP 生命周期测试通过。
+  - **负向对照**：同一套新测试/钩子 + `git HEAD` 旧 `client/relay_session.go`（`/root/gl-neg`）运行 `go test -race ./client/ -run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=1 -v` → **FAIL**（4.19s，等待路径钩子未触发，首包被丢）；应用新运行时后 100/100 PASS。
+  - 额外探索性稳定性（在加入最终 `now` 取时刻/回归重发细节前，同一架构）：`client` 有序 `-race -count=1` 每进程循环 40 轮全过；`./... -race`（含 tests，跳过因并发发布中版本元数据暂不一致的 QA10 静态项）6 CPU 约束 10 轮、2 CPU 约束 8 轮全过；带诊断日志副本 40 轮 + `GOMAXPROCS=1`/单核 12 轮全过（0 DATA RACE、0 `drop`/SendDatagram FAIL 日志；其中诊断副本 6 轮为 0.61–0.86s 慢轮，另有 2 CPU 约束的 fullB 1 轮 0.57s；均为调度/对账慢轮，未出现持久丢包日志）。
+- **Windows amd64（工作区 Go 1.27.5；另在 `.tools/` 临时下载便携 MinGW GCC 14.0.1 仅用于本地 `-race`，不入库/不随交付）**：
+  - `gofmt -l client cmd/gamelink-client` 为空；`go vet ./client/ ./cmd/gamelink-client/` 通过；`go test ./client/ ./cmd/gamelink-client/ -count=1` → `client` ok 5.112s、`cmd/gamelink-client` ok 3.188s；`CGO_ENABLED=1 go test -race ./client/ ./cmd/gamelink-client/ -count=1` → 两包均 ok（10.984s / 5.614s）。
+  - `go test ./client/ -run '^TestMultiOwnerTCPAndUDP$' -count=200 -v`（final 代码）：**200/200 PASS**，`ok ... 37.034s`；`-run '^(TestOwnerRelayDeliversDuringAuthSnapshotWindow|TestServerRestartAndClientRestartRecovery)$' -count=100`：各 100/100 PASS；`./client/ -count=5 -shuffle=on`：**135 PASS / 0 FAIL**。
+  - `GOOS=linux GOARCH=amd64/arm64 CGO_ENABLED=0 go build ./cmd/gamelink-client` 与 `GOOS=linux GOARCH=amd64 go test -c ./client` 均成功（交叉编译；真实 Linux 运行以上述 WSL2 `-race` 为准）。
+
+### 18.6 未实跑边界与外部复测命令
+
+- **未证明外部 LN-R022-01 的 6.35s 超时由本次修复的运行时窗口直接造成**：本地在 Windows/Linux `-race` 多轮（含乱序/多包并发/资源约束）均未能复现该 6 秒耗尽；本次同时修复了审计发现的所有者认证窗口真实竞态（旧运行时确定性 FAIL → 新运行时 100/100 PASS），并按公开快照补强了 UDP/重启测试同步与诊断。外部复测若再次出现 6s 超时，新版失败信息将包含 `attempts` 与 requester 的 `listen_errors/relay_errors/相关隧道 online`，可直接区分监听绑定失败、快照未同步或传输丢包。不宣称“LN-R022-01 已由外部 Linux `-race` 实测关闭”。
+- **未在独立高配空载 Linux 云主机/公网环境执行**，未跑 Docker/systemd、未做公网/高延迟丢包矩阵；WSL2 `-race` 是在本机虚拟化的真实 Linux 环境（共享 Windows 主机 CPU/内存），不能替代最终高配空载 Linux 专用 runner 门禁。Windows `-race` 使用 `.tools/` 临时便携 gcc，`tests/` QA 黑盒套件与发布文档版本核对由 qa-verify-023/集成阶段执行；本轮 Linux 多包 `-race` 未包含 `tests` 包（发布元数据并发编辑中）。
+- **建议外部 Linux 复测命令**（具备 gcc/CGO；`-timeout` 可按机器放宽）：
+  ```bash
+  gofmt -l client cmd/gamelink-client                                  # 期望为空
+  CGO_ENABLED=1 go test -race ./client/ -run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=100 -v
+  CGO_ENABLED=1 go test -race ./client/ -run '^(TestMultiOwnerTCPAndUDP|TestServerRestartAndClientRestartRecovery|TestOwnerRelayDeliversDuringAuthSnapshotWindow)$' -count=50 -v
+  CGO_ENABLED=1 go test -race ./client/ -count=5 -shuffle=on -v
+  CGO_ENABLED=1 go test -race ./client/ ./cmd/gamelink-client/ ./pkg/... ./server/ -count=1 -timeout 30m
+  for i in 1 2 3 4 5; do CGO_ENABLED=1 go test -race -count=1 -timeout 30m ./... || break; done  # 至少 3 轮/建议 5 轮，全 exit 0、0 DATA RACE
+  ```
+  期望：owner-ready 回归 100/100 PASS；三用例各 50/50 PASS；client 全包乱序 5 轮 0 FAIL；上述各包 0 DATA RACE；完整 `./...` 每轮 exit 0 且 0 `WARNING: DATA RACE`。任何 FAIL/race 请保留完整 `-v` 日志、失败行诊断（`attempts`、`listen_errors`、隧道 `online` 标志）与 `nproc`/内核/负载信息。

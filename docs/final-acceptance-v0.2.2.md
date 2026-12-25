@@ -1,5 +1,8 @@
 # Game Link（鸽链）v0.2.2 最终集成验收报告
 
+> **历史存档注记（v0.2.3，2026-12-25）**：本报告是 **v0.2.2** 最终集成验收原文（`t6/release-v022`），仅作历史记录。文中的结论、版本号、exe 大小/SHA-256/PE（15,794,176 字节 / `c321aa3e…2e71b`）、质量门与独立 QA 数字、未实跑边界及发布交接**均对应 v0.2.2，不适用于 v0.2.3**；其中引用的 `release.md` 现已更新为 v0.2.3 发布候选清单。当前 v0.2.3（客户端运行时修复 LN-R022-01 + 测试稳定性强化）的修复范围、升级须知、产物候选与证据见 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release.md`](release.md)、[`final-acceptance-v0.2.3.md`](final-acceptance-v0.2.3.md) 与 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §11；Linux 连续多轮完整 `-race`、Docker/systemd 实机与 v0.2.0→v0.2.3 保数据升级复测见 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)。下文正文保留 v0.2.2 原文。
+
+
 > **当前版本：v0.2.2（发布候选，测试稳定性补丁）**　**协议：`gamelink/2`（ProtocolVersion=2、ALPN `gamelink/2`，未改）**　**验收日期：2026-12-25（Asia/Shanghai）**　**任务：`t6 [release-v022]`**（Timeline `tree-0b8f3adf064335ba`）　**执行：`architect`（集成架构师）**
 >
 > **适用范围**：本报告针对 **v0.2.2 / `gamelink/2`**，汇总最终集成阶段相对 `v0.2.1`（基线提交 `a93303f`）的差异审查、LN-R021-01 修复性质核对、版本/产物一致性、Windows 开发机上实际复跑的最终快照质量门与回归、无 `.git` 受控源码副本测试、Linux 交叉编译/静态检查、`dist/` 清理记录、未实跑边界与 captain 冻结交接清单。发布说明与升级指南见 [`release-v0.2.2.md`](release-v0.2.2.md)，完整发布清单见 [`release.md`](release.md)，独立 QA 报告见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md)（§10 为 v0.2.2 复验），Linux 聚焦复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)，协议契约见 [`protocol.md`](protocol.md)，桌面端说明见 [`desktop/README.md`](../desktop/README.md)。

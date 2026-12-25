@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -411,6 +412,14 @@ func tcpDialExpectFailure(t *testing.T, addr string) {
 // udpEchoThrough 通过 addr 发送 UDP 载荷并等待回显（带重试：等待回环监听/UDP flow 建立）。
 func udpEchoThrough(t *testing.T, addr string, payload []byte) {
 	t.Helper()
+	udpEchoThroughDiag(t, addr, payload, nil)
+}
+
+// udpEchoThroughDiag 与 udpEchoThrough 相同（6s 上限、每轮 Write + 300ms 读超时 + 60ms 间隔均不放宽），
+// 但超时失败信息附带尝试次数与可选的状态诊断（如 requester 的 ListenErrors/相关隧道 online 标志），
+// 便于复测时区分“快照未同步/监听失败/传输丢包”。诊断仅在最终失败时调用，不影响成功路径。
+func udpEchoThroughDiag(t *testing.T, addr string, payload []byte, diag func() string) {
+	t.Helper()
 	raddr, err := net.ResolveUDPAddr("udp4", addr)
 	if err != nil {
 		t.Fatalf("resolve udp %s: %v", addr, err)
@@ -421,8 +430,10 @@ func udpEchoThrough(t *testing.T, addr string, payload []byte) {
 	}
 	defer conn.Close()
 	buf := make([]byte, 65535)
+	attempts := 0
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
+		attempts++
 		if _, werr := conn.Write(payload); werr != nil {
 			t.Fatalf("udp echo via %s write: %v", addr, werr)
 		}
@@ -433,7 +444,11 @@ func udpEchoThrough(t *testing.T, addr string, payload []byte) {
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
-	t.Fatalf("udp echo via %s timed out (payload %d bytes)", addr, len(payload))
+	msg := fmt.Sprintf("udp echo via %s timed out (payload %d bytes, attempts=%d)", addr, len(payload), attempts)
+	if diag != nil {
+		msg += "; diagnostics: " + diag()
+	}
+	t.Fatalf("%s", msg)
 }
 
 // shortID 是测试日志中的短 ID。
@@ -530,6 +545,75 @@ func waitTunnel(t *testing.T, m *Manager, nid, sid string, timeout time.Duration
 			t.Fatalf("timed out waiting for tunnel %s %s (found=%v enabled=%v online=%v lock=%v quota=%v retained=%v)", shortID(sid), what, found, last.Enabled, last.Online, last.Lock, last.QuotaDisabled, last.GuestRetained)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitTunnelsReady 等待 m 的公开快照同时满足：状态在线/已连接/有快照、当前无回环监听失败（ListenErrors 为空），
+// 且 sids 指定的全部隧道均存在、Enabled 且 Online。
+//
+// 跨客户端 UDP/重启回显前的同步点：只等一条隧道 online 不足以保证请求者需要的全部隧道（例如同一所有者的
+// TCP 与 UDP 两条隧道、或重开后房主的 HostTCP 与 HostUDP）都已出现在快照中；快照更新先于 relay.syncNetwork
+// 完成（Status 可见时监听对账可能仍在进行），而监听绑定失败只体现在 ListenErrors 并由 sweepLoop 周期重试。
+// 因此回显前等待公开快照满足上述条件（超时 t.Fatalf 并打印网络状态、各隧道标志、listen_errors、relay_errors），
+// 不固定 sleep、不删除或弱化后续回显/离线/撤销断言；轮询的 10ms 仅为采样间隔。
+func waitTunnelsReady(t *testing.T, m *Manager, nid string, timeout time.Duration, what string, sids ...string) NetworkStatus {
+	t.Helper()
+	var last NetworkStatus
+	deadline := time.Now().Add(timeout)
+	for {
+		if st, ok := m.Status(nid); ok {
+			last = st
+			if st.HasSnapshot && st.Connected && st.State == StateOnline && len(st.ListenErrors) == 0 {
+				allReady := len(sids) > 0
+				for _, sid := range sids {
+					ready := false
+					for _, tt := range st.Snapshot.Tunnels {
+						if tt.ServiceID.String() == sid {
+							ready = tt.Online && tt.Enabled
+							break
+						}
+					}
+					if !ready {
+						allReady = false
+					}
+				}
+				if allReady {
+					return st
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s: %s", what, describeTunnelStatus(last, sids))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// describeTunnelStatus 生成 waitTunnelsReady/隧道诊断用的紧凑状态文本（不改变任何判断）。
+func describeTunnelStatus(st NetworkStatus, sids []string) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "state=%s connected=%v hasSnapshot=%v rev=%d listen_errors=%v relay_errors=%v tunnels:", st.State, st.Connected, st.HasSnapshot, st.Revision, st.ListenErrors, st.RelayErrors)
+	for _, sid := range sids {
+		found, enabled, online := false, false, false
+		for _, tt := range st.Snapshot.Tunnels {
+			if tt.ServiceID.String() == sid {
+				found, enabled, online = true, tt.Enabled, tt.Online
+				break
+			}
+		}
+		fmt.Fprintf(&sb, " [%s found=%v enabled=%v online=%v]", shortID(sid), found, enabled, online)
+	}
+	return sb.String()
+}
+
+// tunnelDiagnostics 返回供 udpEchoThroughDiag 在超时失败时输出的状态诊断闭包（采样公开 Status，不阻塞）。
+func tunnelDiagnostics(m *Manager, nid string, sids ...string) func() string {
+	return func() string {
+		st, ok := m.Status(nid)
+		if !ok {
+			return "status unavailable"
+		}
+		return describeTunnelStatus(st, sids)
 	}
 }
 

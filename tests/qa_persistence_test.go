@@ -373,7 +373,7 @@ func TestQA04_HostDisconnectKeepsNetworkServer(t *testing.T) {
 func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	env := newQAEnv(t, nil)
 	c := newQAClusterOnEnv(t, env, "QA 持久化端到端")
-	ctx := qaCtx(t, 15*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	hostEcho := startQATCPEcho(t, "HOST")
 	adminTCPEcho := startQATCPEcho(t, "ADMIN")
@@ -551,7 +551,7 @@ func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	if _, ok := qaTunnel(qaStatus(t, c.host.mgr, c.nid), hostSID); !ok {
 		t.Fatal("host tunnel missing after member RemoveNetwork")
 	}
-	if _, err := c.host.mgr.KickMember(ctx, c.nid, tempSt.MyMemberID); err != nil {
+	if _, err := c.host.mgr.KickMember(qaOpCtx(t), c.nid, tempSt.MyMemberID); err != nil {
 		t.Fatalf("host kick temp: %v", err)
 	}
 	qaWaitFor(t, 5*time.Second, "temp member removed", func() bool {
@@ -560,7 +560,7 @@ func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	})
 
 	// ---- 只有房主显式 DeleteHostNetwork 才销毁网络：所有成员终态 NETWORK_DELETED；服务端状态清除 ----
-	if err := c.host.mgr.DeleteHostNetwork(ctx, c.nid); err != nil {
+	if err := c.host.mgr.DeleteHostNetwork(qaOpCtx(t), c.nid); err != nil {
 		t.Fatalf("DeleteHostNetwork: %v", err)
 	}
 	for name, cl := range map[string]*qaClient{"admin": admin, "player": player, "guest": guest} {
@@ -712,11 +712,6 @@ func TestQA04_ClientHostTakeoverReplaced(t *testing.T) {
 	if rep.Connected {
 		t.Fatalf("first host still Connected after REPLACED: %+v", rep)
 	}
-	time.Sleep(700 * time.Millisecond) // 观察窗口：不得自动重连/抢回
-	rep2 := qaStatus(t, c.host.mgr, c.nid)
-	if rep2.State != client.StateError || !rep2.Terminal || rep2.Connected || rep2.ErrorCode != client.ErrCodeReplaced {
-		t.Fatalf("first host state changed after REPLACED (auto-reconnect?): %+v", rep2)
-	}
 	// 成员保持在线；host.online 保持 true，宿主资料为新宿主设备名。
 	qaWaitFor(t, 6*time.Second, "guest stays online and sees new host profile", func() bool {
 		s := qaStatus(t, guest.mgr, c.nid)
@@ -725,6 +720,11 @@ func TestQA04_ClientHostTakeoverReplaced(t *testing.T) {
 	// 新宿主接管房主自有隧道：快照在线；访客经新宿主客户端仍可回显。
 	qaWaitTunnelOnline(t, m2, c.nid, sid, 8*time.Second)
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, ext), "TAKEOVER", []byte("after-takeover-via-new-host"))
+	// 事件驱动屏障：新宿主接管完成、访客公开快照看到新宿主资料在线/新宿主隧道在线并真实回显成功后，
+	// 再核对原房主仍为 REPLACED 终态且未自动重连/抢回（取代原来固定的 700ms sleep 观察窗口）。
+	if rep2 := qaStatus(t, c.host.mgr, c.nid); rep2.State != client.StateError || !rep2.Terminal || rep2.Connected || rep2.ErrorCode != client.ErrCodeReplaced {
+		t.Fatalf("first host state changed after REPLACED (auto-reconnect?): %+v", rep2)
+	}
 
 	// 新宿主 StopNetwork：访客看到房主离线；旧房主仍保持 REPLACED 终态，不自动抢回。
 	if err := m2.StopNetwork(c.nid); err != nil {
@@ -733,7 +733,10 @@ func TestQA04_ClientHostTakeoverReplaced(t *testing.T) {
 	qaWaitStatus(t, guest.mgr, c.nid, 8*time.Second, "guest sees host offline after new host stops", func(s client.NetworkStatus) bool {
 		return s.State == client.StateOnline && s.Connected && !s.HostOnline
 	})
-	time.Sleep(500 * time.Millisecond)
+	// 事件驱动屏障：等待访客公开快照中房主隧道离线且回环映射撤销（不可再连接），随后核对旧房主仍为 REPLACED 终态
+	//（取代原来固定的 500ms sleep 观察窗口）。
+	qaWaitTunnel(t, guest.mgr, c.nid, sid, 8*time.Second, "host tunnel offline after new host stops", func(tt protocol.Tunnel) bool { return !tt.Online })
+	tcpExpectNoListener(t, loopbackAddr(t, guest.mgr, c.nid, ext), 4*time.Second)
 	if s := qaStatus(t, c.host.mgr, c.nid); !s.Terminal || s.State != client.StateError || s.ErrorCode != client.ErrCodeReplaced || s.Connected {
 		t.Fatalf("old host changed terminal state after new host stopped: %+v", s)
 	}
@@ -797,8 +800,10 @@ func TestQA04_HostTakeoverAndOpenValidationServer(t *testing.T) {
 		readExpectStreamReset(t, gst, protocol.RelayErrOwnerOffline)
 		_ = oldH.Close()
 
+		// 事件驱动屏障：旧连接关闭后立刻让成员经新宿主完成一次真实中继流收发（新宿主绑定与成员在线必须已生效，
+		// 旧连接关闭不得影响成员请求）；随后再读取成员视角快照，取代原来固定的 120ms sleep 观察窗口。
+		rawStreamExchange(t, guest.c, host2, f.nid, hostTun, []byte("guest→new-host"), []byte("new-host→guest"))
 		// 成员保持在线；host.online 保持 true；新宿主资料/网络名生效；不会因旧连接关闭而离线。
-		time.Sleep(120 * time.Millisecond)
 		gview := rawGet(t, guest.c, f.nid)
 		if !gview.Host.Online || gview.Host.DeviceName != "RawHost2PC" || gview.Host.Nickname != "新宿主" || gview.Name != "QA 接管后的网络" {
 			t.Fatalf("member view after takeover wrong: host=%+v name=%q", gview.Host, gview.Name)
@@ -807,8 +812,6 @@ func TestQA04_HostTakeoverAndOpenValidationServer(t *testing.T) {
 			t.Fatalf("member went offline after host takeover: %+v (ok=%v)", m, ok)
 		}
 
-		// 新请求流发往新宿主并正常收发。
-		rawStreamExchange(t, guest.c, host2, f.nid, hostTun, []byte("guest→new-host"), []byte("new-host→guest"))
 		// 旧房主会话已关闭 → 其连接不可用（新连接未 OPEN 前访问该网络 → NETWORK_NOT_FOUND）。
 		host3 := env.dialRaw(t)
 		host3.hostLogin(env)
@@ -854,8 +857,14 @@ func TestQA04_HostTakeoverAndOpenValidationServer(t *testing.T) {
 		host2 := env.dialRaw(t)
 		host2.hostLogin(env)
 		callOK[protocol.NetworkData](t, host2, protocol.TypeNetworkOpen, &protocol.NetworkOpenRequest{NetworkID: nidA, DeviceName: "RawHost2PC", Nickname: "二号宿主"})
-		// 旧房主连接仍绑定 B：不收到 GOING_AWAY/不被关闭，可继续管理 B；对 A 的请求 → NETWORK_NOT_FOUND。
-		time.Sleep(150 * time.Millisecond)
+		// 旧房主连接仍绑定 B：先经旧连接做正向 RPC（对 B 的 rawGet 成功）并核对对 A 的请求已为 NETWORK_NOT_FOUND——
+		// 这是事件驱动屏障（证明旧连接仍存活且 A 绑定已解除），随后再检查未收到 GOING_AWAY/连接未被关闭，
+		// 取代原来固定的 150ms sleep 观察窗口。
+		callErrAPI(t, f.host, protocol.TypeNetworkGet, &protocol.NetworkGetRequest{NetworkID: nidA}, protocol.CodeNetworkNotFound)
+		callErrAPI(t, f.host, protocol.TypeNetworkDelete, &protocol.NetworkDeleteRequest{NetworkID: nidA}, protocol.CodeNetworkNotFound)
+		if got := rawGet(t, f.host, nidB); got.Name != "QA 多网络接管 B" {
+			t.Fatalf("old host lost network B: %+v", got)
+		}
 		select {
 		case ev := <-f.host.events:
 			if ev.Type == protocol.TypeEventGoingAway {
@@ -865,11 +874,6 @@ func TestQA04_HostTakeoverAndOpenValidationServer(t *testing.T) {
 		}
 		if f.host.conn.Context().Err() != nil {
 			t.Fatal("old host connection was closed although it still manages network B")
-		}
-		callErrAPI(t, f.host, protocol.TypeNetworkGet, &protocol.NetworkGetRequest{NetworkID: nidA}, protocol.CodeNetworkNotFound)
-		callErrAPI(t, f.host, protocol.TypeNetworkDelete, &protocol.NetworkDeleteRequest{NetworkID: nidA}, protocol.CodeNetworkNotFound)
-		if got := rawGet(t, f.host, nidB); got.Name != "QA 多网络接管 B" {
-			t.Fatalf("old host lost network B: %+v", got)
 		}
 		// 新宿主只管理 A：对 B 的请求 → NETWORK_NOT_FOUND。
 		if got := rawGet(t, host2, nidA); got.Host.DeviceName != "RawHost2PC" || got.Host.Nickname != "二号宿主" || !got.Host.Online {

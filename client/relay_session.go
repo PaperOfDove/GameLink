@@ -162,11 +162,25 @@ type relayConn struct {
 	ownerUDP    map[ownerUDPKey]*ownerUDPFlow
 	localTCP    map[*net.TCPConn]localTCPEntry
 	reassembler *protocol.Reassembler
+	// droppedNets 记录已被 dropNetwork 显式移除的网络：其 rn==nil 属于“已移除”，迟到数据报/流应立即丢弃，
+	// 不得再等待视图同步（避免阻塞同一连接上其他网络的交付）。受 r.mu 保护。
+	droppedNets map[protocol.NetworkID]struct{}
 
 	closed bool
 	stopCh chan struct{}
+	// syncCh 在每次 syncNetwork 成功应用网络视图后关闭并替换，用于唤醒“所有者侧交付早于首个视图登记”
+	// 而短暂等待的 DATAGRAM/入站流处理；受 r.mu 保护。
+	syncCh chan struct{}
 	wg     sync.WaitGroup
 }
+
+// relayOwnerSyncWait 是所有者侧中继等待本连接网络视图首次同步（applySnapshot→syncNetwork）的兜底上限。
+//
+// 服务端在 MEMBER_RESUME / NETWORK_OPEN 绑定会话的瞬间即可把隧道标记 online，并立即把请求者发出的
+// DATAGRAM 或新中继流转发到本连接；而本端要等认证响应处理完、应用快照后才由 syncNetwork 登记
+// relayConn.nets（含 own 登记）。此前先到的所有者侧交付若直接丢弃，会让请求者的一次发送（或 TCP
+// 建连）在重连窗口内无谓失败。正常路径同步在毫秒级完成；该上限只兜底异常情况，超时后仍按未登记处理。
+const relayOwnerSyncWait = 2 * time.Second
 
 func clampInt(v, min, max int) int {
 	if v < min {
@@ -198,7 +212,9 @@ func newRelayConn(s *session, cc *controlConn, limits protocol.Limits, isHost bo
 		ownerUDP:        make(map[ownerUDPKey]*ownerUDPFlow),
 		localTCP:        make(map[*net.TCPConn]localTCPEntry),
 		reassembler:     protocol.NewReassembler(protocol.ReassemblerOptions{MaxInFlight: 128, Timeout: protocol.DefaultReassemblyTimeout}),
+		droppedNets:     make(map[protocol.NetworkID]struct{}),
 		stopCh:          make(chan struct{}),
+		syncCh:          make(chan struct{}),
 	}
 	r.wg.Add(3)
 	go func() { defer r.wg.Done(); r.acceptInboundStreams() }()
@@ -247,6 +263,7 @@ func (r *relayConn) syncNetwork(view relayView) {
 		}
 		r.nets[view.NID] = rn
 	}
+	delete(r.droppedNets, view.NID)
 	oldLoopback := rn.loopback
 	rn.loopback = view.Loopback
 
@@ -345,10 +362,18 @@ func (r *relayConn) syncNetwork(view relayView) {
 	if changed {
 		push = copyListenErrs(rn.listenErrs)
 	}
+	// 视图（desired/own/监听）已整体生效：唤醒等待首个网络视图的所有者侧交付。
+	r.signalSyncedLocked()
 	r.mu.Unlock()
 	if changed {
 		r.s.m.setListenErrors(view.NID, push)
 	}
+}
+
+// signalSyncedLocked 通知等待者本连接又完成了一次网络视图同步（调用方持有 r.mu）。
+func (r *relayConn) signalSyncedLocked() {
+	close(r.syncCh)
+	r.syncCh = make(chan struct{})
 }
 
 func copyListenErrs(in map[listenerKey]ListenError) map[listenerKey]ListenError {
@@ -554,26 +579,54 @@ func (r *relayConn) handleOwnerTCPStream(stream *quic.Stream) {
 		resetRelayStream(stream, protocol.RelayErrProtocolError)
 		return
 	}
-	r.mu.Lock()
-	if r.closed {
+	// 所有者侧就绪窗口：服务端可能在本端应用认证快照（syncNetwork 登记 nets/own）之前就打开中继流并
+	// 写入前导。此时短暂等待首个网络视图同步完成再查 own 登记，而不是立即以 SERVICE_NOT_FOUND 重置。
+	deadline := time.Now().Add(relayOwnerSyncWait)
+	var localPort int
+	for {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			resetRelayStream(stream, protocol.RelayErrOwnerOffline)
+			return
+		}
+		rn := r.nets[sh.NetworkID]
+		if rn == nil {
+			if _, dropped := r.droppedNets[sh.NetworkID]; dropped {
+				r.mu.Unlock()
+				resetRelayStream(stream, protocol.RelayErrServiceNotFound)
+				return
+			}
+			ch := r.syncCh
+			remaining := time.Until(deadline)
+			r.mu.Unlock()
+			if remaining <= 0 {
+				resetRelayStream(stream, protocol.RelayErrServiceNotFound)
+				return
+			}
+			timer := time.NewTimer(remaining)
+			select {
+			case <-ch:
+				timer.Stop()
+				continue
+			case <-timer.C:
+				resetRelayStream(stream, protocol.RelayErrServiceNotFound)
+				return
+			case <-r.stopCh:
+				timer.Stop()
+				return
+			}
+		}
+		reg, ok := rn.own[sh.ServiceID]
+		if !ok || reg.Protocol != protocol.ProtocolTCP || !protocol.ValidPort(reg.LocalPort) {
+			r.mu.Unlock()
+			resetRelayStream(stream, protocol.RelayErrServiceNotFound)
+			return
+		}
+		localPort = reg.LocalPort
 		r.mu.Unlock()
-		resetRelayStream(stream, protocol.RelayErrOwnerOffline)
-		return
+		break
 	}
-	rn := r.nets[sh.NetworkID]
-	if rn == nil {
-		r.mu.Unlock()
-		resetRelayStream(stream, protocol.RelayErrServiceNotFound)
-		return
-	}
-	reg, ok := rn.own[sh.ServiceID]
-	if !ok || reg.Protocol != protocol.ProtocolTCP || !protocol.ValidPort(reg.LocalPort) {
-		r.mu.Unlock()
-		resetRelayStream(stream, protocol.RelayErrServiceNotFound)
-		return
-	}
-	localPort := reg.LocalPort
-	r.mu.Unlock()
 
 	// 目标严格为 IPv4 127.0.0.1 + 本地登记端口。
 	dialAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
@@ -760,6 +813,9 @@ func (r *relayConn) dropNetwork(nid protocol.NetworkID) {
 		r.mu.Unlock()
 		return
 	}
+	r.droppedNets[nid] = struct{}{}
+	// 唤醒可能正在等待该网络视图的交付，使其立即按“已移除”丢弃。
+	r.signalSyncedLocked()
 	rn := r.nets[nid]
 	if rn == nil {
 		r.mu.Unlock()
@@ -933,52 +989,83 @@ func (r *relayConn) handleDatagram(data []byte) {
 		return
 	}
 	now := time.Now()
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return
-	}
-	rn := r.nets[h.NetworkID]
-	if rn == nil {
-		r.mu.Unlock()
-		return
-	}
-	if reg, own := rn.own[h.ServiceID]; own {
-		if reg.Protocol != protocol.ProtocolUDP || !protocol.ValidPort(reg.LocalPort) {
+	// 所有者侧就绪窗口：服务端在绑定会话后可能早于本端应用认证快照（syncNetwork 登记 nets/own）就把
+	// 请求者数据报转发到本连接。此时先短暂等待网络视图同步完成再查 own/flow 映射，而不是丢弃首包。
+	deadline := now.Add(relayOwnerSyncWait)
+	for {
+		r.mu.Lock()
+		if r.closed {
 			r.mu.Unlock()
 			return
 		}
-		localPort := reg.LocalPort
-		r.mu.Unlock()
-		r.handleOwnerDatagram(h, localPort, data, now)
-		return
-	}
-	// 请求者回程：flow_id 已被服务端改回本连接分配的原始值。
-	flow := r.flowByID[flowIDKey{nid: h.NetworkID, sid: h.ServiceID, flowID: h.FlowID}]
-	if flow == nil {
-		r.mu.Unlock()
-		return
-	}
-	flow.lastActivity = now
-	src := flow.key.src
-	var listener *udpMapping
-	if t, ok := rn.remoteByID[h.ServiceID]; ok && t.Protocol == protocol.ProtocolUDP && t.Online {
-		listener = rn.udpListeners[listenerKey{Protocol: protocol.ProtocolUDP, ExternalPort: t.ExternalPort}]
-		if listener != nil && listener.serviceID != h.ServiceID {
-			listener = nil
+		rn := r.nets[h.NetworkID]
+		if rn == nil {
+			if _, dropped := r.droppedNets[h.NetworkID]; dropped {
+				r.mu.Unlock()
+				return
+			}
+			ch := r.syncCh
+			remaining := time.Until(deadline)
+			r.mu.Unlock()
+			if remaining <= 0 {
+				return
+			}
+			// 仅测试钩子（生产为 nil）：通知测试“所有者侧数据报正在等待网络视图登记”，用于确定性回归。
+			if hook := r.s.m.opts.testHooks; hook != nil && hook.onOwnerDatagramAwaitingSync != nil {
+				hook.onOwnerDatagramAwaitingSync(h.NetworkID, h.ServiceID)
+			}
+			timer := time.NewTimer(remaining)
+			select {
+			case <-ch:
+				timer.Stop()
+				continue
+			case <-timer.C:
+				return
+			case <-r.stopCh:
+				timer.Stop()
+				return
+			}
 		}
-	}
-	r.mu.Unlock()
-	if listener == nil || listener.closed.Load() {
+		// 若刚等待过视图同步，以实际可处理时刻计时（flow lastActivity / 重组超时）。
+		now = time.Now()
+		if reg, own := rn.own[h.ServiceID]; own {
+			if reg.Protocol != protocol.ProtocolUDP || !protocol.ValidPort(reg.LocalPort) {
+				r.mu.Unlock()
+				return
+			}
+			localPort := reg.LocalPort
+			r.mu.Unlock()
+			r.handleOwnerDatagram(h, localPort, data, now)
+			return
+		}
+		// 请求者回程：flow_id 已被服务端改回本连接分配的原始值。
+		flow := r.flowByID[flowIDKey{nid: h.NetworkID, sid: h.ServiceID, flowID: h.FlowID}]
+		if flow == nil {
+			r.mu.Unlock()
+			return
+		}
+		flow.lastActivity = now
+		src := flow.key.src
+		var listener *udpMapping
+		if t, ok := rn.remoteByID[h.ServiceID]; ok && t.Protocol == protocol.ProtocolUDP && t.Online {
+			listener = rn.udpListeners[listenerKey{Protocol: protocol.ProtocolUDP, ExternalPort: t.ExternalPort}]
+			if listener != nil && listener.serviceID != h.ServiceID {
+				listener = nil
+			}
+		}
+		r.mu.Unlock()
+		if listener == nil || listener.closed.Load() {
+			return
+		}
+		payload, complete, rerr := r.reassembler.Add(data, now)
+		if rerr != nil || !complete {
+			return
+		}
+		// 回程只经本网络独占的 127.77.x.y 上、该隧道的 UDP 监听套接字发出，
+		// 因此本地游戏看到的源地址是 127.77.x.y:external_port。
+		_, _ = listener.conn.WriteToUDPAddrPort(payload, src)
 		return
 	}
-	payload, complete, rerr := r.reassembler.Add(data, now)
-	if rerr != nil || !complete {
-		return
-	}
-	// 回程只经本网络独占的 127.77.x.y 上、该隧道的 UDP 监听套接字发出，
-	// 因此本地游戏看到的源地址是 127.77.x.y:external_port。
-	_, _ = listener.conn.WriteToUDPAddrPort(payload, src)
 }
 
 // handleOwnerDatagram 处理服务端转发给隧道所有者的 UDP 数据报：

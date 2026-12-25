@@ -31,7 +31,7 @@ func qaPattern(n int, seed byte) []byte {
 func TestQA05_MultiOwnerTCP(t *testing.T) {
 	env := newQAEnv(t, nil)
 	c := newQAClusterOnEnv(t, env, "QA 多所有者 TCP")
-	ctx := qaCtx(t, 12*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	hostEcho := startQATCPEcho(t, "HOST")
 	adminEcho := startQATCPEcho(t, "ADMIN")
@@ -160,19 +160,19 @@ func TestQA05_MultiOwnerTCP(t *testing.T) {
 		return false
 	})
 	// 清理该隧道（管理员自有，可删）；删除后映射撤销。
-	if _, err := admin.mgr.DeleteTunnel(ctx, c.nid, missingSID); err != nil {
+	if _, err := admin.mgr.DeleteTunnel(qaOpCtx(t), c.nid, missingSID); err != nil {
 		t.Fatalf("admin DeleteTunnel(missing-local): %v", err)
 	}
 	qaWaitTunnelGone(t, guest.mgr, c.nid, missingSID, 6*time.Second)
 	tcpExpectNoListener(t, loopbackAddr(t, guest.mgr, c.nid, extMissing), 3*time.Second)
 
 	// 所有者停用：监听撤销、连接失败；重新启用恢复。
-	if _, err := admin.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, false); err != nil {
+	if _, err := admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, false); err != nil {
 		t.Fatalf("admin disable own tunnel: %v", err)
 	}
 	qaWaitTunnel(t, guest.mgr, c.nid, adminSID, 6*time.Second, "admin tunnel offline (disabled)", func(tt protocol.Tunnel) bool { return !tt.Online && !tt.Enabled })
 	tcpExpectNoListener(t, loopbackAddr(t, guest.mgr, c.nid, extA), 4*time.Second)
-	if _, err := admin.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, true); err != nil {
+	if _, err := admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, true); err != nil {
 		t.Fatalf("admin re-enable own tunnel: %v", err)
 	}
 	qaWaitTunnelOnline(t, guest.mgr, c.nid, adminSID, 6*time.Second)
@@ -202,7 +202,7 @@ func TestQA05_MultiOwnerTCP(t *testing.T) {
 func TestQA05_MultiOwnerUDP(t *testing.T) {
 	env := newQAEnv(t, nil)
 	c := newQAClusterOnEnv(t, env, "QA 多所有者 UDP")
-	ctx := qaCtx(t, 12*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	hostEcho := startQAUDPEcho(t, "HOSTUDP:")
 	adminEcho := startQAUDPEcho(t, "ADMINUDP:")
@@ -293,16 +293,17 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 
 	// 所有者停用 UDP 隧道：请求者侧映射撤销、无回复、本机回显后端不再被触达；启用后恢复。
 	adminEchoHits := adminEcho.hits.Load()
-	if _, err := admin.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, false); err != nil {
+	if _, err := admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, false); err != nil {
 		t.Fatalf("admin disable udp tunnel: %v", err)
 	}
 	qaWaitTunnel(t, guest.mgr, c.nid, adminSID, 6*time.Second, "admin udp offline (disabled)", func(tt protocol.Tunnel) bool { return !tt.Online && !tt.Enabled })
-	time.Sleep(150 * time.Millisecond)
+	// 负向断言由 udpExpectNoReply 的完整观察循环（1.3s 内反复发送均不得有回复）+ 后端命中计数不变共同保证；
+	// 不再在等待快照离线后追加固定 sleep（它既不构成同步点，也只增加耗时）。
 	udpExpectNoReply(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("must-not-arrive"), 1300*time.Millisecond)
 	if adminEcho.hits.Load() != adminEchoHits {
 		t.Fatal("disabled UDP tunnel still delivered datagrams to owner backend")
 	}
-	if _, err := admin.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, true); err != nil {
+	if _, err := admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, true); err != nil {
 		t.Fatalf("admin re-enable udp tunnel: %v", err)
 	}
 	qaWaitTunnelOnline(t, guest.mgr, c.nid, adminSID, 6*time.Second)
@@ -311,7 +312,7 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	// 所有者离线（真实退出）：管理员/房主 UDP 隧道不可用；玩家隧道仍可用；重启恢复。
 	admin.close()
 	qaWaitTunnel(t, guest.mgr, c.nid, adminSID, 6*time.Second, "admin udp offline (owner offline)", func(tt protocol.Tunnel) bool { return !tt.Online && tt.Enabled })
-	time.Sleep(150 * time.Millisecond)
+	// 在确认离线后立即采样后端命中数，再在完整负向观察循环结束核对未增加（原固定 sleep 反而可能掩盖采样前到达的包）。
 	hitsBefore := adminEcho.hits.Load()
 	udpExpectNoReply(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("admin-offline-udp"), 1300*time.Millisecond)
 	if adminEcho.hits.Load() != hitsBefore {

@@ -1,6 +1,6 @@
 # Game Link（鸽链）v0.2.1 发布说明与升级指南
 
-> **历史存档注记（v0.2.2，2026-12-25）**：本文是 **v0.2.1** 发布时的原文，仅作历史基线与 v0.2.1 修复记录（LN-001/002/003）。文中版本号、exe 大小/SHA-256/PE、源码归档、验证数字与发布状态**均针对 v0.2.1，不是 v0.2.2 的校验值或当前发布状态**。v0.2.2 是 v0.2.1 的**测试稳定性补丁**（协议仍 `gamelink/2`，修复 LN-R021-01 测试同步，继承 LN-001/002/003）：当前发布说明与升级指南见 [`release-v0.2.2.md`](release-v0.2.2.md)，完整发布清单见 [`release.md`](release.md)，Linux 多轮 `-race` 与 v0.2.0→v0.2.2 保数据升级复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)；v0.2.1 的最终集成验收与旧任务书同样仅作历史归档（[`final-acceptance-v0.2.1.md`](final-acceptance-v0.2.1.md)、[`server-retest-v0.2.1.md`](server-retest-v0.2.1.md)）。下文正文保留 v0.2.1 原文。
+> **历史存档注记（v0.2.2 时添加，v0.2.3 更新，2026-12-25）**：本文是 **v0.2.1** 发布时的原文，仅作历史基线与 v0.2.1 修复记录（LN-001/002/003）。文中版本号、exe 大小/SHA-256/PE、源码归档、验证数字与发布状态**均针对 v0.2.1，不是 v0.2.3 的校验值或当前发布状态**。当前（v0.2.3）发布说明与升级指南见 [`release-v0.2.3.md`](release-v0.2.3.md)，完整发布清单见 [`release.md`](release.md)，Linux 多轮 `-race`、Docker/systemd 实机与 v0.2.0→v0.2.3 保数据升级复测任务书见 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)，独立 QA 见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §11。v0.2.2（仅测试同步补丁 LN-R021-01）的发布说明归档于 [`release-v0.2.2.md`](release-v0.2.2.md)；v0.2.3 在其基础上修复客户端运行时竞态 LN-R022-01 并强化测试稳定性。v0.2.1 的最终集成验收与旧任务书同样仅作历史归档（[`final-acceptance-v0.2.1.md`](final-acceptance-v0.2.1.md)、[`server-retest-v0.2.1.md`](server-retest-v0.2.1.md)）。下文正文保留 v0.2.1 原文。
 
 > **版本**：`0.2.1`（补丁版本；协议仍为 `gamelink/2`；服务端 `0.2.1`、桌面 `0.2.1`、客户端核心/CLI `2.0.1`）　**日期**：2026-12-25（Asia/Shanghai）　**许可证**：[MIT](../LICENSE)　**安全披露**：[`SECURITY.md`](../SECURITY.md)
 >

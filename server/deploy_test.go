@@ -127,7 +127,7 @@ func TestDeployArtifactsContainHardeningDirectives(t *testing.T) {
 		"FROM gcr.io/distroless/static-debian12:nonroot",
 		"USER 65532:65532",
 		"WORKDIR /var/lib/gamelink",
-		"ARG VERSION=0.2.2",
+		"ARG VERSION=0.2.3",
 		"EXPOSE 8443/udp",
 		`ENTRYPOINT ["/usr/local/bin/gamelink-server"]`,
 		`CMD ["run"]`,

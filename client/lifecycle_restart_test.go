@@ -219,6 +219,10 @@ func TestServerRestartAndClientRestartRecovery(t *testing.T) {
 	if _, err := bob.mgr.CreateTunnel(ctx, nid, TunnelInput{Name: "BobUDP", Protocol: "udp", LocalPort: bobUDPLocal, ExternalPort: extBobUDP}); err != nil {
 		t.Fatalf("bob CreateTunnel udp: %v", err)
 	}
+	// 跨客户端同步点：记录三条将用于重启回显的隧道 ID，并在回显前等待请求者 Charlie 的公开快照同时看到它们。
+	hostTCPID := waitTunnelID(t, host.mgr, nid, "HostTCP")
+	bobTCPID := waitTunnelID(t, host.mgr, nid, "BobTCP")
+	bobUDPID := waitTunnelID(t, host.mgr, nid, "BobUDP")
 	// 被管理员锁定的隧道状态应跨重启保留：Alice 锁定 Bob 的 UDP 隧道？（会阻止中继 UDP 验证；改用新增第 4 条暂时锁定后不用于中继）。
 	// 这里锁定并升级一条额外隧道以验证锁持久化。
 	if _, err := alice.mgr.CreateTunnel(ctx, nid, TunnelInput{Name: "AliceLocked", Protocol: "tcp", LocalPort: freePort(t, "tcp"), ExternalPort: freePort(t, "tcp")}); err != nil {
@@ -329,9 +333,10 @@ func TestServerRestartAndClientRestartRecovery(t *testing.T) {
 	})
 	// 中继在重启后恢复：Alice 经房主 TCP、Bob TCP、Bob UDP（大包分片）回显。
 	cst, _ := charlie.mgr.Status(nid)
+	waitTunnelsReady(t, charlie.mgr, nid, 6*time.Second, "charlie snapshot HostTCP+BobTCP+BobUDP online after server restart (no listen errors)", hostTCPID, bobTCPID, bobUDPID)
 	tcpEchoThrough(t, loopbackAddr(cst.LoopbackIP, "tcp", extHostTCP), "after-server-restart-host-tunnel")
 	tcpEchoThrough(t, loopbackAddr(cst.LoopbackIP, "tcp", extBobTCP), "after-server-restart-member-tunnel")
-	udpEchoThrough(t, loopbackAddr(cst.LoopbackIP, "udp", extBobUDP), bytes.Repeat([]byte("R"), 4000))
+	udpEchoThroughDiag(t, loopbackAddr(cst.LoopbackIP, "udp", extBobUDP), bytes.Repeat([]byte("R"), 4000), tunnelDiagnostics(charlie.mgr, nid, bobUDPID, bobTCPID, hostTCPID))
 
 	// 持久化状态文件确实写入且为 v2 schema。
 	stateRaw, rerr := os.ReadFile(c.env.cfg.StateFile)
@@ -352,9 +357,14 @@ func TestServerRestartAndClientRestartRecovery(t *testing.T) {
 	waitRecoveredOnline(t, bob.mgr, nid, bBefore.Revision, func(s NetworkStatus) bool {
 		return s.MyRole == protocol.RolePlayer && s.HostOnline
 	})
-	waitTunnel(t, bob.mgr, nid, waitTunnelID(t, bob.mgr, nid, "BobTCP"), 6*time.Second, "BobTCP online after bob client restart", func(tt protocol.Tunnel) bool { return tt.Online })
+	bobTCPAfterRestart := waitTunnelID(t, bob.mgr, nid, "BobTCP")
+	bobUDPAfterRestart := waitTunnelID(t, bob.mgr, nid, "BobUDP")
+	waitTunnel(t, bob.mgr, nid, bobTCPAfterRestart, 6*time.Second, "BobTCP online after bob client restart", func(tt protocol.Tunnel) bool { return tt.Online })
+	// 与 relay_integration 同一同步点：请求者 Charlie 的公开快照须同时看到 BobTCP 与 BobUDP 在线且无 ListenErrors 后才回显。
+	waitTunnelsReady(t, bob.mgr, nid, 6*time.Second, "bob own snapshot BobTCP+BobUDP online after bob client restart", bobTCPAfterRestart, bobUDPAfterRestart)
+	waitTunnelsReady(t, charlie.mgr, nid, 6*time.Second, "charlie snapshot BobTCP+BobUDP online after bob client restart (no listen errors)", bobTCPAfterRestart, bobUDPAfterRestart)
 	tcpEchoThrough(t, loopbackAddr(cst.LoopbackIP, "tcp", extBobTCP), "after-bob-client-restart")
-	udpEchoThrough(t, loopbackAddr(cst.LoopbackIP, "udp", extBobUDP), []byte("bob-udp-after-client-restart"))
+	udpEchoThroughDiag(t, loopbackAddr(cst.LoopbackIP, "udp", extBobUDP), []byte("bob-udp-after-client-restart"), tunnelDiagnostics(charlie.mgr, nid, bobUDPAfterRestart, bobTCPAfterRestart))
 
 	// ---- 房主客户端重启 ----
 	if err := host.mgr.Close(); err != nil {
@@ -365,7 +375,9 @@ func TestServerRestartAndClientRestartRecovery(t *testing.T) {
 	host.mgr.StartEnabled()
 	waitOnline(t, host.mgr, nid)
 	waitStatus(t, bob.mgr, nid, 6*time.Second, "bob sees host back after host client restart", func(s NetworkStatus) bool { return s.HostOnline })
-	waitTunnel(t, bob.mgr, nid, waitTunnelID(t, host.mgr, nid, "HostTCP"), 6*time.Second, "HostTCP online after host client restart", func(tt protocol.Tunnel) bool { return tt.Online })
+	hostTCPAfterRestart := waitTunnelID(t, host.mgr, nid, "HostTCP")
+	waitTunnel(t, bob.mgr, nid, hostTCPAfterRestart, 6*time.Second, "HostTCP online after host client restart", func(tt protocol.Tunnel) bool { return tt.Online })
+	waitTunnelsReady(t, bob.mgr, nid, 6*time.Second, "bob snapshot HostTCP online after host client restart (no listen errors)", hostTCPAfterRestart)
 	tcpEchoThrough(t, loopbackAddr(cst.LoopbackIP, "tcp", extHostTCP), "after-host-client-restart")
 	// 房主重开后仍能看到成员、邀请与自己锁定的隧道。
 	hFinal, _ := host.mgr.Status(nid)

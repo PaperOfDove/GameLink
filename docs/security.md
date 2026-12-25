@@ -1,7 +1,7 @@
 # Game Link（鸽链）安全说明
 
-> 适用范围：Game Link（鸽链）**v0.2.2**、协议版本 `2`（`gamelink/2`）、`gamelink-server` `0.2.2`、客户端核心 `client`（CLI `2.0.2`）与 Windows 图形客户端 `0.2.2`。v0.1.x 与 v0.2.x（当前 v0.2.2）不兼容。
-> **v0.2.2 是测试稳定性补丁**：协议、加密/派生规则、数据格式、角色矩阵、加固基线与部署端口与 v0.2.0/v0.2.1 相同，产品运行逻辑未变；仅修复测试同步问题 LN-R021-01（`client/lifecycle_restart_test.go` 在跨客户端 `LockTunnel` 前等待 host 公开快照包含新隧道，同类测试同步审计一并完成）并同步版本元数据。v0.2.1 已修复的 LN-001（测试/文档的 `GLFILE2` 回退容器魔数同步）、LN-002（成员/管理员一次性 `invite list` 初始同步时序）、LN-003（测试重启竞态）全部包含在本版中。安全模型与威胁边界未变化，详见 [`release-v0.2.2.md`](release-v0.2.2.md)。
+> 适用范围：Game Link（鸽链）**v0.2.3**、协议版本 `2`（`gamelink/2`）、`gamelink-server` `0.2.3`、客户端核心 `client`（CLI `2.0.3`）与 Windows 图形客户端 `0.2.3`。v0.1.x 与 v0.2.x（当前 v0.2.3）不兼容。
+> **v0.2.3 是客户端 UDP 重连恢复修复与测试稳定性强化版本**：协议、加密/派生规则、数据格式、角色矩阵、加固基线、部署端口与安全模型与 v0.2.0–v0.2.2 相同，不新增功能或权限。**客户端运行时修复 LN-R022-01**：所有者重连后，在客户端中继连接完成网络视图登记前到达的请求者 UDP 数据报/入站 TCP 流旧实现会丢弃/重置；v0.2.3 让所有者侧短暂等待视图登记（`syncCh` 唤醒，异常上限 2s，显式移除的网络立即丢弃），不涉及认证、加密、权限或存储变更；服务端产品代码未改。测试侧同时强化多所有者 UDP/重启等待与诊断，独立 QA 把 `tests/` 8 处同步用途固定 sleep 改为事件/流量屏障、修复共享起始 deadline 的隐性假失败。v0.2.2 的 LN-R021-01（测试同步）及 v0.2.1 的 LN-001（`GLFILE2` 回退容器魔数同步）、LN-002（一次性 `invite list` 初始同步时序）、LN-003（测试重启竞态）全部包含在本版中。安全模型与威胁边界未变化，详见 [`release-v0.2.3.md`](release-v0.2.3.md)。
 > 本文如实说明「能防什么、不能防什么、误用会怎样」。线级安全要求见 [`protocol.md`](protocol.md) 相关章节，部署步骤见 [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)，架构与状态语义见 [architecture.md](architecture.md)。
 > 漏洞报告方式、支持版本与披露约定见 [`SECURITY.md`](../SECURITY.md)。
 
@@ -16,7 +16,7 @@
 - **设备指纹只是客户端自算的哈希**：Windows 读取 `MachineGuid` + SMBIOS UUID（均不可得时才用卷序列号），只在本地计算不可逆哈希并上送哈希；原始标识不落盘、不上送、不进日志。它**不是硬件证明**：修改过的客户端可以伪造/复制指纹，重装系统/换硬件会形成新身份。指纹用于设备绑定、防误入与拉黑，不是匿名或防多开。
 - **建房密钥（`glhost_...`）是房主最高权限凭证**：服务端只保存 v2 派生公钥，`init` 仅显示一次明文。请离线妥善保管；泄露即等于把该服务端上全部网络的房主能力交给对方，但不会直接泄露成员密码/游戏内容（仍可顶掉会话、改隧道、踢人、删网络）。
 - **服务端必须按最小权限加固**：非 root、只读根文件系统/程序、只开放一个 UDP 端口、仅持久化元数据（`state_file` v2，0600）、不记录负载与密钥。
-- **v0.2.x（自 v0.2.0 起，当前 v0.2.2）与 v0.1.x 不兼容**：旧配置/v1 状态/旧邀请码/旧客户端密钥密文均不迁移；必须服务端与所有客户端一起升级并全新初始化。**v0.2.0/v0.2.1→v0.2.2 则兼容**，保留 v2 数据与证书，一起升级到 0.2.2（客户端核心/CLI 2.0.2）即可；沿用原证书则指纹不变，无需重新分发仍有效的邀请码。
+- **v0.2.x（自 v0.2.0 起，当前 v0.2.3）与 v0.1.x 不兼容**：旧配置/v1 状态/旧邀请码/旧客户端密钥密文均不迁移；必须服务端与所有客户端一起升级并全新初始化。**v0.2.0/v0.2.1/v0.2.2→v0.2.3 则兼容**，保留 v2 数据与证书，一起升级到 0.2.3（客户端核心/CLI 2.0.3）即可；沿用原证书则指纹不变，无需重新分发仍有效的邀请码。
 
 ## 1. 威胁模型
 
@@ -102,7 +102,7 @@
 - 证书指纹不匹配时，客户端中止连接并提示中间人攻击或服务器重装风险；不得继续发送任何凭据（`CERT_FINGERPRINT_MISMATCH`）。注意它与**设备指纹**（§2.4）是两套完全不同的东西。
 - 证书指纹变化是**破坏性事件**：合法的服务器重新 `init` 会生成新证书，旧 `GLI2` 邀请码与房主档案里的旧指纹随之失效。此时需要：房主确认新指纹并更新档案；为每个仍需要加入的成员重新生成并分发**新邀请码**。攻击者若只控制路径、没有服务器证书私钥，无法通过指纹固定校验。
 - 服务端证书私钥（`key_file`）是敏感文件：泄露后攻击者可冒充该服务端与客户端握手，从而读取成员提交的邀请密钥与中继内容。请设 0600 权限、随配置一起保护与备份。证书私钥与建房密钥是两套独立秘密。
-- v0.2.2 全新初始化会生成新证书（新指纹），v0.1.x 的证书不沿用。
+- v0.2.3 全新初始化会生成新证书（新指纹），v0.1.x 的证书不沿用。
 
 ### 2.3 服务端能看到什么、不应记录什么
 
@@ -125,7 +125,7 @@
 
 ### 2.5 客户端侧数据边界
 
-- 敏感字段（建房密钥、自己的当前邀请密钥明文、各网络设备种子）只进入 Windows DPAPI 加密存储 `secrets.dat`：ASCII `GLDPAPI2` 前缀 + `CryptProtectData`（当前用户作用域、`CRYPTPROTECT_UI_FORBIDDEN`、应用固定 v2 entropy）。没有明文；保护绑定当前 Windows 用户，复制到其他电脑/用户无法解密。**v1 的 `GLDPAPI1` 密文不兼容、不迁移**，v0.2.2 不会尝试解密旧密文。
+- 敏感字段（建房密钥、自己的当前邀请密钥明文、各网络设备种子）只进入 Windows DPAPI 加密存储 `secrets.dat`：ASCII `GLDPAPI2` 前缀 + `CryptProtectData`（当前用户作用域、`CRYPTPROTECT_UI_FORBIDDEN`、应用固定 v2 entropy）。没有明文；保护绑定当前 Windows 用户，复制到其他电脑/用户无法解密。**v1 的 `GLDPAPI1` 密文不兼容、不迁移**，v0.2.3 不会尝试解密旧密文。
 - 客户端数据目录默认 `%APPDATA%\GameLink`（`client.DefaultDataDir()`），可用 `GAMELINK_DATA_DIR` 覆盖（隔离测试/便携运行；核心以 `0700` 创建目录，指向不受信任路径时请自行确保权限）。目录内容：
   - `secrets.dat`：仅 DPAPI 密文（`GLDPAPI2`）。
   - `config.json`（`version: 2`）：全局昵称、服务器地址、已固定证书指纹、备注、网络档案（成员 ID、当前角色、本地缓存的**指纹哈希**、只读设备名、回环地址、自建隧道登记、自己的邀请元数据 `own_invite`）。不含明文密钥/设备种子，但含指纹哈希与元数据，仍应限制为本机用户可读。
@@ -133,7 +133,7 @@
   - `desktop.json`：桌面壳层偏好（`closeBehavior`、`autoConnect`），原子写入、0600 语义；不含密钥。全局昵称/设备名/各网络 Enabled 由客户端核心管理，不写入 `desktop.json`。
 - 桌面日志仅在后端内存（最多 500 条，重启清空，不落盘、不上传），不输出密钥、设备种子、原始指纹分量或完整邀请码（用户主动「复制邀请码」到剪贴板除外）；CLI 输出只显示建房密钥掩码与仅自己的邀请码明文。
 - 桌面端只显示核心返回的建房密钥掩码（`glhost_••••<末4位>`）；待确认的证书指纹只保存在核心内存，重启后需重新「验证指纹」。浏览器 `npm run dev` 的 TS Mock 预览仅用于界面设计，不接触真实密钥或服务器；生产构建已裁剪 Mock 与演示种子。
-- 非 Windows 上的 `secrets.json` 文件密钥存储（0600、`GLFILE2` 魔数）只是**测试回退**，不提供 DPAPI 保护，不应用于生产。v0.2.1 已修复 LN-001：此前 QA 测试与文档误写为旧魔数，实现与正确断言均为 `GLFILE2`；v0.2.2 未改动 `client/secret_*.go`，非 Windows 测试回退仍为 `GLFILE2`/`file-test-fallback`/`secrets.json`，Windows 生产仍严格使用 `GLDPAPI2`/`secrets.dat`，未放宽。
+- 非 Windows 上的 `secrets.json` 文件密钥存储（0600、`GLFILE2` 魔数）只是**测试回退**，不提供 DPAPI 保护，不应用于生产。v0.2.1 已修复 LN-001：此前 QA 测试与文档误写为旧魔数，实现与正确断言均为 `GLFILE2`；v0.2.2 与 v0.2.3 均未改动 `client/secret_*.go`，非 Windows 测试回退仍为 `GLFILE2`/`file-test-fallback`/`secrets.json`，Windows 生产仍严格使用 `GLDPAPI2`/`secrets.dat`，未放宽。
 - 任何能在本机以你的用户身份运行的进程都可以读取 `config.json`/`state.json`（哈希与元数据）、尝试连接回环映射或在你已解锁的会话中滥用 DPAPI 解密。这是本机账户安全的固有边界；不要在共用/不受信账户上配置房主身份。
 
 ## 3. 邀请码、角色与成员吊销
@@ -178,10 +178,10 @@
 
 ### 4.1 它是什么、能做什么
 
-- `glhost_` 后接 52 位 z-base-32（共 59 字符），编码 256 bit 高熵随机数。v0.2.x 用 `gamelink/v2/*` 域分离派生 Ed25519 密钥对（v0.2.2 未改动）；服务端只保存派生公钥 `host_public_key`，**不保存、也无法还原建房密钥**。
+- `glhost_` 后接 52 位 z-base-32（共 59 字符），编码 256 bit 高熵随机数。v0.2.x 用 `gamelink/v2/*` 域分离派生 Ed25519 密钥对（v0.2.3 未改动）；服务端只保存派生公钥 `host_public_key`，**不保存、也无法还原建房密钥**。
 - 持有建房密钥的客户端能完成 `HOST_AUTH`，从而在**该服务端上**创建/打开/删除网络、声明/修改/删除自己的隧道、管理成员角色、移出成员、锁定/解锁/删除任意隧道、生成/撤销自己的邀请码、查看全部邀请记录。
 - 每台服务端只有一个房主主体；没有 2FA、没有多房主、没有审批、不能把房主授予成员。同一网络的第二个房主会话会接管第一个（旧会话 `REPLACED`）。
-- **旧 v0.1.x 建房密钥不沿用**：v1 与 v2 的派生标签不同，旧配置也被拒绝；v0.2.2 必须重新 `init` 生成新密钥，旧密钥不能认证新服务端。
+- **旧 v0.1.x 建房密钥不沿用**：v1 与 v2 的派生标签不同，旧配置也被拒绝；v0.2.3 必须重新 `init` 生成新密钥，旧密钥不能认证新服务端。
 
 ### 4.2 保管要求
 
@@ -195,10 +195,10 @@
 | 情形 | 后果 | 处理 |
 |---|---|---|
 | 建房密钥泄露 | 攻击者可认证为房主：顶掉你的会话、创建/删除网络、改隧道、踢人、换邀请码、锁定/解锁 | 立即用 `gamelink-server init --rotate-host-key --config <v2 配置>` 只轮换房主公钥并重启服务，使旧建房密钥失效；审计网络/成员/隧道/邀请；视情况再用 `init --force` 重签证书并重新分发邀请码；提醒成员 |
-| 建房密钥丢失（无备份） | 无法再以房主身份管理该服务端上的网络；**不可找回**（服务端只有公钥） | 用 `init --rotate-host-key` 生成新密钥并更新 v2 配置的 `host_public_key` 后重启；新密钥成为房主主体，可重新打开并管理原有 v2 网络（角色/成员/隧道/邀请哈希/封禁按 `state_file` v2 保留，证书指纹不变）。**前提是 v2 配置合法**；v1 配置会被拒绝，v0.2.2 无 v1 迁移 |
+| 建房密钥丢失（无备份） | 无法再以房主身份管理该服务端上的网络；**不可找回**（服务端只有公钥） | 用 `init --rotate-host-key` 生成新密钥并更新 v2 配置的 `host_public_key` 后重启；新密钥成为房主主体，可重新打开并管理原有 v2 网络（角色/成员/隧道/邀请哈希/封禁按 `state_file` v2 保留，证书指纹不变）。**前提是 v2 配置合法**；v1 配置会被拒绝，v0.2.3 无 v1 迁移 |
 | 怀疑服务器整体被入侵 / 证书私钥泄露 | 旧指纹不再可信；中继内容可能已被截获 | 停机并取证；备份后归档旧数据；用 `init --force`（或清空目录后全新 `init`）生成**新**建房密钥、新证书/私钥/配置，指纹变化；**移走旧 v2 `state_file`**（`--force` 不清理它）在全新空状态上启动；重新创建网络并分发新邀请码；旧邀请码/旧成员/旧封禁全部作废；旧建房密钥作废 |
 | 只想整体重新开始 | 产生新建房密钥、新证书/指纹 | 停服务、备份并移走旧 v2 `state_file`；`init --force`（Docker 带 `--listen 0.0.0.0:8443`）后启动；旧建房密钥与旧邀请码全部失效；房主重新固定新指纹、重建网络；成员清数据重新导入新码；自定义 `limits`/`rate_limits` 重置 |
-| 从 v0.1.x 升级到 v0.2.2 | v1 配置/状态被拒，旧证书/密钥/邀请/成员均不兼容 | 按[升级说明](release-v0.2.2.md)：备份并归档旧数据 → 移走旧 `server.json`/`certs`/`state.json` → 全新 `init`（新密钥/新证书/新指纹）→ 房主重新添加服务器并固定新指纹、重建网络与邀请 → 客户端清旧数据后重新导入 |
+| 从 v0.1.x 升级到 v0.2.3 | v1 配置/状态被拒，旧证书/密钥/邀请/成员均不兼容 | 按[升级说明](release-v0.2.3.md)：备份并归档旧数据 → 移走旧 `server.json`/`certs`/`state.json` → 全新 `init`（新密钥/新证书/新指纹）→ 房主重新添加服务器并固定新指纹、重建网络与邀请 → 客户端清旧数据后重新导入 |
 
 > 两种轮换方式的区别：`init --rotate-host-key --config <v2 配置>` **只**更新配置中的 `host_public_key`，不动证书、私钥、`state_file` v2 与其他配置字段，因此证书指纹不变、成员无需新邀请码——适用于「v2 建房密钥泄露或丢失，但服务器与证书私钥未失守」。`init --force` **全量**重建配置、证书与私钥（不触碰 `state_file`；v2 状态保留时需要你自行决定是否清空），指纹改变，所有旧邀请码失效。两者都需要重启服务端使新公钥生效。具体命令与顺序见 [deploy-systemd.md](deploy-systemd.md) 与 [deploy-docker.md](deploy-docker.md) 的「轮换、重新初始化与升级」。
 
@@ -210,11 +210,11 @@
 
 - [ ] 以**专用非 root 用户**运行（Docker 镜像 `USER` 非 root；systemd `User=gamelink`），无 shell、无 sudo。
 - [ ] 只读程序与系统文件：Docker `read_only: true` + 仅挂载可写数据目录；systemd `ProtectSystem=strict` + `ReadWritePaths=/var/lib/gamelink`。
-- [ ] 丢弃全部 Linux capabilities。**Docker 部署（默认）**：`cap_drop: [ALL]` 且**不补回任何 capability**（不写 `cap_add`），默认监听高位 `8443/udp`——非 root 容器在 host 网络下用 `cap_add: [NET_BIND_SERVICE]` 实测无法绑定 443（v0.1.0 Linux 实机 D1），不要依赖该做法。**原生/systemd 部署**：默认直接绑定 `443/udp`，由 `deploy/gamelink-server.service` 的 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 与 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` 仅授予这一项能力（systemd 的授予机制与 Docker 不同；该路径仍待真实 Linux 复测，首次部署按 [deploy-systemd.md](deploy-systemd.md) 验证）。v0.2.1 与 v0.2.2 均未改动两套端口方案。
+- [ ] 丢弃全部 Linux capabilities。**Docker 部署（默认）**：`cap_drop: [ALL]` 且**不补回任何 capability**（不写 `cap_add`），默认监听高位 `8443/udp`——非 root 容器在 host 网络下用 `cap_add: [NET_BIND_SERVICE]` 实测无法绑定 443（v0.1.0 Linux 实机 D1），不要依赖该做法。**原生/systemd 部署**：默认直接绑定 `443/udp`，由 `deploy/gamelink-server.service` 的 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 与 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` 仅授予这一项能力（systemd 的授予机制与 Docker 不同；该路径仍待真实 Linux 复测，首次部署按 [deploy-systemd.md](deploy-systemd.md) 验证）。v0.2.1、v0.2.2 与 v0.2.3 均未改动两套端口方案。
 - [ ] `no-new-privileges`；不挂载 `docker.sock`；不映射 Docker daemon 端口。
 - [ ] 配置文件、服务端证书私钥、`state_file` 的权限与属主收紧：私钥与状态文件 `0600` 归服务用户；配置 `0640 root:gamelink`（可选加固，`0600` 归服务用户亦可）；证书 `0644`；数据目录 `0700`。首次以 root `init` 后按部署文档做一次性 `chown`/`chmod`；此后覆盖写会保留属主/属组与权限位，无法保留时报错中止而不替换原文件。真实配置、证书、状态、日志均不入库（`.gitignore` 已覆盖）。
 - [ ] 容器设置内存/CPU/PID 上限（可选但推荐），避免个别异常拖垮宿主机。
-- [ ] 保护旧版本备份：v0.1.x 的 `server.json`/`state.json`/证书与 v0.2.2 备份分开归档、加密、限制访问；不要把 v1 文件放回 v0.2.2 运行目录。
+- [ ] 保护旧版本备份：v0.1.x 的 `server.json`/`state.json`/证书与 v0.2.3 备份分开归档、加密、限制访问；不要把 v1 文件放回 v0.2.3 运行目录。
 
 ### 5.2 网络与防火墙
 
@@ -230,7 +230,7 @@
 - [ ] 启用 `state_file` v2（生产必须），并确保其所在目录可写、有足够空间；了解纯内存模式重启会丢失全部网络、成员、邀请与封禁。
 - [ ] 确认状态文件/配置文件不是 v1 残留；若启动日志报版本错误或状态解析错误，**不要**删除错误后强行覆盖——先备份取证，再按升级/恢复流程处理。
 - [ ] 日志级别保持默认 `info`（或 `warn`）；确认日志中不出现邀请码、建房密钥、邀请密钥、签名、设备种子、原始指纹分量或负载内容。限制日志文件访问权限并配置轮转，避免填满磁盘。
-- [ ] 只把必要端口暴露给公网；不要暴露调试端口、指标端口或管理接口（v0.2.2 不提供这些）。
+- [ ] 只把必要端口暴露给公网；不要暴露调试端口、指标端口或管理接口（v0.2.3 不提供这些）。
 - [ ] 服务以优雅停机响应 `SIGTERM`/`docker stop`（停止接受新会话、发送 `EVENT_GOING_AWAY{server shutdown}`、落盘 v2 状态后退出）；`restart: unless-stopped` 或 systemd `Restart=on-failure` 自动拉起后客户端会重连。
 - [ ] 不把 `log_level` 调到 `debug` 长期运行；若排查使用，结束后恢复并清理日志。
 
@@ -238,21 +238,21 @@
 
 - [ ] 定期备份 `state_file`（v2）、服务端配置（`version: 2`）与证书/私钥（加密保存、限制访问）；建房密钥单独离线备份。备份后可用 `healthcheck`/重启恢复演练验证。
 - [ ] 在测试环境验证恢复流程：沿用同一 `cert_file`/`key_file` 时指纹不变；`state_file` v2 恢复后网络、角色、隧道参数/锁/配额/保留标记、邀请记录与封禁指纹回到备份时刻（在线状态重置为离线，客户端重连恢复）。
-- [ ] **v0.2.x 小版本升级**只替换可执行文件/镜像、保留 v2 配置/证书/私钥/`state_file`；升级前备份、升级后核对版本 `0.2.2 (protocol v2)`、指纹未变、状态仍在与客户端重连。
-- [ ] **从 v0.1.x 升级到 v0.2.2**：不是替换二进制即可。备份旧数据 → 停旧服务 → 归档并移走旧 v1 配置、证书与 `state_file` → 用 v0.2.2 **全新 `init`**（Docker `--listen 0.0.0.0:8443`；systemd `--listen 0.0.0.0:443` 与 v2 路径）→ 启动空状态 v2 服务 → 重新创建网络/分发新 `GLI2` 邀请码。回滚 v0.1.x 时二进制、旧配置/证书/v1 状态必须一起回到备份；不要混用版本（回滚后 v2 期间产生的新数据不会被 v1 理解）。详见 [release-v0.2.2.md](release-v0.2.2.md)、[deploy-docker.md](deploy-docker.md) 第 10.4 节、[deploy-systemd.md](deploy-systemd.md) 第 10.4 节。
-- [ ] v0.1.0→v0.1.1 的 Docker 端口迁移与旧复测说明仅属历史，见归档的 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.2 的 Docker 默认仍是 8443/udp、systemd 仍是 443/udp。
+- [ ] **v0.2.x 小版本升级**（含 v0.2.0/v0.2.1/v0.2.2→v0.2.3）只替换可执行文件/镜像、保留 v2 配置/证书/私钥/`state_file` 与客户端数据；升级前备份、升级后核对版本 `0.2.3 (protocol v2)`、指纹未变、状态仍在与客户端重连。v0.2.3 的修复在客户端与测试层，服务端产品代码未改，但服务端/CLI/桌面仍应一起升至 0.2.3/2.0.3。
+- [ ] **从 v0.1.x 升级到 v0.2.3**：不是替换二进制即可。备份旧数据 → 停旧服务 → 归档并移走旧 v1 配置、证书与 `state_file` → 用 v0.2.3 **全新 `init`**（Docker `--listen 0.0.0.0:8443`；systemd `--listen 0.0.0.0:443` 与 v2 路径）→ 启动空状态 v2 服务 → 重新创建网络/分发新 `GLI2` 邀请码。回滚 v0.1.x 时二进制、旧配置/证书/v1 状态必须一起回到备份；不要混用版本（回滚后 v2 期间产生的新数据不会被 v1 理解）。详见 [release-v0.2.3.md](release-v0.2.3.md)、[deploy-docker.md](deploy-docker.md) 第 10.4 节、[deploy-systemd.md](deploy-systemd.md) 第 10.4 节。
+- [ ] v0.1.0→v0.1.1 的 Docker 端口迁移与旧复测说明仅属历史，见归档的 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.3 的 Docker 默认仍是 8443/udp、systemd 仍是 443/udp。
 
 ### 5.5 服务端被入侵后的应急顺序
 
 1. 隔离主机（停止服务或断网），保留现场与日志用于取证；通知成员暂停使用。
 2. 备份后归档旧配置/状态；轮换建房密钥并重新生成服务端证书/私钥（**指纹改变**）；准备全新空状态（不信任被入侵后的 `state_file`，其内容可能被篡改，且状态里保存了成员指纹哈希/邀请哈希/封禁记录）。
-3. 用新指纹与新建房密钥启动 v0.2.2 服务端；为各网络重新创建并分发新的 `GLI2` 邀请码；旧邀请码、旧封禁、旧成员全部作废。
+3. 用新指纹与新建房密钥启动 v0.2.3 服务端；为各网络重新创建并分发新的 `GLI2` 邀请码；旧邀请码、旧封禁、旧成员全部作废。
 4. 成员端清空旧数据目录并重新导入新邀请码（旧设备种子/旧成员身份不应再被视为可信）；房主端更新服务器指纹与新建房密钥。若房主电脑也可能被入侵，另换一台受信设备管理房主身份。
 5. 复盘入口（弱 SSH、未更新组件、混布服务、泄露的证书私钥、`secrets.dat`/建房密钥备份、过宽的备份访问权限等）。
 
 ## 6. Docker 与 UFW / 宿主防火墙的风险
 
-Docker 与宿主防火墙（UFW、firewalld、直接写 nftables/iptables）的交互是自建服务最常见的「以为关了、其实开着」来源，部署时务必了解（v0.2.2 的模板与 v0.1.1 相同，默认 8443/udp + host 网络 + 无 capability）：
+Docker 与宿主防火墙（UFW、firewalld、直接写 nftables/iptables）的交互是自建服务最常见的「以为关了、其实开着」来源，部署时务必了解（v0.2.3 的模板与 v0.1.1 相同，默认 8443/udp + host 网络 + 无 capability）：
 
 1. **`-p`/`ports:` 发布的端口会绕过 UFW。** Docker 把发布端口写成 `DOCKER`/`DNAT` 规则，在 UFW 的 `INPUT` 规则之前被处理。即使 `ufw status` 显示 `8443/udp DENY`，`ports: ["8443:8443/udp"]` 仍会把端口发布到所有网卡。不要在发布端口的同时依赖 UFW 拦截它；Docker 默认模板使用 host 网络且不发布 `ports:`。
 2. **`docker-proxy`（userland proxy）可能抹掉真实客户端 IP。** 桥接网络 + 端口发布下，连接可能经 `docker-proxy` 转发，服务端看到的源 IP 变成 Docker 网桥网关地址（如 `172.17.0.1`）。后果：按 IP 的连接数/认证失败/加入限速把**所有成员算成同一个 IP**，一个滥用者就能拖累所有人；日志里的客户端 IP 也失去意义。
@@ -290,7 +290,7 @@ sudo ss -lunp | grep ':8443'     # 仅应看到 gamelink-server 的 UDP 监听�
 9. **成员加入无人工审核**：任何持有有效邀请码的设备都能作为访客加入，直到成员上限（默认 32，含离线成员）；离线成员仍占名额与配额。
 10. **状态依赖磁盘与服务端**：`state_file` 丢失/纯内存模式重启会丢失全部网络/角色/邀请/封禁；客户端 `secrets.dat` 丢失会丢失建房密钥/设备身份/自己的邀请明文（成员需新邀请码；房主可轮换）。
 11. **客户端形态限制**：Windows 图形客户端 + Go 客户端核心/测试 CLI；无移动端、无系统级常驻服务、无企业集中管理/审计、无自动更新器；图形客户端未签名。
-12. **v0.2.x（当前 v0.2.2）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1 与 v0.2.2 沿用；旧配置/状态/邀请码/密钥容器不迁移；详见 [release-v0.2.2.md](release-v0.2.2.md)（升级步骤）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
+12. **v0.2.x（当前 v0.2.3）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1、v0.2.2 与 v0.2.3 沿用；旧配置/状态/邀请码/密钥容器不迁移；详见 [release-v0.2.3.md](release-v0.2.3.md)（升级步骤）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
 13. **无抗 DDoS 承诺、无匿名性承诺**；运营者需自行负责所在司法辖区内的合规使用，只在自己拥有或获授权的服务器上部署，只中继你有权共享的游戏流量。
 
 ## 8. 报告安全问题
@@ -302,5 +302,5 @@ sudo ss -lunp | grep ':8443'     # 仅应看到 gamelink-server 的 UDP 监听�
 - [protocol.md](protocol.md)：安全强制检查清单、错误码、角色权限辅助、邀请码/指纹格式、`state_file` v2、配置默认值。
 - [architecture.md](architecture.md)：组件、持久化网络、角色/邀请/指纹/配额/锁定、多所有者数据平面、寻址约束。
 - [client-v2-api.md](client-v2-api.md)：客户端核心的错误/终态/托盘/关闭行为。
-- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：加固后的部署示例、备份、轮换、v0.1.x→v0.2.2 全新初始化与 v0.2.0/v0.2.1→v0.2.2 保数据升级。
-- [`SECURITY.md`](../SECURITY.md)：漏洞报告方式、支持版本与范围；[`LICENSE`](../LICENSE)：MIT 许可证；[release.md](release.md)、[release-v0.2.2.md](release-v0.2.2.md)：发布清单、升级与验证边界；[server-retest-v0.2.2.md](server-retest-v0.2.2.md)：v0.2.2 Linux 多轮 `-race` 与保数据升级复测任务书；历史 [release-v0.2.1.md](release-v0.2.1.md)、[server-retest-v0.2.1.md](server-retest-v0.2.1.md)。
+- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：加固后的部署示例、备份、轮换、v0.1.x→v0.2.3 全新初始化与 v0.2.0/v0.2.1/v0.2.2→v0.2.3 保数据升级。
+- [`SECURITY.md`](../SECURITY.md)：漏洞报告方式、支持版本与范围；[`LICENSE`](../LICENSE)：MIT 许可证；[release.md](release.md)、[release-v0.2.3.md](release-v0.2.3.md)：发布清单、升级与验证边界；[server-retest-v0.2.3.md](server-retest-v0.2.3.md)：v0.2.3 Linux 多轮 `-race`、Docker/systemd 实机与保数据升级复测任务书；历史 [release-v0.2.2.md](release-v0.2.2.md)、[release-v0.2.1.md](release-v0.2.1.md)、[server-retest-v0.2.2.md](server-retest-v0.2.2.md)、[server-retest-v0.2.1.md](server-retest-v0.2.1.md)。

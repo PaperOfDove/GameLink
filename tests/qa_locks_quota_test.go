@@ -13,7 +13,7 @@ import (
 // 锁不改 enabled、立即离线且映射撤销；所有者启用被 TUNNEL_LOCKED 拒绝；访客保留仅可删除；管理员可删访客保留隧道。
 func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	c := newQACluster(t, "QA 锁规则")
-	ctx := qaCtx(t, 12*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	hostEcho, adminEcho, admin2Echo, playerEcho := startQATCPEcho(t, "HOST"), startQATCPEcho(t, "ADMIN"), startQATCPEcho(t, "ADMIN2"), startQATCPEcho(t, "PLAYER")
 	extH, extA, extB, extP := freeTCPPort(t), freeTCPPort(t), freeTCPPort(t), freeTCPPort(t)
@@ -34,7 +34,7 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	tcpEchoTaggedVia(t, guestAddrA, "ADMIN", []byte("before-host-lock"))
 
 	// ---- 管理员锁玩家隧道（admin 级）----
-	st, err := admin.mgr.LockTunnel(ctx, c.nid, playerSID)
+	st, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, playerSID)
 	if err != nil {
 		t.Fatalf("admin LockTunnel(player): %v", err)
 	}
@@ -49,12 +49,12 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	// 请求者映射撤销：访客不能连接被锁隧道。
 	tcpExpectNoListener(t, guestAddrP, 4*time.Second)
 	// 所有者不能启用被锁隧道（客户端预检/服务端强制 TUNNEL_LOCKED）；可停用（enabled=false）但仍离线。
-	_, err = player.mgr.SetTunnelEnabled(ctx, c.nid, playerSID, true)
+	_, err = player.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, true)
 	qaExpectErrCode(t, err, protocol.CodeTunnelLocked)
 	// 幂等：再次 enable 仍 TUNNEL_LOCKED。
-	_, err = player.mgr.SetTunnelEnabled(ctx, c.nid, playerSID, true)
+	_, err = player.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, true)
 	qaExpectErrCode(t, err, protocol.CodeTunnelLocked)
-	st, err = player.mgr.SetTunnelEnabled(ctx, c.nid, playerSID, false)
+	st, err = player.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, false)
 	if err != nil {
 		t.Fatalf("owner disable while locked should be allowed: %v", err)
 	}
@@ -63,9 +63,9 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 		t.Fatalf("owner disable while locked state wrong: %+v", pt)
 	}
 	// 管理员不能直接启停他人隧道；其他管理员可解 admin 级锁；锁清除后 enabled 仍为 false（不自动恢复）。
-	_, err = admin.mgr.SetTunnelEnabled(ctx, c.nid, playerSID, true)
+	_, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, true)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
-	st, err = admin2.mgr.UnlockTunnel(ctx, c.nid, playerSID)
+	st, err = admin2.mgr.UnlockTunnel(qaOpCtx(t), c.nid, playerSID)
 	if err != nil {
 		t.Fatalf("admin2 UnlockTunnel(admin-level lock): %v", err)
 	}
@@ -74,31 +74,31 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 		t.Fatalf("after admin unlock: lock must clear but enabled stays false/offline: %+v", pt)
 	}
 	// 所有者重新启用 → 在线、映射重建、可回显。
-	if _, err = player.mgr.SetTunnelEnabled(ctx, c.nid, playerSID, true); err != nil {
+	if _, err = player.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, true); err != nil {
 		t.Fatalf("owner re-enable after unlock: %v", err)
 	}
 	qaWaitTunnelOnline(t, guest.mgr, c.nid, playerSID, 6*time.Second)
 	tcpEchoTaggedVia(t, guestAddrP, "PLAYER", []byte("after-admin-unlock"))
 
 	// ---- 管理员不能锁管理员/房主/自己的隧道 ----
-	if _, err := admin.mgr.LockTunnel(ctx, c.nid, admin2SID); err == nil {
+	if _, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, admin2SID); err == nil {
 		t.Fatal("admin locked another admin's tunnel")
 	} else {
 		qaExpectErrCode(t, err, protocol.CodeForbidden)
 	}
-	if _, err := admin.mgr.LockTunnel(ctx, c.nid, hostSID); err == nil {
+	if _, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, hostSID); err == nil {
 		t.Fatal("admin locked host tunnel")
 	} else {
 		qaExpectErrCode(t, err, protocol.CodeForbidden)
 	}
-	if _, err := admin.mgr.LockTunnel(ctx, c.nid, adminSID); err == nil {
+	if _, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID); err == nil {
 		t.Fatal("admin locked own tunnel")
 	} else {
 		qaExpectErrCode(t, err, protocol.CodeForbidden)
 	}
 
 	// ---- 房主锁管理员隧道（host 级）----
-	st, err = c.host.mgr.LockTunnel(ctx, c.nid, adminSID)
+	st, err = c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID)
 	if err != nil {
 		t.Fatalf("host LockTunnel(admin): %v", err)
 	}
@@ -108,19 +108,19 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	}
 	tcpExpectNoListener(t, guestAddrA, 4*time.Second)
 	// 管理员所有者不能启用；管理员不能解锁/覆盖房主锁；管理员仍可停用自己的被锁隧道。
-	_, err = admin.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, true)
+	_, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, true)
 	qaExpectErrCode(t, err, protocol.CodeTunnelLocked)
-	_, err = admin.mgr.UnlockTunnel(ctx, c.nid, adminSID)
+	_, err = admin.mgr.UnlockTunnel(qaOpCtx(t), c.nid, adminSID)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
-	_, err = admin.mgr.LockTunnel(ctx, c.nid, adminSID)
+	_, err = admin.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
 	// 另一管理员也不能解锁房主锁/覆盖。
-	_, err = admin2.mgr.UnlockTunnel(ctx, c.nid, adminSID)
+	_, err = admin2.mgr.UnlockTunnel(qaOpCtx(t), c.nid, adminSID)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
-	_, err = admin2.mgr.LockTunnel(ctx, c.nid, adminSID)
+	_, err = admin2.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
 	// 管理员可在被房主锁定时停用自己的隧道（enabled 变 false）。
-	st, err = admin.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, false)
+	st, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, false)
 	if err != nil {
 		t.Fatalf("owner disable under host lock: %v", err)
 	}
@@ -128,14 +128,14 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 		t.Fatalf("owner disable under host lock state wrong: %+v", at)
 	}
 	// 房主解锁；不自动恢复（enabled=false）；所有者启用后在线。
-	st, err = c.host.mgr.UnlockTunnel(ctx, c.nid, adminSID)
+	st, err = c.host.mgr.UnlockTunnel(qaOpCtx(t), c.nid, adminSID)
 	if err != nil {
 		t.Fatalf("host UnlockTunnel: %v", err)
 	}
 	if at = mustTunnel(t, st, adminSID); at.Lock != nil || at.Enabled || at.Online {
 		t.Fatalf("after host unlock state wrong: %+v", at)
 	}
-	if _, err = admin.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, true); err != nil {
+	if _, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, true); err != nil {
 		t.Fatalf("admin re-enable after host unlock: %v", err)
 	}
 	qaWaitTunnelOnline(t, guest.mgr, c.nid, adminSID, 6*time.Second)
@@ -161,17 +161,17 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	tcpExpectNoListener(t, loopbackAddr(t, admin2.mgr, c.nid, extG), 4*time.Second)
 	// 访客：启停/改参数恒 TUNNEL_RETAINED（true/false 都一样）；可删除自有保留隧道。
 	for _, wantEnabled := range []bool{true, false} {
-		_, err = guest.mgr.SetTunnelEnabled(ctx, c.nid, gSID, wantEnabled)
+		_, err = guest.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, gSID, wantEnabled)
 		qaExpectErrCode(t, err, protocol.CodeTunnelRetained)
 	}
-	_, err = guest.mgr.UpdateTunnel(ctx, c.nid, gSID, client.TunnelInput{Name: "renamed", Protocol: "tcp", LocalPort: gEcho.port, ExternalPort: extG})
+	_, err = guest.mgr.UpdateTunnel(qaOpCtx(t), c.nid, gSID, client.TunnelInput{Name: "renamed", Protocol: "tcp", LocalPort: gEcho.port, ExternalPort: extG})
 	qaExpectErrCode(t, err, protocol.CodeTunnelRetained)
 	// 托盘：访客无可启停隧道 → 不可切换、Toggle 为 no-op，不绕过保留。
 	tsi := guest.mgr.TunnelSwitchState()
 	if tsi.CanToggle || tsi.WillDisable || tsi.Action != "none" || tsi.EnabledCount != 0 || tsi.EligibleCount != 0 || tsi.OwnTunnelCount != 1 || tsi.Label != "" {
 		t.Fatalf("guest tray state wrong for retained-only tunnels: %+v", tsi)
 	}
-	tres, err := guest.mgr.ToggleAllTunnels(ctx)
+	tres, err := guest.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("guest ToggleAllTunnels: %v", err)
 	}
@@ -179,18 +179,18 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 		t.Fatalf("guest toggle on retained-only tunnels must be no-op: %+v", tres)
 	}
 	// 房主/管理员不能锁访客保留隧道。
-	if _, err := c.host.mgr.LockTunnel(ctx, c.nid, gSID); err == nil {
+	if _, err := c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, gSID); err == nil {
 		t.Fatal("host locked guest-retained tunnel")
 	} else {
 		qaExpectErrCode(t, err, protocol.CodeForbidden)
 	}
-	if _, err := admin.mgr.LockTunnel(ctx, c.nid, gSID); err == nil {
+	if _, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, gSID); err == nil {
 		t.Fatal("admin locked guest-retained tunnel")
 	} else {
 		qaExpectErrCode(t, err, protocol.CodeForbidden)
 	}
 	// 管理员可删除访客保留隧道；删除后从快照消失。
-	if _, err := admin.mgr.DeleteTunnel(ctx, c.nid, gSID); err != nil {
+	if _, err := admin.mgr.DeleteTunnel(qaOpCtx(t), c.nid, gSID); err != nil {
 		t.Fatalf("admin DeleteTunnel(guest-retained): %v", err)
 	}
 	qaWaitTunnelGone(t, guest.mgr, c.nid, gSID, 6*time.Second)
@@ -201,7 +201,7 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	gSID2 := mustCreateTunnel(t, guest.mgr, c.nid, client.TunnelInput{Name: "guest-own-delete", Protocol: "tcp", LocalPort: gEcho.port, ExternalPort: freeTCPPort(t)})
 	c.setRole(t, c.host, guest, qaStatus(t, guest.mgr, c.nid).MyMemberID, protocol.RoleGuest)
 	qaWaitTunnel(t, guest.mgr, c.nid, gSID2, 6*time.Second, "second guest tunnel retained", func(tt protocol.Tunnel) bool { return tt.GuestRetained && !tt.Enabled })
-	if _, err := guest.mgr.DeleteTunnel(ctx, c.nid, gSID2); err != nil {
+	if _, err := guest.mgr.DeleteTunnel(qaOpCtx(t), c.nid, gSID2); err != nil {
 		t.Fatalf("guest delete own retained tunnel: %v", err)
 	}
 	qaWaitTunnelGone(t, guest.mgr, c.nid, gSID2, 6*time.Second)
@@ -212,7 +212,7 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 // 被锁的免配额隧道保持离线；删除至 ≤2 恢复 quota_disabled 与在线；托盘启用跳过 quota_disabled（QUOTA_EXCEEDED）且不绕过。
 func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	c := newQACluster(t, "QA 玩家配额")
-	ctx := qaCtx(t, 15*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	e1, e2, e3 := startQATCPEcho(t, "P1"), startQATCPEcho(t, "P2"), startQATCPEcho(t, "P3")
 	x1, x2, x3 := freeTCPPort(t), freeTCPPort(t), freeTCPPort(t)
@@ -224,8 +224,17 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	pt2 := mustCreateTunnel(t, member.mgr, c.nid, client.TunnelInput{Name: "quota-2", Protocol: "tcp", LocalPort: e2.port, ExternalPort: x2})
 	time.Sleep(1050 * time.Millisecond)
 	pt3 := mustCreateTunnel(t, member.mgr, c.nid, client.TunnelInput{Name: "quota-3", Protocol: "tcp", LocalPort: e3.port, ExternalPort: x3})
-	// 管理员阶段不受玩家 2 条配额限制（3 条均可在线）。
-	st := qaStatus(t, c.host.mgr, c.nid)
+	// 管理员阶段不受玩家 2 条配额限制（3 条均可在线）。房主快照由服务端广播异步更新：带超时等待三条均在线且免配额，
+	// 而不是在成员侧操作返回后立即读取房主快照（避免慢机/高负载下快照尚未送达的假失败）。
+	st := qaWaitStatus(t, c.host.mgr, c.nid, 6*time.Second, "host snapshot sees admin's 3 tunnels online/quota-free", func(s client.NetworkStatus) bool {
+		for _, sid := range []string{pt1, pt2, pt3} {
+			tt, ok := qaTunnel(s, sid)
+			if !ok || !tt.Online || tt.QuotaDisabled {
+				return false
+			}
+		}
+		return true
+	})
 	for _, sid := range []string{pt1, pt2, pt3} {
 		if tt := mustTunnel(t, st, sid); !tt.Online || tt.QuotaDisabled {
 			t.Fatalf("admin's 3 tunnels should all be online/quota-free: %+v", tt)
@@ -253,9 +262,9 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, x3), "P3", []byte("quota-3-online"))
 
 	// 玩家启用 quota_disabled 隧道 → QUOTA_EXCEEDED（客户端预检/服务端拒绝）；创建第 4 条也被拒。
-	_, err := member.mgr.SetTunnelEnabled(ctx, c.nid, pt1, true)
+	_, err := member.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, pt1, true)
 	qaExpectErrCode(t, err, protocol.CodeQuotaExceeded)
-	_, err = member.mgr.CreateTunnel(ctx, c.nid, client.TunnelInput{Name: "quota-4", Protocol: "tcp", LocalPort: e1.port, ExternalPort: freeTCPPort(t)})
+	_, err = member.mgr.CreateTunnel(qaOpCtx(t), c.nid, client.TunnelInput{Name: "quota-4", Protocol: "tcp", LocalPort: e1.port, ExternalPort: freeTCPPort(t)})
 	qaExpectErrCode(t, err, protocol.CodeQuotaExceeded)
 
 	// ---- 托盘：存在启用项 → 对全部 enabled=true 的非保留自有隧道发停用（被配额禁用但 enabled=true 的 pt1 也可停用）；
@@ -264,7 +273,7 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	if !tsi.CanToggle || !tsi.WillDisable || tsi.Action != "disable" || tsi.EnabledCount != 3 || tsi.OwnTunnelCount != 3 || tsi.Label != "关闭所有隧道" {
 		t.Fatalf("player tray state before disable wrong: %+v", tsi)
 	}
-	res, err := member.mgr.ToggleAllTunnels(ctx)
+	res, err := member.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("player ToggleAllTunnels(disable): %v", err)
 	}
@@ -290,7 +299,7 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	if !tsi.CanToggle || tsi.WillDisable || tsi.Action != "enable" || tsi.EnabledCount != 0 || tsi.EligibleCount != 2 || tsi.Label != "开启所有隧道" {
 		t.Fatalf("player tray state before enable wrong: %+v", tsi)
 	}
-	res, err = member.mgr.ToggleAllTunnels(ctx)
+	res, err = member.mgr.ToggleAllTunnels(qaOpCtx(t))
 	if err != nil {
 		t.Fatalf("player ToggleAllTunnels(enable): %v", err)
 	}
@@ -311,16 +320,16 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	}
 	qaWaitTunnelOnline(t, member.mgr, c.nid, pt2, 6*time.Second)
 	qaWaitTunnelOnline(t, member.mgr, c.nid, pt3, 6*time.Second)
-	// pt1 未被任何切换绕过：仍 quota_disabled、离线、enabled 保持 false（已被停用）。
-	time.Sleep(150 * time.Millisecond)
+	// 事件驱动屏障：pt2/pt3 已在线且访客经 pt2 的真实 TCP 回显成功后再核对 pt1 未被任何切换绕过
+	//（仍 quota_disabled、离线、enabled 保持 false），取代原来固定的 150ms sleep 观察窗口。
+	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, x2), "P2", []byte("pt2-back-online"))
 	if tt := mustTunnel(t, qaStatus(t, member.mgr, c.nid), pt1); !tt.QuotaDisabled || tt.Online || tt.Enabled {
 		t.Fatalf("pt1 was bypassed by tray toggle: %+v", tt)
 	}
-	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, x2), "P2", []byte("pt2-back-online"))
 
 	// ---- 管理员锁定免配额隧道 pt2：保持离线但仍免配额；pt1 仍 quota_disabled ----
 	admin, _ := c.joinAs(t, "QuotaAdminPC", newQAFP("qa/dev", "quota-admin"), protocol.RoleAdmin)
-	if _, err := admin.mgr.LockTunnel(ctx, c.nid, pt2); err != nil {
+	if _, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, pt2); err != nil {
 		t.Fatalf("admin lock pt2: %v", err)
 	}
 	t2 := qaWaitTunnel(t, member.mgr, c.nid, pt2, 6*time.Second, "pt2 admin-locked offline", func(tt protocol.Tunnel) bool {
@@ -334,14 +343,14 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	}
 	// 托盘此时：pt3 已启用、pt2 已启用（被锁也允许停用）→ 关闭所有；再次启用时 pt3 成功、pt2 被跳过 TUNNEL_LOCKED（若管理员已复原 enabled）。
 	// 先直接让所有者重新启用 pt1 → 仍 QUOTA_EXCEEDED（因为 pt2 仍占配额名额，总数 3）。
-	_, err = member.mgr.SetTunnelEnabled(ctx, c.nid, pt1, true)
+	_, err = member.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, pt1, true)
 	qaExpectErrCode(t, err, protocol.CodeQuotaExceeded)
 
 	// ---- 删除 pt3（免配额、启用中）：剩余 pt1、pt2 共 2 条 → pt1 清除 quota_disabled 并自动在线（enabled 仍为 true 才有资格；此处 pt1 当前 enabled=false）----
 	// 先把 pt1 置为 enabled=true？在 3 条时被 QUOTA_EXCEEDED 拒绝；规范中降级时旧超额隧道 enabled 可保留原值。
 	// 本场景 pt1 的 enabled 已在托盘关闭所有时被置 false，所以删除后仍需所有者自行启用：
 	// 但按规范“删除至 ≤2 恢复 quota_disabled 与在线”的前提是 enabled=true。为覆盖该路径，再建一个 3 条且 enabled 保留的场景见下。
-	if _, err := member.mgr.DeleteTunnel(ctx, c.nid, pt3); err != nil {
+	if _, err := member.mgr.DeleteTunnel(qaOpCtx(t), c.nid, pt3); err != nil {
 		t.Fatalf("player delete pt3: %v", err)
 	}
 	qaWaitTunnelGone(t, member.mgr, c.nid, pt3, 6*time.Second)
@@ -352,21 +361,21 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 		t.Fatalf("pt1 was disabled by tray before delete, so should stay disabled (quota-free, not auto-enabled): %+v", t1)
 	}
 	// 所有者可重新启用 pt1（现在配额已恢复）→ 在线。
-	if _, err := member.mgr.SetTunnelEnabled(ctx, c.nid, pt1, true); err != nil {
+	if _, err := member.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, pt1, true); err != nil {
 		t.Fatalf("player re-enable pt1 after quota recovery: %v", err)
 	}
 	qaWaitTunnel(t, member.mgr, c.nid, pt1, 6*time.Second, "pt1 online after re-enable", func(tt protocol.Tunnel) bool { return tt.Enabled && tt.Online && !tt.QuotaDisabled })
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, x1), "P1", []byte("pt1-recovered"))
 
 	// pt2 被管理员锁定：所有者尝试启用 → TUNNEL_LOCKED（锁优先于配额/其它）。
-	if _, err := member.mgr.SetTunnelEnabled(ctx, c.nid, pt2, true); err == nil {
+	if _, err := member.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, pt2, true); err == nil {
 		t.Fatal("enable of admin-locked pt2 unexpectedly succeeded")
 	} else {
 		// 当前 enabled 仍为 true 且被锁：SetTunnelEnabled(true) 应报 TUNNEL_LOCKED。
 		qaExpectErrCode(t, err, protocol.CodeTunnelLocked)
 	}
 	// 管理员解锁 pt2：enabled 仍为 true → 自动恢复在线（未超配额）。
-	if _, err := admin.mgr.UnlockTunnel(ctx, c.nid, pt2); err != nil {
+	if _, err := admin.mgr.UnlockTunnel(qaOpCtx(t), c.nid, pt2); err != nil {
 		t.Fatalf("admin unlock pt2: %v", err)
 	}
 	qaWaitTunnelOnline(t, member.mgr, c.nid, pt2, 6*time.Second)
@@ -391,7 +400,7 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	}
 	tcpExpectNoListener(t, loopbackAddr(t, guest.mgr, c.nid, x1), 4*time.Second)
 	// 删除最新一条 pt4 → 剩余 pt1、pt2 共 2 条 → pt1 清除 quota_disabled 且 enabled=true/无锁/所有者在线 → 自动恢复在线。
-	if _, err := member.mgr.DeleteTunnel(ctx, c.nid, pt4); err != nil {
+	if _, err := member.mgr.DeleteTunnel(qaOpCtx(t), c.nid, pt4); err != nil {
 		t.Fatalf("player delete pt4: %v", err)
 	}
 	qaWaitTunnel(t, member.mgr, c.nid, pt1, 6*time.Second, "pt1 auto-recovers online after deleting newest", func(tt protocol.Tunnel) bool {

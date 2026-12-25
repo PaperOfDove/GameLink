@@ -1,4 +1,10 @@
-# Game Link（鸽链）v0.2.2（`gamelink/2`）独立 QA 复验报告（含 v0.2.1 与 v0.2.0 基线原文）
+# Game Link（鸽链）v0.2.3（`gamelink/2`）独立 QA 复验报告（含 v0.2.2、v0.2.1、v0.2.0 历史原文）
+
+> **v0.2.3 阅读指引**：本文件 §0–§10 是 v0.2.2 QA 报告的**历史原文**（未改动的完整归档见 `tests/QA-REPORT-v0.2.2.md`，143,779 字节，SHA-256 `1AF74788265662D460389739D080A77FA7DA228F5792300F65DEC6A83C371896`，与本轮修改前的当前报告逐字节一致）；旧章节中的版本号/哈希/exe 大小/测试计数/缺陷编号均为 **v0.2.2 及更早的历史事实**，不代表 v0.2.3 当前值。**v0.2.3 的独立复验范围、当前版本/产物数值、实跑证据、结论与未实跑边界见 §11。**
+>
+> v0.2.3 复验角色：独立测试工程师（`qa`，任务 `t4 / qa-verify-023`，attempt `4fdc7533-ad4d-41e4-b5c2-b43aa5efdfac`，时间 2026-12-25 17:24 – 18:00 Asia/Shanghai）。v0.2.3 仅修改 `tests/`（测试代码、QA 报告与归档），未修改实现、共享包、服务端、客户端、CLI、桌面端、部署、根文档或发布产物。
+
+> **以下为 v0.2.2 历史指引原文（保留用于追溯 §0–§10 的基线口径）**：
 
 > **v0.2.2 阅读指引**：本文件 §0–§9 是 v0.2.1 QA 报告的**历史原文**（完整、未改动的归档见 `tests/QA-REPORT-v0.2.1.md`，101,708 字节，SHA-256 `F79910D6765C990C56CD5D1D7E7B6B668B20426577FC02F0185FE4B846FA95B3`，与本轮修改前的当前报告逐字节一致）；旧章节中的版本号/哈希/exe 大小/测试计数/缺陷编号均为 **v0.2.1 及更早的历史事实**，不代表 v0.2.2 当前值。**v0.2.2 的补救/复验范围、当前版本/产物数值、实跑证据、结论与未实跑边界见 §10。**
 >
@@ -694,3 +700,162 @@ Remove-Item Env:GOOS,Env:GOARCH,Env:CGO_ENABLED
 ---
 
 *报告结束。§0–§8 与 `tests/QA-REPORT-v0.2.0.md` 为 t6（qa-v2）v0.2.0 基线产出；§9 为 t4（qa-fix-verify-021）v0.2.1 独立 QA 产出；§10 与本轮 `tests/` 版本同步为 t4（qa-verify-022）v0.2.2 独立 QA 产出，v0.2.1 全文归档于 `tests/QA-REPORT-v0.2.1.md`；缺陷/观察已同步 captain。*
+
+---
+
+## 11. v0.2.3 独立 QA 复验：LN-R022-01 UDP 重连修复、测试稳定性审计与发布候选核对（2026-12-25）
+
+### 11.0 结论
+
+**PASS（Windows 本机可执行范围 + WSL2 Linux 真实 `-race` 范围）**。独立复验确认 v0.2.3 对 LN-R022-01 的修复是**真实客户端运行时竞态修复 + 测试同步强化**（不是纯测试改动）；未发现 v0.2.3 引入的实现回归、新阻断/高/中等级缺陷，也未发现需要回退该修复的问题。所有实跑证据与未实跑边界分列如下，不以未实跑项冒充通过。
+
+- **LN-R022-01 独立复验成立**：
+  - 旧版 `client/relay_session.go`（git `HEAD` / v0.2.2 blob，SHA-256 `d8f22be7fc9cbb8a46dd5f700b3afea3d857ac6718f084db4ce95acf63ed9227`）在新回归 `TestOwnerRelayDeliversDuringAuthSnapshotWindow` 下**确定性 FAIL（4.21s）**：`relay_owner_ready_test.go:154: early owner-side UDP datagram never reached the waiting relay path while snapshot sync was held`（首包在 `rn==nil` 时被丢弃，未进入等待登记路径）；同测试在当前修复（`a2baa7ad8a76b2e1fc7e2a912a56c3b52ffc5272861f50609d303b17c9d615fa`）下 **Windows 100/100 PASS、WSL2 Linux `-race` 100/100 PASS**。负向对照在临时副本 `/root/qa-v023-negctl`（无 `.git`）中执行，未修改工作区产品代码。
+  - Windows 原生（未启用 `-race`）：`TestMultiOwnerTCPAndUDP -count=200` **200 PASS / 0 FAIL**（46.902s）；client 全包 `-count=5 -shuffle=on` **135 PASS / 0 FAIL**（27 顶层×5，25.902s，seed `1798191459094713700`）；`-run 'UDP\|Relay\|Restart' -count=30 -shuffle=on` **90 PASS / 0 FAIL**（3 用例×30，21.644s，seed `1798191459186734600`）。
+  - **WSL2 Ubuntu 24.04.5 LTS 真实 Linux `-race`**（Linux 6.18.40.1-microsoft-standard-WSL2 x86_64，20 vCPU，Go 1.27.5 linux/amd64，gcc 13.3.0，`CGO_ENABLED=1`；全新无 `.git` tar 副本 `/root/qa-v023-race`，含 `client/relay_session.go` 与 `tests/qa_v023_udp_recovery_test.go` 当前哈希）：`TestMultiOwnerTCPAndUDP -race -count=100` **100 PASS / 0 FAIL**（30.672s）；`TestOwnerRelayDeliversDuringAuthSnapshotWindow -race -count=100` **100 PASS / 0 FAIL**（18.046s）；`-run 'UDP\|Relay\|Restart' -race -count=30 -shuffle=on` **90 PASS / 0 FAIL**（24.503s，seed `1798191713080590694`）；client 全包 `-race -count=5 -shuffle=on` **135 PASS / 0 FAIL**（28.754s，seed `1798191738053708921`）；新 QA 回归 `TestQA05_V023MemberReconnectUDPRecovery -race -count=50` **50 PASS / 0 FAIL**（22.414s）；`server/`+`pkg/...` `-race -count=1` 与 `cmd/...` `-race -count=1` 全部 `ok`；全部 WSL 日志 **0 个 `WARNING: DATA RACE` / `DATA RACE` / `panic:`**。
+  - **口径边界**：本机 **Windows 原生未启用 `-race`**（Windows 本机工具链为 `CGO_ENABLED=0`，未用 mingw 强行跑 race），上文 Windows 数字均为非 `-race` 结果，**不得写成 Windows `-race` 通过**。WSL2 是真实 Linux 内核 + 真实 race detector 的独立验证，但仍是同一台开发机内的虚拟化环境；**发布关闭的最终外部依据仍是高配云主机/独立 Linux 主机按复测任务书执行的多轮完整 `-race`、UDP `-race` 长稳压力与公网/NAT 复测**（见 §11.5）。本报告只声明：本轮实际执行的 Windows + WSL2 Linux `-race` 矩阵全部通过，未再复现外部 6.35s 超时。
+- **产品改动范围与合理性审查（仅审查，未改产品代码）**：
+  - `client/relay_session.go`（+201/-…，实际 `git diff --stat`）：`relayConn` 新增 `droppedNets`、`syncCh` 与 `relayOwnerSyncWait = 2s`；`syncNetwork` 末尾在持锁状态下关闭并替换 `syncCh` 唤醒等待者；`dropNetwork` 标记 `droppedNets[nid]` 并立即唤醒等待者；`handleDatagram` / `handleOwnerTCPStream` 在 `rn==nil` 时等待 `syncCh` 关闭或 `stopCh`/2s 兜底，再按 `own`/`flow` 映射处理；`r.closed`、`droppedNets` 命中、超时仍按原语义丢弃/重置。`member.go` 仅在认证成功、`applySnapshot` 之前调用包内测试钩子 `beforeRelaySync`（生产 `testHooks==nil`，无行为影响）；`client.go` 仅版本常量 `2.0.3`、注释与包内 `testHooks` 字段扩展。未改协议、公开 API、状态/schema、DTO、依赖或 wire 语义。
+  - 独立代码审查未发现死锁/泄漏/数据竞争路径：`syncCh` 只在持 `r.mu` 时关闭并替换；`stopCh` 由 `close()` 持锁关闭，等待 `select` 同时监听 `stopCh`；`droppedNets` 受 `r.mu` 保护、`syncNetwork` 重新登记时清除；`relayConn` 每连接新建（`host.go` / `manager_ops.go` / `member.go` 均 `newRelayConn`），不存在旧连接 `rn` 残留导致跳过等待的路径；`close` 后 `syncNetwork` 提前返回，不会向已关闭的 `syncCh` 重复关闭。
+  - **非阻断观察（低风险，供后续硬化参考，不要求本版修改）**：所有者侧等待发生在单连接的中继数据报顺序读循环 / 入站流 accept 循环中，上限 2s；对合法服务端（只为已绑定会话所属网络转发）而言首个快照登记在毫秒级完成，但若异常/恶意服务端对从未出现在快照中的未知网络持续投递，该连接其它网络的数据报交付最多可能被延后 2s（TCP 入站流循环是独立 goroutine，不受数据报等待影响；显式 `dropNetwork` 的网络由 `droppedNets` 立即丢弃不等待）。这不改变协议错误码，也未在本轮任何测试中触发异常延迟；如未来要消除该理论阻塞，可把等待改为非阻塞队列/按网络等待或在读循环外延迟投递。
+  - 服务端（t2 审计结论）：未发现导致 LN-R022-01 的服务端缺陷，`server/` 产品代码未改，仅 `cmd/gamelink-server/main.go` 版本常量升 `0.2.3` 与新增 `server/udp_lifecycle_test.go`；QA 复核 `server/`+`pkg/...` 真实 Linux `-race` 通过。
+- **测试稳定性审计（`tests/` 全面）**：替换/移除了 8 处用于正向事件同步的固定 `time.Sleep`（改为状态/事件谓词或真实流量/真实 RPC 屏障），修复 9 个长测试共享“测试起始时刻 deadline”的隐性假失败模式（共 110 处公开 API 操作改为每次操作新鲜计时的 `qaOpCtx(t)`，单次操作仍 10s 上限），把 1 处“成员操作后立即读另一客户端快照”的断言改为带超时等待；未删除或弱化任何负向断言、未放大 UDP 回显 6s/300ms/60ms 或降级超时上限、未引入 sleep 掩盖。新增 QA 公共 API 回归 `TestQA05_V023MemberReconnectUDPRecovery`（Bob 成员 3 轮真实关闭/同目录重开 + 服务端重启，请求者快照就绪后立刻 UDP 回显 + 后续包 + TCP）。剩余 `time.Sleep` 全部为“时间戳跨秒构造 / 负向不得发生观察窗口 / 有界轮询与重试节拍”，逐项见 §11.2。
+- **版本/部署与产物**：server `0.2.3 (protocol v2)`、client/CLI `2.0.3`、desktop `0.2.3`（PE 固定 `0.2.3.0`）、Dockerfile/CI `ARG VERSION=0.2.3`；协议仍 `gamelink/2`、`GLFILE2` 测试回退与 Windows `GLDPAPI2` 严格断言均未放宽；运行时二进制实测输出与 `QA10 version_metadata_v023` PASS 一致。`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 字节一致：**15,796,736 字节 / 15.06 MB**、mtime **2026-12-25 17:19:31 +08:00**、SHA-256 **`d08f2316a7c91aceb722e42ccc82bf98409f750151a74d8667363e2022a5c9fc`**，PE `FileVersion`/`ProductVersion=0.2.3`、`FileVersionRaw`/`ProductVersionRaw=0.2.3.0`；QA 只读核对、**未启动该 exe**。
+- **发布前文档观察（不属 QA 可改范围）**：`desktop/README.md` §1.9 的 v0.2.3 产物/版本描述与实测一致（旧 v0.2.2 段落保留为历史）；但**仓库根 `README.md` 与 `docs/release*.md` 在本轮 QA 复验时仍为 v0.2.2 文本**（如根 README 发布版本行/升级提示/单 exe 段仍写 0.2.2、`c321aa3e…`；`dist/` 中 `SHA256SUMS`、`RETEST-HANDOFF-v0.2.2.md` 与 v0.2.2 源码包仍是旧版）。这些由 docs/captain/发布负责人在冻结阶段更新并重新生成发布归档；QA 未改文档、未改 `dist/` 旧归档。若发布时根 README 仍保留旧版本指引，将属于文档缺陷而非实现缺陷。
+
+### 11.1 LN-R022-01 根因、修复性质与独立证据
+
+1. **根因（客户端真实运行时竞态，已确定性复现）**：服务端在 `MEMBER_RESUME`/`NETWORK_OPEN` 绑定新连接后立即把隧道标 online、广播快照并可把请求者发出的 DATAGRAM/入站 TCP 流转发到所有者新连接；而客户端 `relayConn` 的 `nets`/`own` 要等认证响应 → `applySnapshot` → `syncNetwork` 才登记。修复前 `handleDatagram` 在 `rn==nil` 时直接丢弃首包，`handleOwnerTCPStream` 以 `SERVICE_NOT_FOUND` 重置入站流；请求者看到隧道 online 即发送时可能丢失首包/首连。修复后所有者侧交付短暂等待首个网络视图同步完成（`syncCh` 唤醒，2s 兜底），显式 `dropNetwork` 的网络立即丢弃不等待，不改协议/API/语义。
+2. **测试同步弱点（随修复一并强化，不改产品语义）**：旧测试在 Bob/房主重开后只等重开者 `waitOnline` + 请求者 `waitTunnel` 的 TCP 隧道 online 就做 UDP 回显，未确认同一所有者另一协议隧道也 online、未检查 `ListenErrors`，且 `Manager.Status` 快照先于 `relay.syncNetwork` 对账可见。新增 `waitTunnelsReady`（要求指定隧道全部 Enabled&&Online、网络在线且无 ListenErrors；超时打印 state/rev/listen_errors/relay_errors/各隧道标志）与 `udpEchoThroughDiag`（保持 6s/300ms/60ms 不变，失败附 attempts 与状态诊断），并在 `relay_integration_test.go`、`lifecycle_restart_test.go` 的全部重启/离线后回显点补齐同步；新增包内确定性回归 `TestOwnerRelayDeliversDuringAuthSnapshotWindow`（测试钩子精确停在认证成功→快照应用之间，要求在 `rn` 未登记时到达的 UDP 首包与 TCP 早期流在放行后成功回显）。
+3. **独立负向对照（本轮 QA 新做）**：临时副本 `/root/qa-v023-negctl` 使用当前 `tests` 与 `client` 其它文件，但把 `client/relay_session.go` 换回 git `HEAD`（v0.2.2）blob；`go test ./client/ -run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=1 -v` 得到 **FAIL 4.21s**（首包未进入等待路径的断言）。同测试在修复后代码上 Windows 100/100、WSL2 `-race` 100/100 均 PASS。该对照独立验证了“修复代码路径必要性”与“回归测试能捕获旧实现”，不依赖作者自述。
+4. **外部 6.35s 超时**：本轮 Windows 与 WSL2 Linux `-race` 矩阵均未复现；不把未复现等同于外部缺陷已关闭——修复+同步已独立验证，外部高配云主机/公网多轮 `-race` 仍是最终关闭依据（§11.5）。
+
+### 11.2 测试稳定性审计与修正（仅 `tests/`）
+
+审计范围：`tests/` 全部 13 个非报告文件（含新增 `qa_v023_udp_recovery_test.go`）的固定 `time.Sleep`、`qaWait*`/`qaNextEvent`、共享 `context` deadline、跨客户端操作后直接读另一客户端 `Status` 的模式，重点覆盖多所有者 UDP、重连/离线/服务端重启、房主接管、配额/托盘锁、指纹变化、邀请/CLI 一次性子进程、版本/部署静态审查。**不修改任何产品实现。**
+
+**(a) 固定 `time.Sleep` 逐项处置**（修改前 29 处 → 修改后既有测试 21 处，其中 8 处同步用途已替换/删除；新增测试另含轮询/重试节拍 2 处，合计 23 处）：
+
+| 位置（保留项为修改后行号；替换/删除项标原行号） | 处置 | 说明 |
+|---|---|---|
+| `qa_locks_quota_test.go:315` 原 `Sleep(150ms)` | **替换** | 改为事件驱动屏障：等 pt2/pt3 在线且访客经 pt2 真实 TCP 回显成功后，再断言 pt1 仍 `quota_disabled`/离线/未启用（若托盘绕过配额，a2/pt1 会在该屏障暴露）。 |
+| `qa_profile_tray_test.go:652` 原 `Sleep(200ms)` | **替换** | 管理员看到 a1 在线后，再等访客看到 a1 在线并经 a1 真实 TCP 回显，再断言被房主锁定的 a2 仍 `Enabled=false/Online=false/Lock!=nil`。 |
+| `qa_persistence_test.go:715` 原 `Sleep(700ms)`（旧房主 REPLACED 后不得重连） | **替换** | 改为事件屏障：新宿主接管成功、访客公开快照看到新宿主资料/新宿主隧道在线并真实回显成功后，再核对旧房主仍 REPLACED 终态/未 Connected/未抢回。 |
+| `qa_persistence_test.go:736` 原 `Sleep(500ms)`（旧房主不得抢回） | **替换** | 改为事件屏障：访客看到房主离线 + 房主隧道离线 + 回环映射撤销（`tcpExpectNoListener` 4s）后再核对旧房主仍 REPLACED。 |
+| `qa_persistence_test.go:804` 原 `Sleep(120ms)`（raw 接管后成员仍在线的负向窗口） | **替换** | 先经成员连接向新宿主完成一次真实中继流收发（`rawStreamExchange`）作为正向屏障，再读成员视角快照核对 host online/资料/成员在线；`-count=20 -shuffle=on` PASS。 |
+| `qa_persistence_test.go:861` 原 `Sleep(150ms)`（raw 旧房主仍管理 B 的负向窗口） | **替换** | 先对旧房主做正向 `rawGet(B)` 与对 A 的 `NETWORK_NOT_FOUND` 断言，再检查事件队列无 `GOING_AWAY` 且连接未关闭；`-count=20 -shuffle=on` PASS。 |
+| `qa_relay_test.go:300` 原 `Sleep(150ms)`（停用 UDP 后无回复） | **删除** | 负向由 `udpExpectNoReply` 完整 1.3s 观察循环 + 后端命中数不变保证；保留 sleep 只增加耗时。 |
+| `qa_relay_test.go:314` 原 `Sleep(150ms)`（所有者离线后无回复） | **删除** | 在等待快照离线后立即采样后端命中数，再由 1.3s 负向循环后核对未增加（原 sleep 反而可能掩盖采样前到达的包）。 |
+| `qa_persistence_test.go:55` `Sleep(1100ms)`；`qa_locks_quota_test.go:223/225/386` `Sleep(1050ms)`；`qa_relay_test.go:526` `Sleep(1100ms)` | **保留（非同步）** | 服务端 `created_at` 为秒级精度；这些 sleep 是**测试数据的时间戳构造**（制造跨秒的最旧/最新隧道，配合 `service_id` 决胜），不是等待异步事件；超时为固定测试时长，慢机不会因此失败。 |
+| `qa_fingerprint_test.go:163` `Sleep(120ms)`；`qa_profile_tray_test.go:156/254` 各 `Sleep(150ms)`；`qa_relay_test.go:804` `Sleep(150ms)` | **保留（负向窗口）** | 分别验证：接管后旧连接关闭不得使成员离线；非法昵称不得改 revision/快照；离线改名不得到达服务端；`127.0.0.2` 金丝雀后端命中数必须为 0。均为“事件已按正向断言确认后，额外观察一段窗口确认没有发生禁止行为”；只会抓到真实缺陷，不会因机器慢而假失败。 |
+| `qa_fingerprint_test.go:161` `Sleep(20ms)`；`qa_harness_test.go:266/341/583/601/656/677/1576/1610`；`qa_persistence_test.go:637`；`qa_relay_test.go:913`；`qa_v023_udp_recovery_test.go:54/88` | **保留（轮询/重试节拍）** | 分别是带超时 `qaWaitFor`/`qaWaitStatus`/`qaWaitMember`/`qaWaitTunnel` 的 10ms 采样间隔、UDP/TCP 有界重试间隔、`tcpExpectNoListener` 负向重探间隔、raw revision 等待轮询；均为带截止时间的循环，不是固定等待。UDP 回显超时（client 6s/300ms/60ms；QA `udpEchoVia` 8s/350ms/60ms）**未放宽**。 |
+
+**(b) 共享“测试起始 deadline”隐性假失败（同类系统性修复）**：原 9 个长测试在开头 `ctx := qaCtx(t, 10–15s)` 并把同一 `ctx` 用到测试末尾（最长如 `TestQA01_ClientSidePrecheckRejects` 35 处、`TestQA06_AdminAndHostLockRulesClient` 26 处、`TestQA08_TrayToggleAndCloseBackend` 11 处操作）；一旦 `-race`/高负载/慢 CI 使测试总耗时逼近该 deadline，末尾操作会与产品行为无关地返回 `context deadline exceeded`。现新增 `qaOpCtx(t)`：每次公开 API 操作调用一次、从调用时刻起独立计时，单次操作上限仍 10s；共 9 个测试、7 个文件、110 处操作改为 `qaOpCtx(t)`（原共享声明删除并注明原因）：`qa_relay_test.go`、`qa_locks_quota_test.go`、`qa_persistence_test.go`、`qa_profile_tray_test.go`、`qa_fingerprint_test.go`、`qa_invites_test.go`、`qa_permissions_test.go`；`qa_invites_test.go` 内 `kctx` 也改为单次操作上下文。此前 `qa_harness_test.go` 的 `newQAClient`/`qaInvite` 等夹具已是每调用新建 8–12s 上下文，未改上限。
+
+**(c) 跨客户端“事件未到即断言”审计**：`grep qaStatus`/`mustTunnel(qaStatus` 全量核对，重点修正 `qa_locks_quota_test.go:228` 在成员 `CreateTunnel` 返回后**立即**读房主快照断言三条隧道在线的竞态窗口——改为 `qaWaitStatus` 带超时等待房主公开快照三条均在线且免配额（6s，失败打印状态诊断）；`qa_persistence_test.go` 接管两处旧房主终态断言移到新宿主接管/流量/映射撤销等事件之后（见上表）；`qa_profile_tray_test.go` a2 锁断言移到 a1 真实回显之后；其余 `qaStatus` 调用逐项确认均在 `qaWait*`/`join`/`setRole` 已确认对应快照之后，或为同一客户端操作响应内快照（如 `LockTunnel` 返回的 `NetworkStatus`）检查。`qaNextEvent` 事件等待均带 5s 上限；无新增固定等待。
+
+**(d) 新增 QA 回归 `tests/qa_v023_udp_recovery_test.go`（与 client 修复互补、仅公开 API）**：
+
+- `qaV023TunnelsReady`：带超时等待公开快照同时满足在线/已连接/有快照/无 `ListenErrors` 且指定隧道全部 `Enabled&&Online`；超时输出 state/revision/listen_errors/relay_errors/各隧道标志。
+- `qaV023UDPEcho`：与既有 `udpEchoVia` 相同的有界重试语义（8s/350ms/60ms 不放宽），返回成功前发送次数仅用于日志。
+- `TestQA05_V023MemberReconnectUDPRecovery`：房主 + Bob（玩家，`BobUDP` + `BobTCP`）+ Charlie（访客请求者）。基线确认双方快照就绪并回显；随后 **3 轮** Bob `Manager.Close`（真实退出）→ Charlie 看到 `BobUDP`/`BobTCP` 离线 → Bob 以同一数据目录重开并 `StartNetwork`（`MEMBER_RESUME`）→ **只以请求者 Charlie 的公开快照就绪为同步点**（不先等 Bob 自己 online，尽量贴近“请求者看到 online 即发送，而所有者客户端可能仍在认证/快照窗口”的时序）→ 立刻经 Charlie 回环映射访问 BobUDP（8s 重试上限内必须回显）→ BobTCP 回显 → 同请求者后续 UDP 包再次回显 → 核对 Bob 恢复 online、成员 ID/角色保持、双方快照两条隧道在线且无监听错误。之后执行一次 `restartWithClients` 服务端优雅重启：host/Bob/Charlie 全部自动重连且 revision 严格增长，Charlie 快照就绪后 BobUDP/BobTCP 回显成功、Bob 自身快照恢复。
+- 实跑：Windows 完整套件 `-count=2 -shuffle=on` 中每次 PASS；WSL2 Linux `-race -count=50` **50 PASS / 0 FAIL**。`-race -count=50` 的 250 条回显尝试日志中 249 条首包成功（`attempts=1`）；仅 1 条 cycle-2 主回显记录 `attempts=2`（同一 8s 循环内第 2 次发送成功，后续包 `attempts=1`，测试 PASS）——这与请求者侧监听对账/flow 建立的毫秒级窗口一致，说明重试语义保留合理，而首包窗口的确定性缺陷由 client 包 `TestOwnerRelayDeliversDuringAuthSnapshotWindow` 钩子回归严格覆盖；本次未把偶发首包重试当失败或放宽断言。
+
+**(e) 未改动/未放宽**：client 包 UDP 回显的 6s 上限、300ms 读超时、60ms 间隔保持原值（`udpEchoThroughDiag` 只加诊断）；`waitTunnelsReady` 对在线/ListenErrors 的要求比旧 `waitTunnel(Online)` 更严格；所有离线后无回复、映射撤销、终态不自动重连、错误码/无副作用、限流上限断言全部保留；`GLFILE2`/`GLDPAPI2` 静态同步与 Windows DPAPI 严格运行时断言未放宽；协议版本 `gamelink/2`、`DatagramVersion=2` 断言未放宽。
+
+### 11.3 版本/部署断言同步与运行时核对
+
+- `tests/qa_repo_review_test.go`：`version_metadata_v022 → version_metadata_v023`（`desktop/wails.json productVersion=0.2.3`；`desktop/build/windows/info.json` 固定 `0.2.3.0`、0804/0409 `FileVersion`/`ProductVersion=0.2.3`；`desktop/backend.go appVersion="0.2.3"`；`desktop/frontend/package.json=0.2.3`；`package-lock.json` 顶层与根包 `0.2.3/0.2.3`；`client.ClientVersion="2.0.3"`；`cmd/gamelink-server/main.go defaultVersion="0.2.3"`；`cmd/gamelink-client/main.go` 版本/帮助横幅 `v0.2.3`；新增 `deploy/Dockerfile` `ARG VERSION=0.2.3` 断言，保留原 `ARG VERSION=0.2.3` 于 `mustContain` 列表；CI `--build-arg VERSION=0.2.3`）；协议常量仍断言 `ProtocolVersion=2/ALPN gamelink/2/DatagramVersion=2`。`qaScannerSelfFiles` 增加 `tests/QA-REPORT-v0.2.2.md`；`allowedSpecialIPs` 增加 `0.2.3.0` 并保留 `0.2.0.0/0.2.1.0/0.2.2.0` 历史版本号（只放行版本占位符，真实公网 IPv4 检查未放宽）；`qa_locks_quota_test.go` 等版本字面量未涉及。
+- `tests/qa_general_test.go`：`client.ClientVersion` 期望 `2.0.3`（`TestQA09_OldVersionIncompatible` PASS）。
+- `tests/qa_harness_test.go`：raw HELLO 自报 `ClientVersion="2.0.3"` 并同步注释；新增 `qaOpCtx(t)`。
+- `tests/qa_ln002_invite_sync_test.go`：真实 CLI 文本/JSON 版本期望 `gamelink-client 2.0.3 (gamelink/2, ALPN gamelink/2)`、JSON `version=2.0.3/alpn=gamelink/2/protocol=2` 及注释/日志同步；邀请历史/子进程一次性断言未改。`tests/doc.go`：v0.2.3 测试地图、归档说明、QA10 版本元数据说明。
+- 运行时实测（本轮构建 `.tools/tmp/qa-023-gamelink-server.exe` / `qa-023-gamelink-client.exe`，只运行 version/help，不触碰真实用户数据目录）：`gamelink-server version` 与 `version --json` 输出 `gamelink-server 0.2.3 (protocol v2)`；`gamelink-client version` 输出 `gamelink-client 2.0.3 (gamelink/2, ALPN gamelink/2)`；`--json version` 为 `{"alpn":"gamelink/2","name":"gamelink-client","protocol":2,"version":"2.0.3"}`；`help` 首行 `gamelink-client 2.0.3 — Game Link（鸽链）v0.2.3 客户端核心命令行（gamelink/2）`。`QA10 version_metadata_v023`、`QA09 SecretStoreMagicSync` 均 PASS（见 §11.4）。
+
+### 11.4 回归矩阵实跑记录（证据日志均在忽略目录 `.tools/tmp/qa-023-*.log`）
+
+| 项目 | 命令（根目录，`scripts/go.ps1`） | 结果 |
+|---|---|---|
+| 根质量门 | `pwsh -NoProfile -File scripts/check.ps1` | **exit 0**：gofmt、`go vet ./...`、`go test ./...`（client 5.628s、cmd/gamelink-client 1.022s、cmd/gamelink-server 0.669s、pkg/config 3.161s、pkg/invite/protocol/transport/zbase32 cached、server 25.333s、tests 79.028s）、`go build ./...` 全部通过 |
+| 桌面质量门 | `pwsh -NoProfile -File desktop/scripts/check.ps1` | **exit 0**：tsc --noEmit；vitest **7 文件 67/67**；vite 生产构建 `index-CizvdTGN.js 361.58 kB / gzip 112.13 kB`；Go vet/test 通过（该脚本 Go 步骤命中缓存，故另跑无缓存） |
+| 桌面无缓存 Go 集成 | `desktop/` 下 `go test ./... -count=1 -v`（GOROOT/GOPATH/GOCACHE/GOTMPDIR 指向工作区 `.tools`） | **exit 0，22 PASS / 0 FAIL**：`desktop` 9 顶层（含 `TestDesktopIntegrationV2FullFlow` 1.90s、`TestDesktopIntegrationV2CloseReleaseAndRestart` 0.29s、`TestDesktopIntegrationV2MemberInviteHistoryAtOnline` 0.27s）+ `desktop/shell` 13；真实集成自构建 `gamelink-server` 0.2.3 子进程 + `client.Manager` 2.0.3 |
+| 客户端目标压力（Windows 非 race） | `go test ./client/ -run '^TestMultiOwnerTCPAndUDP$' -count=200 -v` | **200 PASS / 0 FAIL**（46.902s） |
+| 客户端全包（Windows 非 race） | `go test ./client/ -count=5 -shuffle=on -v` | **135 PASS / 0 FAIL**（27 顶层×5，25.902s，seed `1798191459094713700`） |
+| UDP/Relay/Restart（Windows 非 race） | `go test ./client/ -run 'UDP\|Relay\|Restart' -count=30 -shuffle=on -v` | **90 PASS / 0 FAIL**（`TestMultiOwnerTCPAndUDP`×30、`TestOwnerRelayDeliversDuringAuthSnapshotWindow`×30、`TestServerRestartAndClientRestartRecovery`×30，21.644s，seed `1798191459186734600`） |
+| Owner-ready 回归（Windows 非 race） | `go test ./client/ -run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=100 -v` | **100 PASS / 0 FAIL**（15.822s） |
+| 修复前负向对照（WSL2 Linux） | 临时无 `.git` 副本替换为旧 `relay_session.go` blob 后 `go test ./client/ -run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=1 -v -timeout 90s` | **确定性 FAIL（exit 1，4.21s）**：`relay_owner_ready_test.go:154: early owner-side UDP datagram never reached the waiting relay path while snapshot sync was held` |
+| **WSL2 Linux 真实 `-race`**（全新无 `.git` tar 副本 `/root/qa-v023-race`，18 项环境见 `qa-023-wsl-env.log`） | `go build ./...`；`go vet ./...`；`go test ./client/ -race -run '^TestMultiOwnerTCPAndUDP$' -count=100 -v`；`-run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=100`；`-run 'UDP\|Relay\|Restart' -count=30 -shuffle=on`；`go test ./client/ -race -count=5 -shuffle=on`；`go test ./tests/ -race -run '^TestQA05_V023MemberReconnectUDPRecovery$' -count=50`；`go test ./server/ ./pkg/... -race -count=1`；`go test ./cmd/... -race -count=1` | **全部 exit 0**：build/vet；MultiOwner **100/100**（30.672s）；owner-ready **100/100**（18.046s）；UDP\|Relay\|Restart **90/90**（24.503s，seed `1798191713080590694`）；client 全包 **135/135**（28.754s，seed `1798191738053708921`）；QA 新回归 **50/50**（22.414s）；server 30.821s、pkg/config 1.037s、invite 1.014s、protocol 1.082s、transport 1.069s、zbase32 1.011s、cmd/gamelink-client 2.018s、cmd/gamelink-server 1.560s 均 ok；**全部日志 0 DATA RACE / 0 panic** |
+| 独立 QA 全量（最终 tests） | `go test ./tests/ -count=2 -shuffle=on -v` | **74 PASS / 0 FAIL**（37 顶层×2，133.144s，seed `1798191804187673800`）；含新增 `TestQA05_V023MemberReconnectUDPRecovery`×2、`TestQA09_SourceCopyWithoutGit`×2（36.14s/32.86s）、`TestQA09_RepositoryHygieneAndSecretScan`×2、`TestQA10_DeployStaticReview/version_metadata_v023`×2 |
+| QA04 压力 | `go test ./tests/ -run 'TestQA04_' -count=100 -v`（最后一处 raw 接管测试屏障改造前）；最终代码 `-run 'TestQA04_' -count=50 -v`；最终 `-run 'TestQA04_HostTakeoverAndOpenValidationServer' -count=20 -shuffle=on` | **500 PASS / 0 FAIL**（222.344s）；最终 **250 PASS / 0 FAIL**（93.577s）；最终 raw 接管 **20 PASS / 0 FAIL**（4.416s，seed `1798191791777416400`） |
+| LN-002 / QA09 / QA10 / SecretStoreMagicSync | `go test ./tests/ -run 'TestQA09_RepositoryHygieneAndSecretScan\|TestQA09_RuntimeArtifactsContainNoKeys\|TestQA09_SecretStoreMagicSync\|TestQA09_OldVersionIncompatible\|TestQA10_DeployStaticReview\|TestQA02_LN002' -count=2 -shuffle=on -v` | **14 PASS / 0 FAIL**（9.115s，seed `1798191709468677500`）：LN-002 进程内+真实一次性 CLI 子进程各 2 次 PASS（CLI version 2.0.3 gamelink/2）；QA09 卫生/敏感扫描 `candidates=262 textScanned=248 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 distinctIPv4Seen=35`；SecretStoreMagicSync 核对 `GLFILE2`（file-test-fallback/secrets.json 0600）与 Windows `GLDPAPI2`（dpapi/secrets.dat）；QA10 全部子测试 PASS；最终全量 `-count=2` 日志再次包含这些 PASS（卫生扫描数值一致） |
+| 无 `.git` 源码副本完整 QA | 本轮新建 `.tools/tmp/qa-023-nogit`（`git ls-files -co --exclude-standard` 候选 262 文件副本，无 `.git`、无 `.tools` 可执行）后 `go build ./...` + `go test ./tests/ -count=1 -v` | **exit 0**：`go build ./...` 通过；完整 `./tests/` **36 PASS + 1 SKIP / 0 FAIL**（33.875s，日志 `qa-023-nogit-full-tests.log`）。唯一 SKIP 为副本内 `TestQA09_SourceCopyWithoutGit`（副本无 `.tools` 工具链，按设计跳过递归源码副本测试）；副本缺 `.git` 时卫生扫描回退为文件遍历，仍 **PASS**（`candidates=262 textScanned=248 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 distinctIPv4Seen=35`） |
+| Linux 交叉（仅编译/静态，不执行） | Windows Go 1.27.5：`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...`、`go vet ./...`、对 10 个根模块包 `go test -c -o …`；`GOOS=linux GOARCH=arm64 go build ./...` | **全部 exit 0**：amd64 build/vet/test -c 10 包（client、cmd/gamelink-client、cmd/gamelink-server、pkg/config、pkg/invite、pkg/protocol、pkg/transport、pkg/zbase32、server、tests）；arm64 build 通过；日志 `qa-023-linux-cross.log` |
+| 发布产物只读核对 | `Get-Item`/`Get-FileHash`/`VersionInfo` 比对 `dist/GameLink.exe`、`desktop/build/bin/GameLink.exe` 与 README | 两文件均 **15,796,736 字节 / 15.06 MB**、mtime **2026-12-25 17:19:31 +08:00**、SHA-256 `d08f2316a7c91aceb722e42ccc82bf98409f750151a74d8667363e2022a5c9fc`；PE `FileVersion=0.2.3`/`ProductVersion=0.2.3`/Raw `0.2.3.0`、`ProductName=Game Link（鸽链）`、`FileDescription=Game Link（鸽链）桌面客户端`、`CompanyName=Game Link`、`OriginalFilename=GameLink.exe`、`Comments=基于 QUIC 的游戏联机中继客户端（Windows 桌面版）`；`desktop/README.md` §1.9 数值一致；**未启动 exe** |
+| 版本断言 | `go test ./tests/ -run 'TestQA10_DeployStaticReview/version_metadata_v023\|TestQA09_OldVersionIncompatible' -count=1 -v` | **PASS**（2.223s 整包编译运行） |
+
+**无 `.git` 副本说明**：`TestQA09_SourceCopyWithoutGit` 在最终全量 `-count=2` 中两次 PASS（复制候选文件到临时无 `.git` 目录：`go build ./...` + 核心 `pkg/server/client/cmd` 测试 + 选取 QA 测试/仓库扫描）；另由 QA 独立创建无 `.git` 的 262 文件副本运行完整 `./tests/` 得到 **36 PASS + 1 SKIP / 0 FAIL**（见上表，SKIP 仅为副本内跳过递归复制）。WSL2 `-race` 亦在无 `.git` 的 tar 副本 `/root/qa-v023-race` 上完成（`/root/qa-v023-negctl` 同样无 `.git`），证明构建与测试不依赖仓库元数据。
+
+### 11.5 未实跑边界（如实声明，不得写成已通过）
+
+- **Windows 原生 `-race` 未实跑**：Windows 本机未用 mingw/GCC 启用 CGO，上述 Windows 数字全部是非 `-race` 结果。真实 `-race` 证据来自 WSL2 Linux（Ubuntu 24.04.5 LTS，Linux 6.18.40.1-microsoft-standard-WSL2，20 vCPU，Go 1.27.5，gcc 13.3.0，CGO_ENABLED=1），见 §11.4；不得表述为“Windows `-race` 通过”。
+- **外部高配云主机/独立 Linux 主机的多轮完整 `-race`、UDP `-race` 长稳/浸泡压力、公网/WAN/NAT/弱网丢包复测未执行**：WSL2 属于同一开发机上的虚拟化 Linux，虽为真实 race detector，但不能替代外部独立主机的多内核/多轮长稳/云主机公网复测；这是 LN-R022-01 最终关闭与发布签署的外部依据，按 captain 准备的 `-race`/公网复测任务书执行并交回结果前，**不得写成已由外部 Linux/公网实测关闭**。本轮外部的 6.35s 超时也未在本地 Windows/WSL2 复现。
+- **Docker/镜像、compose、healthcheck、systemd 443 实机未执行**：本机只做 QA10 静态审查与 Docker CLI 可用性探测；`gamelink/2` 的 `GLFILE2`/`file-test-fallback` Linux 运行分支、文件属主/权限保留等只在 Windows 测了严格路径/静态同步或 Linux 编译，未在真实 Linux 服务部署上实跑。
+- **B4/C-upgrade 保数据升级未执行**：v0.2.0→v0.2.3、v0.2.2→v0.2.3 在真实 Linux 上保留 `server.json`/证书/`state_file`/客户端数据升级未实跑（本版协议与存储格式不变，仅版本元数据与客户端运行时修复；仍需按复测任务书在外部 Linux 验证）。
+- **Windows 人工/GUI 边界未执行**：真实托盘图标、WebView2 交互、关闭弹窗/OS 关机人工流程、SmartScreen/代码签名、真实硬件指纹变化、真实桌面「关于」页面显示未由 QA 实跑；QA **未启动 release exe**/安装器，仅只读核对 PE/哈希/大小与文档；桌面真实集成由桌面工程师的 Go 测试覆盖。
+- **GitHub Actions 实际运行、第三方供应链审计**未执行；`dist/` 的 v0.2.3 源码包/新版 `SHA256SUMS`/`RETEST-HANDOFF-v0.2.3.md` 尚未由发布阶段生成（QA 未改 `dist/`；当前仍为旧 v0.2.2 归档/校验文件）；根 `README.md` 与 `docs/release*.md` 仍是 v0.2.2 文本（见 §11.0 文档观察），须由 docs/captain 在冻结前更新。
+- **本轮测试改动后的 WSL `-race` 覆盖边界**：WSL `-race` 副本构建于 2026-12-25 17:40:30 +08:00（`client/relay_session.go` SHA-256 `a2baa7ad…`、`tests/qa_v023_udp_recovery_test.go` SHA-256 `2385a990…`）；之后仅对 `tests/qa_persistence_test.go` 的 2 处 raw 固定 sleep 做了事件屏障替换（产品代码与 client 测试未再变），该文件改动在 Windows 最终 `-count=2 -shuffle=on`、QA04 `-count=50` 与 raw `-count=20` 中验证，未在 WSL `-race` 副本重新运行（不涉及 client 修复路径）。
+
+### 11.6 聚焦复现命令
+
+```powershell
+# 1) 版本/部署断言
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA10_DeployStaticReview|TestQA09_OldVersionIncompatible|TestQA09_SecretStoreMagicSync' -count=1 -v
+# 2) 新 QA 公共 API UDP 重连回归（Bob 3 轮重开 + 服务端重启）
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA05_V023MemberReconnectUDPRecovery$' -count=10 -v
+# 3) 独立 QA 全量（最终）
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=2 -shuffle=on -v
+# 4) 客户端目标/回归（Windows 非 race；真实 -race 需 Linux + gcc，可用 WSL2 bash 运行同命令加 -race）
+pwsh -NoProfile -File scripts/go.ps1 test ./client/ -run '^TestMultiOwnerTCPAndUDP$' -count=200 -v
+pwsh -NoProfile -File scripts/go.ps1 test ./client/ -run '^TestOwnerRelayDeliversDuringAuthSnapshotWindow$' -count=100 -v
+pwsh -NoProfile -File scripts/go.ps1 test ./client/ -count=5 -shuffle=on -v
+# WSL2 Linux 真实 -race（示例；本轮实际脚本见 .tools/tmp/qa-wsl-race.sh，副本在 /root/qa-v023-race）
+wsl -- bash -lc 'export PATH=/usr/local/go/bin:$PATH GOPATH=/root/gopath GOPROXY=off GOTOOLCHAIN=local; cd /root/qa-v023-race && go test ./client/ -race -run "^TestMultiOwnerTCPAndUDP$" -count=100 -v'
+# 5) 负向对照（临时副本，不修改工作区）：把 client/relay_session.go 换成 git HEAD 旧 blob 后重跑 owner-ready 测试，应 FAIL
+# 6) 根/桌面质量门 + 桌面无缓存集成
+pwsh -NoProfile -File scripts/check.ps1
+pwsh -NoProfile -File desktop/scripts/check.ps1
+# 桌面无缓存：在 desktop/ 下运行 .tools\go\bin\go.exe test ./... -count=1 -v（GOROOT/GOPATH/GOCACHE/GOTMPDIR 指向工作区 .tools）
+# 7) QA04 压力
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA04_' -count=50 -v
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA04_HostTakeoverAndOpenValidationServer$' -count=20 -shuffle=on -v
+# 8) Linux 交叉（仅编译/静态）：GOOS=linux GOARCH=amd64 CGO_ENABLED=0 下 go build ./...、go vet ./...、逐包 go test -c；GOARCH=arm64 go build ./...
+```
+
+### 11.7 对后续发布（captain / release-v0.2.3 / docs）的输入
+
+1. **可发布证据**：LN-R022-01 客户端修复经独立负向对照+Windows 压力+WSL2 Linux 真实 `-race` 多轮验证；新 QA 回归与稳定性审计不弱化断言；根/桌面质量门、桌面 22 顶层无缓存（3 真实集成）、QA 全量 74、QA04 500+250+20、QA09/10/LN-002、无 `.git` 副本、Linux 交叉全通过。QA 未发现需阻断发布的产品实现缺陷。**外部云主机/公网多轮 `-race` 任务书结果仍是最终关闭依据**，发布说明须保留该边界与 §11.5 全部未实跑项。
+2. **发布冻结前必须处理**：根 `README.md`/`docs/release.md`/`docs/release-v0.2.3.md`（若尚未创建）仍在讲 v0.2.2 与旧 SHA；`dist/SHA256SUMS` 仍为 v0.2.2；需生成 v0.2.3 源码归档、新版 `SHA256SUMS`（至少覆盖 `GameLink.exe` `d08f2316…`）与新版复测交接说明；`desktop/README.md` §1.9 的 v0.2.3 数据实测一致可保留（旧 v0.2.2 段落建议标明历史）。
+3. **测试侧后续（可选）**：WSL `-race` 脚本与负向对照脚本位于 `.tools/tmp/qa-wsl-race.sh`、`qa-wsl-negctl.sh`（忽略目录，不随发布）；如发布阶段要求“最终代码的 WSL `-race` 重新全覆盖”，请在最终 `tests` 冻结后重跑 `qa-wsl-race.sh`（副本会重新 tar 当前工作区）。
+
+### 11.8 v0.2.3 本次变更文件（QA 仅改 `tests/`）
+
+| 文件 | 变更 |
+|---|---|
+| `tests/QA-REPORT-v0.2.2.md` | **新增**：v0.2.2 QA 报告逐字节归档（修改前 `tests/QA-REPORT.md`，143,779 字节，SHA-256 `1AF74788265662D460389739D080A77FA7DA228F5792300F65DEC6A83C371896`） |
+| `tests/QA-REPORT.md` | 标题/阅读指引升 v0.2.3；§0–§10 保留历史原文；追加本章 §11 |
+| `tests/qa_v023_udp_recovery_test.go` | **新增**（10,561 字节，SHA-256 `2385a990…`）：`qaV023TunnelsReady`、`qaV023UDPEcho`、`TestQA05_V023MemberReconnectUDPRecovery`（Bob 3 轮重连 + 服务端重启） |
+| `tests/qa_harness_test.go`（13+/2-） | raw HELLO 版本 `2.0.3`；新增 `qaOpCtx(t)`（每次操作新鲜 10s 上限） |
+| `tests/qa_repo_review_test.go`（31+/26-） | `version_metadata_v023`（desktop/CLI/server/Dockerfile/CI/协议断言）、Dockerfile `ARG VERSION=0.2.3`、CI `--build-arg VERSION=0.2.3`、`allowedSpecialIPs += 0.2.3.0`（保留历史）、扫描自文件加 `QA-REPORT-v0.2.2.md` |
+| `tests/qa_general_test.go`（2+/2-） | `ClientVersion=2.0.3` |
+| `tests/qa_ln002_invite_sync_test.go`（8+/8-） | 真实 CLI 版本文本/JSON 期望 `2.0.3` 与注释/日志同步 |
+| `tests/doc.go`（5+/5-） | v0.2.3 测试地图、归档与 QA10 版本说明 |
+| `tests/qa_locks_quota_test.go`（53+/44-） | `qaOpCtx` 逐操作上下文；房主快照改 `qaWaitStatus` 等待；pt1 未绕过断言改为 pt2 真实回显后事件屏障（去 150ms sleep） |
+| `tests/qa_profile_tray_test.go`（18+/15-） | `qaOpCtx` 逐操作上下文；a2 被锁断言改为 a1 真实回显后事件屏障（去 200ms sleep） |
+| `tests/qa_persistence_test.go`（23+/19-） | `qaOpCtx`；旧房主 REPLACED 两处负向断言改事件屏障（去 700ms/500ms sleep）；raw 接管两处负向窗口改真实流/RPC 屏障（去 120ms/150ms sleep） |
+| `tests/qa_relay_test.go`（10+/9-） | `qaOpCtx`；删除停用/离线 UDP 负向断言前的两处 150ms sleep（保留 1.3s `udpExpectNoReply` 与后端命中数断言） |
+| `tests/qa_fingerprint_test.go`（7+/7-）、`tests/qa_invites_test.go`（15+/16-）、`tests/qa_permissions_test.go`（36+/36-） | 仅将共享起始 deadline 的 `ctx` 改为 `qaOpCtx(t)` 逐操作上下文（含 invites `kctx`），断言未改 |
+
+（QA 未改动上游产品/桌面/部署/文档改动：t1 的 `client/` 产品修复与测试、`cmd/gamelink-client/*`、`docs/client-v2-api.md`；t2 的 `cmd/gamelink-server/*`、`deploy/Dockerfile`、`.github/workflows/ci.yml`、`server/deploy_test.go`、`server/udp_lifecycle_test.go`；t3 的 `desktop/*` 与 `dist/GameLink.exe` 重建。QA 另在忽略目录 `.tools/tmp/` 产生验证日志、WSL 副本 `/root/qa-v023-race`、负向对照 `/root/qa-v023-negctl` 与 `.tools/tmp/qa-023-nogit` 无 `.git` 副本，均不进入版本库。）
+
+---
+
+*报告结束。§0–§8 与 `tests/QA-REPORT-v0.2.0.md` 为 t6（qa-v2）v0.2.0 基线产出；§9 为 t4（qa-fix-verify-021）v0.2.1 独立 QA 产出；§10 为 t4（qa-verify-022）v0.2.2 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.2.md`）；§11 与本轮 `tests/` 稳定性审计/版本同步/新增回归为 t4（qa-verify-023）v0.2.3 独立 QA 产出；观察与边界已同步 captain。*

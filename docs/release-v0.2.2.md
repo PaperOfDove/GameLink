@@ -1,5 +1,8 @@
 # Game Link（鸽链）v0.2.2 发布说明与升级指南
 
+> **历史存档注记（v0.2.3，2026-12-25）**：本文是 **v0.2.2** 发布时的原文（v0.2.2 已冻结：annotated 标签、源码归档、新版 `SHA256SUMS` 与兼容输入见其历史交接说明），仅作历史记录与 v0.2.2 的 LN-R021-01 测试同步修复参考。文中版本号（`0.2.2`/`2.0.2`）、exe 大小/SHA-256/PE（15,794,176 字节 / `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`）、源码归档、验证数字与发布状态**均针对 v0.2.2，不是 v0.2.3 的校验值或当前状态**。**当前 v0.2.3**（客户端运行时竞态修复 LN-R022-01 + 测试稳定性强化；协议仍 `gamelink/2`；服务端 `0.2.3`、客户端核心/CLI `2.0.3`、桌面 `0.2.3`）见 [`release-v0.2.3.md`](release-v0.2.3.md)（简版发布与升级）、[`release.md`](release.md)（发布候选清单）、[`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)（Linux 连续多轮完整 `-race`、Docker/systemd 实机与 v0.2.0→v0.2.3 保数据升级复测任务书）与 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §11（v0.2.3 独立复验）。v0.2.3 与 v0.2.2 数据兼容（v0.2.0/v0.2.1/v0.2.2→v0.2.3 保数据升级，无需重新 `init` 或重发有效邀请码），但**客户端必须升级**才能获得 LN-R022-01 修复；下文正文保留 v0.2.2 原文。
+
+
 > **版本**：`0.2.2`（测试稳定性补丁；协议仍为 `gamelink/2`；服务端 `0.2.2`、桌面 `0.2.2`、客户端核心/CLI `2.0.2`）　**日期**：2026-12-25（Asia/Shanghai）　**许可证**：[MIT](../LICENSE)　**安全披露**：[`SECURITY.md`](../SECURITY.md)
 >
 > 本文是面向用户、部署者与升级者的 v0.2.2 简版发布说明；完整发布清单、交付物位置、已执行证据、未实跑边界与检查表见 [`release.md`](release.md)，最终集成验收报告见 [`final-acceptance-v0.2.2.md`](final-acceptance-v0.2.2.md)。协议契约见 [`protocol.md`](protocol.md)（v0.2，`gamelink/2`，本补丁未改协议正文），安全边界见 [`security.md`](security.md)，独立 QA 复验见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §10，Linux 多轮 `-race` 与 v0.2.0→v0.2.2 保数据升级复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)。v0.2.1、v0.2.0 与 v0.1.x 的发布说明仅作历史归档：[`release-v0.2.1.md`](release-v0.2.1.md)、[`release-v0.2.0.md`](release-v0.2.0.md)、[`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)、[`release-v0.1.0.md`](release-v0.1.0.md)。

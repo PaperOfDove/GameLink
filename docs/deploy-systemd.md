@@ -3,9 +3,9 @@
 > 本文把 `gamelink-server` 安装为受加固的 systemd 服务。所有地址、路径、指纹、密钥均为占位符。
 > 部署完成后请继续阅读 [security.md](security.md) 第 5 节的加固清单；Docker 部署见 [deploy-docker.md](deploy-docker.md)。
 >
-> **模板状态（如实说明）**：本文适用于 **Game Link v0.2.2（服务端 `0.2.2`，协议 `gamelink/2`，配置与状态 `version: 2`）**。**v0.2.2 是 v0.2.1 的测试稳定性补丁**：协议、systemd 单元加固项、服务端数据面逻辑与端口方案均未变，仅服务端版本元数据升到 `0.2.2`；systemd 仍默认 `443/udp`。v0.2.1 已修复的 LN-001（`GLFILE2` 测试/文档同步）、LN-002（客户端邀请列表初始同步，在 client/CLI 2.0.1 起）、LN-003（QA04 测试夹具屏障）全部包含在本版中；v0.2.2 仅修复测试同步问题 LN-R021-01（不改变服务端二进制运行逻辑）。替换 v0.2.2 服务端后请同时把客户端升级到 0.2.2 / CLI 2.0.2。`deploy/gamelink-server.service` 是经过静态断言与独立 QA 静态审查的加固单元模板，编写与开发环境为 Windows；**原生/systemd 路径仍默认 `443/udp`、由 systemd 的 `CAP_NET_BIND_SERVICE` ambient capability 绑定**（`deploy/server.example.json` 为 v2 systemd 路径占位示例：`/etc/gamelink/server.json`、`/etc/gamelink/certs/*.pem`、`/var/lib/gamelink/state.json`）。v0.2.2 的模板与文档在 Windows 上通过静态/单元断言（`version_metadata_v022` PASS），但**截至本文更新时尚未在真实 Linux 主机上实跑 v0.2.2 的 systemd 部署**；仓库开发机没有 systemd 环境。外部测试机按 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md) 的 systemd 阶段（443/udp、非 root、健康检查、持久化、重启恢复，以及 **C-upgrade：从随补偿输入 `game-link-v0.2.0-source.tar.gz` 构建 v0.2.0 旧二进制后做 v0.2.0→v0.2.2 保数据升级**）复测，结果以外部报告为准。首次部署请按本文步骤逐项执行，并用 `systemctl status`、`journalctl`、`healthcheck`、`ss -lunp` 与外部 UDP 可达性验证结果。
+> **模板状态（如实说明）**：本文适用于 **Game Link v0.2.3（服务端 `0.2.3`，协议 `gamelink/2`，配置与状态 `version: 2`）**。**v0.2.3 是客户端 UDP 重连恢复修复与测试稳定性强化版本**：协议、systemd 单元加固项、服务端数据面逻辑与端口方案均未变，仅服务端版本元数据升到 `0.2.3`；systemd 仍默认 `443/udp`。客户端运行时修复 LN-R022-01（所有者侧重连后等待首个网络视图登记再处理提前到达的 UDP 数据报/入站 TCP 流）位于 `client/relay_session.go`，**不改变服务端二进制运行逻辑**；v0.2.2 的 LN-R021-01（测试同步）及 v0.2.1 的 LN-001（`GLFILE2` 测试/文档同步）、LN-002（客户端邀请列表初始同步，自 client/CLI 2.0.1 起）、LN-003（QA04 测试夹具屏障）全部包含在本版中。替换 v0.2.3 服务端后请同时把客户端升级到 0.2.3 / CLI 2.0.3 / 桌面 0.2.3。`deploy/gamelink-server.service` 是经过静态断言与独立 QA 静态审查的加固单元模板，编写与开发环境为 Windows；**原生/systemd 路径仍默认 `443/udp`、由 systemd 的 `CAP_NET_BIND_SERVICE` ambient capability 绑定**（`deploy/server.example.json` 为 v2 systemd 路径占位示例：`/etc/gamelink/server.json`、`/etc/gamelink/certs/*.pem`、`/var/lib/gamelink/state.json`）。v0.2.3 的模板与文档在 Windows 上通过静态/单元断言（`version_metadata_v023` PASS），但**截至本文更新时尚未在真实 Linux 主机上实跑 v0.2.3 的 systemd 部署**；仓库开发机没有 systemd 环境（独立 QA 的 WSL2 仅做源码构建与 `-race` 测试，不含 systemd 部署）。外部测试机按 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md) 的 systemd 阶段（443/udp、非 root、健康检查、持久化、重启恢复，以及 **C-upgrade：使用随复测包附带的 `game-link-v0.2.0-source.tar.gz` 构建 v0.2.0 旧二进制后做 v0.2.0→v0.2.3 保数据升级**）复测，结果以外部报告为准。首次部署请按本文步骤逐项执行，并用 `systemctl status`、`journalctl`、`healthcheck`、`ss -lunp` 与外部 UDP 可达性验证结果。
 >
-> **v0.2.x（当前 v0.2.2）与 v0.1.x 不兼容；v0.2.0/v0.2.1→v0.2.2 兼容**：v0.2.x 会明确拒绝 `version: 1` 的 `server.json` 与 v1 `state_file`（不迁移、不覆盖旧文件），旧建房密钥/证书/`GLI1` 邀请码/成员与封禁记录均不沿用（该边界自 v0.2.0 起，v0.2.1/v0.2.2 未改）。从 v0.1.x 升级必须**备份并归档旧数据 → 全新 `init` → 空状态启动 → 重新固定新指纹、重建网络与分发 `GLI2` 邀请码**；从 v0.2.0 或 v0.2.1 升级则按第 10.3 节仅替换二进制并保留 v2 配置/证书/`state.json`（v0.2.0→v0.2.2 的真实升级路径尚未实跑，见 [server-retest-v0.2.2.md](server-retest-v0.2.2.md) C-upgrade）。详见第 10.3/10.4 节与 [release-v0.2.2.md](release-v0.2.2.md)。历史 v0.2.1 说明见 [release-v0.2.1.md](release-v0.2.1.md)；v0.1.1 的历史迁移说明见归档的 [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md)。
+> **v0.2.x（当前 v0.2.3）与 v0.1.x 不兼容；v0.2.0/v0.2.1/v0.2.2→v0.2.3 兼容**：v0.2.x 会明确拒绝 `version: 1` 的 `server.json` 与 v1 `state_file`（不迁移、不覆盖旧文件），旧建房密钥/证书/`GLI1` 邀请码/成员与封禁记录均不沿用（该边界自 v0.2.0 起，v0.2.1、v0.2.2 与 v0.2.3 未改）。从 v0.1.x 升级必须**备份并归档旧数据 → 全新 `init` → 空状态启动 → 重新固定新指纹、重建网络与分发 `GLI2` 邀请码**；从 v0.2.0、v0.2.1 或 v0.2.2 升级则按第 10.3 节仅替换二进制并保留 v2 配置/证书/`state.json`（v0.2.3 服务端仅版本号变化，但客户端/CLI/桌面需要 0.2.3/2.0.3 才含 LN-R022-01 修复；v0.2.0/v0.2.1/v0.2.2→v0.2.3 的真实升级路径尚未在 Linux 实机实跑，见 [server-retest-v0.2.3.md](server-retest-v0.2.3.md) C-upgrade）。详见第 10.3/10.4 节与 [release-v0.2.3.md](release-v0.2.3.md)。历史 v0.2.2 说明见 [release-v0.2.2.md](release-v0.2.2.md)、v0.2.1 见 [release-v0.2.1.md](release-v0.2.1.md)；v0.1.1 的历史迁移说明见归档的 [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md)。
 
 ## 1. 前提
 
@@ -30,17 +30,17 @@
 
 ## 2. 获取并安装二进制
 
-从源码构建（在仓库根目录，Go 1.27.5；v0.2.2 版本默认值即 `0.2.2`，也可显式注入）：
+从源码构建（在仓库根目录，Go 1.27.5；v0.2.3 版本默认值即 `0.2.3`，也可显式注入）：
 
 ```bash
-go build -trimpath -ldflags "-s -w -X main.version=0.2.2" -o bin/gamelink-server ./cmd/gamelink-server
+go build -trimpath -ldflags "-s -w -X main.version=0.2.3" -o bin/gamelink-server ./cmd/gamelink-server
 ```
 
 在 Windows 上交叉编译 Linux 二进制（用仓库脚本调用 Go）：
 
 ```powershell
 $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-pwsh -NoProfile -File scripts/go.ps1 build -trimpath -ldflags "-s -w -X main.version=0.2.2" -o .tools/bin/gamelink-server-linux-amd64 ./cmd/gamelink-server
+pwsh -NoProfile -File scripts/go.ps1 build -trimpath -ldflags "-s -w -X main.version=0.2.3" -o .tools/bin/gamelink-server-linux-amd64 ./cmd/gamelink-server
 Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
 ```
 
@@ -48,11 +48,11 @@ Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
 
 ```bash
 sudo install -m 0755 bin/gamelink-server /usr/local/bin/gamelink-server
-/usr/local/bin/gamelink-server version      # 期望：gamelink-server 0.2.2 (protocol v2)
+/usr/local/bin/gamelink-server version      # 期望：gamelink-server 0.2.3 (protocol v2)
 /usr/local/bin/gamelink-server help         # 查看全部子命令与旗标
 ```
 
-发布页若提供校验值，请核对下载/上传后的 SHA-256 再安装；从源码构建请使用同一 v0.2.2 源码归档（以随附 `SHA256SUMS` 校验）。Linux 上交叉/本机构建与多轮 `-race` 测试由 [server-retest-v0.2.2.md](server-retest-v0.2.2.md) 覆盖。
+发布页若提供校验值，请核对下载/上传后的 SHA-256 再安装；从源码构建请使用同一 v0.2.3 源码归档（以随附 `SHA256SUMS` 校验）。Linux 上交叉/本机构建与多轮 `-race` 测试由 [server-retest-v0.2.3.md](server-retest-v0.2.3.md) 覆盖。
 
 ## 3. 创建专用用户与目录
 
@@ -80,13 +80,13 @@ sudo /usr/local/bin/gamelink-server init \
 
 > 替代方式：若你更愿意以最小权限执行 `init`，可预先 `sudo chown -R gamelink:gamelink /etc/gamelink`，再执行 `sudo -u gamelink -- /usr/local/bin/gamelink-server init ...`（同样的旗标）；此后 `/etc/gamelink` 归 `gamelink` 所有。两种方式都可行，本文其余部分按上面的 root 方式继续。
 
-`init` 的行为（与 v0.2.2 实现一致）：
+`init` 的行为（与 v0.2.3 实现一致）：
 
-- **stdout**：证书指纹（64 位小写 hex）、`host_key_id`（展示用）与**建房密钥** `glhost_...`（**明文只在这里输出一次**）。stderr 是进度日志。这是 v0.2.2 新生成的密钥与证书（旧 v0.1.x 的密钥/证书不沿用，新指纹不同于旧指纹）。
+- **stdout**：证书指纹（64 位小写 hex）、`host_key_id`（展示用）与**建房密钥** `glhost_...`（**明文只在这里输出一次**）。stderr 是进度日志。这是 v0.2.3 新生成的密钥与证书（旧 v0.1.x 的密钥/证书不沿用，新指纹不同于旧指纹）。
 - **不把建房密钥写入任何文件**：配置（`"version": 2`）里只有由 v2 域分离派生出的房主公钥 `host_public_key`。
 - 生成文件的默认权限：配置 `0644`、证书 `0644`、私钥 `0600`；自动创建 `certs/` 目录；不写入状态文件（`state_file` v2 在运行期首次状态变更时才以 `0600` 原子创建，首次启动尚无网络时可能还看不到它；父目录自动创建）。**新建文件的属主/属组为执行者**：以 root 执行时文件归 root，因此首次 `init` 后需要下方「权限收尾」，让服务用户能读私钥/配置（也可以直接以 `gamelink` 用户执行 `init`，见上）。
-- 目标文件任一已存在时默认报错退出、不覆盖；确实要重新初始化时加 `--force`（全量重建配置/证书/私钥，**不会触碰 `state_file`**；若 `state_file` 仍是 v1 或损坏文件，v0.2.2 启动时会拒绝加载且不覆盖它，需按第 10 节备份并移走），或只轮换房主公钥用 `--rotate-host-key`（仅接受合法 v2 配置；见第 10 节，后果重大）。
-- `--no-state` 可关闭持久化（纯内存模式）；v0.2.2 生产**必须**保留 `state_file`（v2），否则重启丢失全部网络、角色、邀请与封禁。
+- 目标文件任一已存在时默认报错退出、不覆盖；确实要重新初始化时加 `--force`（全量重建配置/证书/私钥，**不会触碰 `state_file`**；若 `state_file` 仍是 v1 或损坏文件，v0.2.3 启动时会拒绝加载且不覆盖它，需按第 10 节备份并移走），或只轮换房主公钥用 `--rotate-host-key`（仅接受合法 v2 配置；见第 10 节，后果重大）。
+- `--no-state` 可关闭持久化（纯内存模式）；v0.2.3 生产**必须**保留 `state_file`（v2），否则重启丢失全部网络、角色、邀请与封禁。
 - 其他旗标：`--listen`（默认 `0.0.0.0:443`）、`--server-name`（默认 `Game Link Relay`）；各路径旗标的默认值是当前目录下的 `server.json`、`certs/server.crt.pem`、`certs/server.key.pem`、`data/state.json`。
 
 **立刻做两件事：**
@@ -131,7 +131,7 @@ systemctl status gamelink-server --no-pager
 
 > **关于绑定 443 端口**：服务以非 root 的 `gamelink` 用户运行。单元通过 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 与 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` 只授予绑定低端口这一项能力（`NoNewPrivileges=true` 下 ambient 能力仍生效）。若你想去掉该能力，可改用 `--listen 0.0.0.0:8443` 监听高位端口并做端口重定向（会改变网络路径，需同步防火墙/客户端），或设置 `net.ipv4.ip_unprivileged_port_start`（影响整机，不推荐仅为服务改动）。若服务启动报 `permission denied`/`bind: permission denied`，先检查单元里的这两项与 `listen` 端口。
 >
-> **与 Docker 默认值的区别（v0.2.1 与 v0.2.2 均保持不变）**：Docker 的 `cap_add` 在非 root 容器 + host 网络下无法让进程绑定 443（v0.1.0 Linux 实机 D1），所以 Docker 模板默认使用 `8443/udp`、不保留任何 capability；**原生/systemd 是另一条路径，默认仍为 443/udp，v0.2.1 与 v0.2.2 均未改端口方案**。不要因为 Docker 的默认值而把本单元改成 8443；反之也不要因为本单元能用 443 就在 Docker compose 里加回 `cap_add`。两条路径的磁盘布局不同（本文 `/etc/gamelink` + `/var/lib/gamelink/state.json`；Docker 卷内 `server.json`、`certs/`、`data/state.json`），备份/升级/防火墙/客户端地址按各自文档处理：Docker 见 [`deploy-docker.md`](deploy-docker.md)，本文适用于原生/systemd。
+> **与 Docker 默认值的区别（v0.2.1、v0.2.2 与 v0.2.3 均保持不变）**：Docker 的 `cap_add` 在非 root 容器 + host 网络下无法让进程绑定 443（v0.1.0 Linux 实机 D1），所以 Docker 模板默认使用 `8443/udp`、不保留任何 capability；**原生/systemd 是另一条路径，默认仍为 443/udp，v0.2.1、v0.2.2 与 v0.2.3 均未改端口方案**。不要因为 Docker 的默认值而把本单元改成 8443；反之也不要因为本单元能用 443 就在 Docker compose 里加回 `cap_add`。两条路径的磁盘布局不同（本文 `/etc/gamelink` + `/var/lib/gamelink/state.json`；Docker 卷内 `server.json`、`certs/`、`data/state.json`），备份/升级/防火墙/客户端地址按各自文档处理：Docker 见 [`deploy-docker.md`](deploy-docker.md)，本文适用于原生/systemd。
 
 检查运行状态与健康检查（`healthcheck` 用配置里的证书指纹固定 TLS 连接本机 QUIC，`HELLO`+`PING` 成功退出 0）：
 
@@ -226,9 +226,9 @@ sudo systemctl start gamelink-server
 **恢复 / 迁移到新机**（保留原证书则指纹不变）：
 
 1. 在新机按第 2–3 节安装二进制、创建 `gamelink` 用户与目录。
-2. 只还原**同一版本线（v0.2.x）**的备份到相同路径并恢复权限：`/etc/gamelink` 与 `/etc/gamelink/certs` 为 `root:gamelink`、`0750`；私钥 `gamelink:gamelink`、`0600`；配置 `root:gamelink`、`0640`（`version: 2`）；证书 `0644`。把 v2 `state.json` 还原到 `/var/lib/gamelink/state.json`，属主 `gamelink:gamelink`、权限 `0600`（目录 `0700`）。**v1 的 `/etc/gamelink/server.json` 或 v1 `state.json` 备份不能还原给 v0.2.2 使用**（服务端会拒绝启动）；v0.1.x 备份只配合旧版二进制回滚。
+2. 只还原**同一版本线（v0.2.x）**的备份到相同路径并恢复权限：`/etc/gamelink` 与 `/etc/gamelink/certs` 为 `root:gamelink`、`0750`；私钥 `gamelink:gamelink`、`0600`；配置 `root:gamelink`、`0640`（`version: 2`）；证书 `0644`。把 v2 `state.json` 还原到 `/var/lib/gamelink/state.json`，属主 `gamelink:gamelink`、权限 `0600`（目录 `0700`）。**v1 的 `/etc/gamelink/server.json` 或 v1 `state.json` 备份不能还原给 v0.2.3 使用**（服务端会拒绝启动）；v0.1.x 备份只配合旧版二进制回滚。
 3. 安装单元并启动；核对 `healthcheck`、`journalctl`、`ss -lunp`；从外网确认 UDP 端口可达。
-4. 因沿用同一 v0.2.2 证书，旧客户端固定指纹仍然匹配；确认 `init` 记录的指纹与当前服务端一致（不一致说明证书被换过，成员必须导入含新指纹的新 `GLI2` 邀请码）。
+4. 因沿用同一 v0.2.3 证书，旧客户端固定指纹仍然匹配；确认 `init` 记录的指纹与当前服务端一致（不一致说明证书被换过，成员必须导入含新指纹的新 `GLI2` 邀请码）。
 5. `state_file` v2 恢复后各网络的全部成员记录/角色/隧道/邀请/封禁回到备份时刻（在线状态归零）：房主重连 `NETWORK_OPEN` 后按快照对账自有隧道，成员自动 `MEMBER_RESUME` 恢复；房主离线时成员自有隧道仍可用。若换了公网地址，请参见 [faq.md](faq.md) D5。
 
 ## 10. 轮换、重新初始化与应急
@@ -237,7 +237,7 @@ sudo systemctl start gamelink-server
 
 ### 10.1 重新生成建房密钥与证书（完整轮换，推荐用于密钥泄露或服务器失守）
 
-`init --force` 会在同一路径重新生成并覆盖 `--config`、`--cert`、`--key` 三个文件（**新的 v0.2 建房密钥、新自签证书/私钥、`"version": 2` 新配置**；原配置里自定义的 `limits`/`rate_limits` 会重置为本次生成的值）。证书指纹与 `host_key_id` 随之改变，所有旧 `GLI2` 邀请码（内嵌旧指纹）和旧房主档案里的指纹立即失效。**`--force` 不会触碰 `state_file`**，是否保留由你决定：若 `/var/lib/gamelink/state.json` 仍是 v1（例如从 v0.1.x 升上来未清理），v0.2.2 会拒绝启动且不覆盖它，必须先备份并移走；若保留的是可信 v2 状态，网络/角色/成员/邀请哈希/封禁会延续，但新证书使旧邀请全部失效、旧成员记录仍占名额，成员必须清旧档案后用含新指纹的码重新加入（必要时删除网络重建）：
+`init --force` 会在同一路径重新生成并覆盖 `--config`、`--cert`、`--key` 三个文件（**新的 v0.2 建房密钥、新自签证书/私钥、`"version": 2` 新配置**；原配置里自定义的 `limits`/`rate_limits` 会重置为本次生成的值）。证书指纹与 `host_key_id` 随之改变，所有旧 `GLI2` 邀请码（内嵌旧指纹）和旧房主档案里的指纹立即失效。**`--force` 不会触碰 `state_file`**，是否保留由你决定：若 `/var/lib/gamelink/state.json` 仍是 v1（例如从 v0.1.x 升上来未清理），v0.2.3 会拒绝启动且不覆盖它，必须先备份并移走；若保留的是可信 v2 状态，网络/角色/成员/邀请哈希/封禁会延续，但新证书使旧邀请全部失效、旧成员记录仍占名额，成员必须清旧档案后用含新指纹的码重新加入（必要时删除网络重建）：
 
 ```bash
 sudo systemctl stop gamelink-server
@@ -282,7 +282,7 @@ sudo systemctl start gamelink-server
 
 ### 10.3 升级（0.2.x 小版本内）
 
-v0.2.x 的小版本/补丁升级可以原地替换二进制并保留 v2 数据。**v0.2.2 就是这种补丁升级**（从 v0.2.0 或 v0.2.1 升级）：协议仍 `gamelink/2`，服务端行为未变，仅版本元数据更新；不需要重新 `init`、不轮换证书/建房密钥、不重新分发仍有效的邀请码，并保留 `/etc/gamelink` 与 `/var/lib/gamelink/state.json`。v0.2.1 的 LN-002 客户端邀请列表同步修复、v0.2.2 的 LN-R021-01 测试同步修复均在客户端/测试侧，Windows 桌面/CLI 需一并升级到 0.2.2 / 2.0.2 才包含全部修复；仍建议服务端与所有客户端一起升级到同一版本。**v0.2.0→v0.2.2（或 v0.2.1→v0.2.2）的保数据升级在真实 Linux 上尚未实跑，必须按 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md) C-upgrade 补测确认后才能写成升级已验证。**
+v0.2.x 的小版本/补丁升级可以原地替换二进制并保留 v2 数据。**v0.2.3 就是这种补丁升级**（从 v0.2.0、v0.2.1 或 v0.2.2 升级）：协议仍 `gamelink/2`，服务端二进制内产品代码未变，仅版本元数据更新到 `0.2.3`；不需要重新 `init`、不轮换证书/建房密钥、不重新分发仍有效的邀请码，并保留 `/etc/gamelink` 与 `/var/lib/gamelink/state.json`。**v0.2.3 的 LN-R022-01 是客户端运行时修复**（`client/relay_session.go`：所有者重连后等待首个网络视图登记再处理提前到达的 UDP 数据报/入站 TCP 流），v0.2.2 的 LN-R021-01 是测试同步修复、v0.2.1 的 LN-002 是客户端邀请列表初始同步修复；Windows 桌面/CLI/客户端核心须一并升级到 **0.2.3 / CLI 2.0.3 / 桌面 0.2.3** 才包含全部修复（旧客户端 0.2.2/2.0.2 不含 UDP 重连恢复修复）；仍建议服务端与所有客户端一起升级到同一版本。**v0.2.0/v0.2.1/v0.2.2→v0.2.3 的保数据升级在真实 Linux 上尚未实跑，必须按 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md) C-upgrade 补测确认后才能写成升级已验证。**
 
 ```bash
 sudo systemctl stop gamelink-server           # 优雅停机并落盘
@@ -294,17 +294,17 @@ sudo systemctl start gamelink-server
 - 只替换二进制，**保留** `/etc/gamelink`（`version: 2` 配置、证书、私钥）与 `/var/lib/gamelink/state.json`（v2）；这样指纹不变、网络/角色/隧道/邀请/封禁延续（加载时在线状态归零，客户端自动重连后恢复）。
 - 升级前备份；升级后核对 `/usr/local/bin/gamelink-server version` 为 `gamelink-server 0.2.x (protocol v2)`、`systemctl status`、`healthcheck`、`journalctl`、`ss -lunp`，观察客户端重连；异常时换回 `gamelink-server.bak` 并用备份状态回滚（保持版本与状态格式一致）。
 
-### 10.4 从 v0.1.x 升级到 v0.2.2（不兼容，全新初始化）
+### 10.4 从 v0.1.x 升级到 v0.2.3（不兼容，全新初始化）
 
-**不要**只替换二进制后直接 `systemctl start`：v0.2.2 遇到 v1 `/etc/gamelink/server.json` 或 v1 `/var/lib/gamelink/state.json` 会明确报错并拒绝启动（且不覆盖旧文件）。v0.2.2 不提供 v1→v2 迁移；旧建房密钥、证书/指纹、`GLI1` 邀请码、成员/邀请/封禁记录均不沿用。原生/systemd 默认端口仍是 **443/udp**，防火墙规则与 systemd 单元无需改变。
+**不要**只替换二进制后直接 `systemctl start`：v0.2.3 遇到 v1 `/etc/gamelink/server.json` 或 v1 `/var/lib/gamelink/state.json` 会明确报错并拒绝启动（且不覆盖旧文件）。v0.2.3 不提供 v1→v2 迁移；旧建房密钥、证书/指纹、`GLI1` 邀请码、成员/邀请/封禁记录均不沿用。原生/systemd 默认端口仍是 **443/udp**，防火墙规则与 systemd 单元无需改变。
 
-1. **停止并备份**：`sudo systemctl stop gamelink-server`；按第 9 节备份 `/etc/gamelink` 与 `/var/lib/gamelink`（v1 `server.json`、证书/私钥、v1 `state.json`），确认旧建房密钥的离线备份可用。备份加密保存，只用于审计或回滚到 v0.1.x，**不能**还原给 v0.2.2。
-2. **归档旧运行文件**：把旧 `/etc/gamelink/server.json`、`/etc/gamelink/certs/server.crt.pem`、`/etc/gamelink/certs/server.key.pem` 与旧 `/var/lib/gamelink/state.json` 移出运行路径（例如移到受保护的归档目录）；保留 `/etc/gamelink` 与 `/etc/gamelink/certs` 目录本身（`root:gamelink`、`0750`）与 `/var/lib/gamelink`（`gamelink:gamelink`、`0700`），并确认运行时路径已不存在旧文件（旧 `server.json` 存在会让 `init` 拒绝覆盖；旧 v1 `state.json` 存在会让 v0.2.2 拒绝启动）。
-3. **安装并核对 v0.2.2 二进制**（见第 2 节）：
+1. **停止并备份**：`sudo systemctl stop gamelink-server`；按第 9 节备份 `/etc/gamelink` 与 `/var/lib/gamelink`（v1 `server.json`、证书/私钥、v1 `state.json`），确认旧建房密钥的离线备份可用。备份加密保存，只用于审计或回滚到 v0.1.x，**不能**还原给 v0.2.3。
+2. **归档旧运行文件**：把旧 `/etc/gamelink/server.json`、`/etc/gamelink/certs/server.crt.pem`、`/etc/gamelink/certs/server.key.pem` 与旧 `/var/lib/gamelink/state.json` 移出运行路径（例如移到受保护的归档目录）；保留 `/etc/gamelink` 与 `/etc/gamelink/certs` 目录本身（`root:gamelink`、`0750`）与 `/var/lib/gamelink`（`gamelink:gamelink`、`0700`），并确认运行时路径已不存在旧文件（旧 `server.json` 存在会让 `init` 拒绝覆盖；旧 v1 `state.json` 存在会让 v0.2.3 拒绝启动）。
+3. **安装并核对 v0.2.3 二进制**（见第 2 节）：
 
    ```bash
    sudo install -m 0755 bin/gamelink-server /usr/local/bin/gamelink-server
-   /usr/local/bin/gamelink-server version       # 期望：gamelink-server 0.2.2 (protocol v2)
+   /usr/local/bin/gamelink-server version       # 期望：gamelink-server 0.2.3 (protocol v2)
    ```
 
 4. **全新 `init`（v2 路径，默认 443）**：
@@ -322,8 +322,8 @@ sudo systemctl start gamelink-server
    stdout 输出**新**证书指纹、新 `host_key_id` 与**新**建房密钥（`glhost_...`，仅显示一次）；立即离线保存建房密钥并记下新指纹。生成的配置为 `"version": 2`、`host_public_key` 是新派生公钥、`listen` 为 `0.0.0.0:443`、`state_file` 为 `/var/lib/gamelink/state.json`。旧的 v0.1.x 建房密钥不能用（v2 派生规则不同），旧证书不被沿用，**新指纹必然与旧指纹不同**。
 5. **权限收尾**（按第 4 节一次性执行）：`sudo chown gamelink:gamelink /etc/gamelink/certs/server.key.pem && sudo chmod 0600 ...`；`sudo chown root:gamelink /etc/gamelink/server.json /etc/gamelink/certs/server.crt.pem`；`sudo chmod 0640 /etc/gamelink/server.json`。`/var/lib/gamelink` 属主 `gamelink:gamelink`、`0700`；`state.json` 将在首次状态变更时以 `gamelink` 属主、`0600` 创建。
 6. **启动并验证 v2**：`sudo systemctl start gamelink-server`（单元文件与之前相同，必要时按第 5 节重新安装/`daemon-reload`）；核对 `systemctl is-active`、`journalctl -u gamelink-server -n 50`（无版本/状态错误，监听 `0.0.0.0:443`）、`sudo -u gamelink -- /usr/local/bin/gamelink-server healthcheck --config /etc/gamelink/server.json` 退出 0、`sudo ss -lunp | grep -F ':443'` 只看到 `gamelink-server` 的 UDP 监听；`sudo grep -n '"version"' /etc/gamelink/server.json` 应为 `2`。`/var/lib/gamelink/state.json` 会在首次状态变更后生成（v2，0600）。防火墙/云安全组继续放行 443/udp。
-7. **重建网络与分发新邀请码**：房主客户端必须是 v0.2.2 并使用**新的空数据目录**（旧 `%APPDATA%\GameLink` 数据不兼容，见 [release-v0.2.2.md](release-v0.2.2.md)）→ 重新添加服务器（`宿主地址:443` 或你的实际端口）与**新建房密钥** → 核对 `init` 输出的新指纹并 TOFU 固定 → 创建新网络/隧道 → 生成新的 `GLI2` 邀请码。成员清空旧客户端数据目录后重新导入 `GLI2` 码（先为访客）。旧 `GLI1` 码全部失效；旧成员/邀请/封禁/证书都不复存在（全新状态）。
-8. **回滚**：若要回到 v0.1.x，需同时恢复旧二进制（含单元如有差异）、旧 `/etc/gamelink` 与旧 `/var/lib/gamelink/state.json` 备份、旧版客户端；v0.2.2 期间新建的网络/成员/邀请不会出现在 v0.1.x 中。历史 v0.1.1 的升级/端口说明见归档的 [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md)。
+7. **重建网络与分发新邀请码**：房主客户端必须是 v0.2.3 并使用**新的空数据目录**（旧 `%APPDATA%\GameLink` 数据不兼容，见 [release-v0.2.3.md](release-v0.2.3.md)）→ 重新添加服务器（`宿主地址:443` 或你的实际端口）与**新建房密钥** → 核对 `init` 输出的新指纹并 TOFU 固定 → 创建新网络/隧道 → 生成新的 `GLI2` 邀请码。成员清空旧客户端数据目录后重新导入 `GLI2` 码（先为访客）。旧 `GLI1` 码全部失效；旧成员/邀请/封禁/证书都不复存在（全新状态）。
+8. **回滚**：若要回到 v0.1.x，需同时恢复旧二进制（含单元如有差异）、旧 `/etc/gamelink` 与旧 `/var/lib/gamelink/state.json` 备份、旧版客户端；v0.2.3 期间新建的网络/成员/邀请不会出现在 v0.1.x 中。历史 v0.1.1 的升级/端口说明见归档的 [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md)。
 
 ### 10.5 卸载
 
@@ -346,12 +346,12 @@ sudo userdel gamelink
 | 日志提示状态文件写入失败 | `/var/lib/gamelink` 不可写或磁盘满；确认属主 `gamelink`、目录 0700、`df -h`；若不需要持久化可显式 `--no-state`（不推荐生产） |
 | `healthcheck` 返回 1 | 服务未运行、`listen` 与实际端口不符、防火墙拦了回环（少见）、或证书/配置不匹配；看 `journalctl` 与 `ss -lunp` |
 | 外网连不上但本机健康检查正常 | 云安全组/UFW 未放行 UDP 端口；只测了 TCP；从外网机器用 UDP 工具复测；确认客户端地址端口填写正确 |
-| 成员报 `INVITE_INVALID` / `INVITE_EXPIRED` / 证书指纹不匹配 | 服务器是否重新 `init` 过（证书/指纹变了则旧 `GLI2` 邀请码全部失效，旧 `GLI1` 码则不兼容）；该码是否已被替换/撤销/因角色变更或邀请者被移出而失效；用邀请者自己的 `invite show`/界面确认当前码；核对系统时间；确认客户端为 v0.2.2（CLI 2.0.2） |
-| 客户端报 `UNAUTHORIZED` / 房主建房失败 | 建房密钥与 `host_public_key` 不匹配：确认使用的是 v0.2.2 `init` 输出的新密钥（旧 v0.1.x 密钥派生不同，不能用），轮换后是否重启了服务端，是否误用了其它服务器的密钥 |
+| 成员报 `INVITE_INVALID` / `INVITE_EXPIRED` / 证书指纹不匹配 | 服务器是否重新 `init` 过（证书/指纹变了则旧 `GLI2` 邀请码全部失效，旧 `GLI1` 码则不兼容）；该码是否已被替换/撤销/因角色变更或邀请者被移出而失效；用邀请者自己的 `invite show`/界面确认当前码；核对系统时间；确认客户端为 v0.2.3（CLI 2.0.3） |
+| 客户端报 `UNAUTHORIZED` / 房主建房失败 | 建房密钥与 `host_public_key` 不匹配：确认使用的是 v0.2.3 `init` 输出的新密钥（旧 v0.1.x 密钥派生不同，不能用），轮换后是否重启了服务端，是否误用了其它服务器的密钥 |
 | 成员报 `DEVICE_BANNED` / `FINGERPRINT_IN_USE` / `FINGERPRINT_CHANGED` | `DEVICE_BANNED`：该设备指纹在本网络被移出后永久拉黑（换码/重启不解除；需新设备+新码，或房主删除并重建网络）；`FINGERPRINT_IN_USE`：同网络已有成员（含离线）绑定该指纹，用原数据目录恢复而不是重复加入；`FINGERPRINT_CHANGED`：客户端本机指纹变化，旧本地身份作废，需新邀请码并请管理员移出旧记录 |
 | 重启后成员/网络/角色/封禁丢失，或纯内存重启后旧成员可重新加入 | `state_file` 未启用（`--no-state`/`state_file` 置空）或服务用户不可写；确认 `/var/lib/gamelink/state.json`（v2）已生成且属主 `gamelink:gamelink`、0600。纯内存模式重启丢失全部网络/成员/邀请/封禁（被移出设备可重新加入），生产必须启用持久化并备份 |
-| 启动失败，日志提示 `unsupported state version` / `parse state file` / `invalid character` | v0.2.2 明确拒绝 v1 或损坏的状态且不覆盖旧文件：先备份保留现场。若 `/var/lib/gamelink/state.json` 是旧版升上来的 v1 数据，按第 10.4 节备份并移走旧配置/证书/v1 状态后全新初始化；若本应是 v2 备份而损坏，从可信的同版本 v2 备份恢复（核对配置 `version: 2`）；确认要丢弃全部状态时才移走该文件后重启（重建全新空状态，旧网络/成员/邀请/封禁全部失效） |
-| 旧版 `GLI1` 邀请码或旧客户端连不上 | v0.2.2 与 v0.1.x 不兼容：服务端/所有客户端一起升级到 v0.2.2，旧客户端清空数据目录、房主重新固定新指纹并重建网络，成员导入新的 `GLI2` 码。仅替换服务端二进制或仅升级客户端都不行 |
+| 启动失败，日志提示 `unsupported state version` / `parse state file` / `invalid character` | v0.2.3 明确拒绝 v1 或损坏的状态且不覆盖旧文件：先备份保留现场。若 `/var/lib/gamelink/state.json` 是旧版升上来的 v1 数据，按第 10.4 节备份并移走旧配置/证书/v1 状态后全新初始化；若本应是 v2 备份而损坏，从可信的同版本 v2 备份恢复（核对配置 `version: 2`）；确认要丢弃全部状态时才移走该文件后重启（重建全新空状态，旧网络/成员/邀请/封禁全部失效） |
+| 旧版 `GLI1` 邀请码或旧客户端连不上 | v0.2.3 与 v0.1.x 不兼容：服务端/所有客户端一起升级到 v0.2.3，旧客户端清空数据目录、房主重新固定新指纹并重建网络，成员导入新的 `GLI2` 码。仅替换服务端二进制或仅升级客户端都不行 |
 | `init --force` / `init --rotate-host-key` 报错 `cannot preserve owner ... operation not permitted`（退出码 1） | 覆盖写无法保留原文件属主/属组，出问题的文件未被替换：以 root 或原文件属主身份重试，或先把属主/属组修正为 `root:gamelink`（配置/证书）、`gamelink:gamelink`（私钥）再重试（`--force` 时证书/私钥可能已先被替换，修正后重跑即可） |
 | 磁盘/日志占满 | 查看 `journalctl --disk-usage` 与日志轮转；限制日志保留；服务自身日志量很小 |
 

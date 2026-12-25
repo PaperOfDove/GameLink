@@ -1,6 +1,6 @@
 # Game Link（鸽链）发布清单与发布说明（v0.1.1 · 历史存档）
 
-> **历史文档（v0.1.1；v0.2.2 时更新链接）**：本文件是 Game Link v0.1.1 发布时的完整发布清单与发布说明原文（原 `docs/release.md`），仅作历史记录保留。文中的版本号、产物哈希、测试计数、Docker 默认流程、`GLI1` 邀请码、v1 配置/状态与“当前版本”措辞都是 **v0.1.1 当时的事实，不适用于 v0.2.2**。v0.2.2 的发布清单见 [`release.md`](release.md)，简版发布与升级指南见 [`release-v0.2.2.md`](release-v0.2.2.md)，Linux 复测任务书见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)。文中指向 `release.md`、`README.md`、`docs/development.md` 等的链接现指向当前（v0.2.2）文档；v0.1.1 当时的简版说明见 [`release-v0.1.1.md`](release-v0.1.1.md)（历史存档）。
+> **历史文档（v0.1.1；v0.2.2 时更新链接，v0.2.3 再更新）**：本文件是 Game Link v0.1.1 发布时的完整发布清单与发布说明原文（原 `docs/release.md`），仅作历史记录保留。文中的版本号、产物哈希、测试计数、Docker 默认流程、`GLI1` 邀请码、v1 配置/状态与“当前版本”措辞都是 **v0.1.1 当时的事实，不适用于 v0.2.3**。v0.2.3 的发布候选清单见 [`release.md`](release.md)，简版发布与升级指南见 [`release-v0.2.3.md`](release-v0.2.3.md)，Linux 复测任务书见 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)（v0.2.2/v0.2.1/v0.2.0 同名文档为历史归档）。文中指向 `release.md`、`README.md`、`docs/development.md` 等的链接现指向当前（v0.2.3）文档；v0.1.1 当时的简版说明见 [`release-v0.1.1.md`](release-v0.1.1.md)（历史存档）。
 >
 > 以下为原文：
 

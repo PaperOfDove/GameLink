@@ -1,6 +1,6 @@
 # Game Link（鸽链）v0.2.1 最终集成验收报告
 
-> **历史存档注记（v0.2.2，2026-12-25）**：本报告是 **v0.2.1** 最终集成验收原文（`t6/release-v021`），仅作历史记录。文中的结论、版本号、exe 大小/SHA-256/PE、质量门与独立 QA 数字、未实跑边界及发布交接**均对应 v0.2.1，不适用于 v0.2.2**；其中引用的 `release.md` 现已更新为 v0.2.2 发布清单，`release-v0.2.1.md` 与 `server-retest-v0.2.1.md` 已加历史注记。v0.2.2 是 v0.2.1 的测试稳定性补丁（协议仍 `gamelink/2`，修复 LN-R021-01 测试同步，继承 LN-001/002/003）：当前修复范围、升级须知、产物候选与证据见 [`release-v0.2.2.md`](release-v0.2.2.md)、[`release.md`](release.md) 与 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §10；Linux 多轮 `-race` 与保数据升级复测见 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)。v0.2.2 最终集成验收报告见 [`final-acceptance-v0.2.2.md`](final-acceptance-v0.2.2.md)（`t6/release-v022` 产出）。下文正文保留 v0.2.1 原文。
+> **历史存档注记（v0.2.2 时添加，v0.2.3 更新，2026-12-25）**：本报告是 **v0.2.1** 最终集成验收原文（`t6/release-v021`），仅作历史记录。文中的结论、版本号、exe 大小/SHA-256/PE、质量门与独立 QA 数字、未实跑边界及发布交接**均对应 v0.2.1，不适用于 v0.2.3**；其中引用的 `release.md` 现已更新为 v0.2.3 发布候选清单。当前（v0.2.3）修复范围、升级须知、产物候选与证据见 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release.md`](release.md) 与 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §11；Linux 多轮 `-race`、Docker/systemd 实机与保数据升级复测见 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)。v0.2.2 的发布说明、最终验收与任务书归档于 [`release-v0.2.2.md`](release-v0.2.2.md)、[`final-acceptance-v0.2.2.md`](final-acceptance-v0.2.2.md)、[`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)。下文正文保留 v0.2.1 原文。
 
 > **当前版本：v0.2.1（发布候选）**　**协议：`gamelink/2`（ProtocolVersion=2、ALPN `gamelink/2`，未改）**　**验收日期：2026-12-25（Asia/Shanghai）**　**任务：`t6 [release-v021]`**（Timeline `tree-1055292125c66eab`）　**执行：`architect`（集成架构师）**
 >

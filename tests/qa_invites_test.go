@@ -487,7 +487,7 @@ func qaFakeInviteID(t *testing.T) protocol.InviteID {
 // TestQA02_ClientInvites 用 client.Manager 公共 API 验证邀请码生命周期、玩家固定 600、可见作用域、明文边界。
 func TestQA02_ClientInvites(t *testing.T) {
 	c := newQACluster(t, "QA 邀请码客户端")
-	ctx := qaCtx(t, 12*time.Second)
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
 
 	// ---- 房主：创建、替换、撤销、当前邀请 ----
 	inv1 := c.hostInvite(client.TTLNeverSeconds)
@@ -516,7 +516,7 @@ func TestQA02_ClientInvites(t *testing.T) {
 	}
 	// 旧邀请码立即失效且不创建本地档案。
 	oldUser := newQAClient(t, c.env, newQAFP("qa/dev", "old-code-user"), "OldCodePC")
-	_, err := oldUser.mgr.ImportInvite(ctx, inv1.Code, client.ImportOptions{})
+	_, err := oldUser.mgr.ImportInvite(qaOpCtx(t), inv1.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeInviteInvalid)
 	if sts := oldUser.mgr.Statuses(); len(sts) != 0 {
 		t.Fatalf("importing replaced code created local profile: %+v", sts)
@@ -553,16 +553,16 @@ func TestQA02_ClientInvites(t *testing.T) {
 	guestMID := gst.MyMemberID
 
 	// 访客不能创建邀请；CurrentInvite 为空。
-	_, err = guest.mgr.GenerateInvite(ctx, c.nid, client.TTLPlayerSeconds)
+	_, err = guest.mgr.GenerateInvite(qaOpCtx(t), c.nid, client.TTLPlayerSeconds)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
-	_, err = guest.mgr.RefreshInvite(ctx, c.nid)
+	_, err = guest.mgr.RefreshInvite(qaOpCtx(t), c.nid)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
 	if _, ok := guest.mgr.CurrentInvite(c.nid); ok {
 		t.Fatal("guest has CurrentInvite")
 	}
 
 	// 撤销房主自己的邀请 → revoked，本地明文清除。
-	recd, err := c.host.mgr.RevokeInvite(ctx, c.nid, inv2.InviteID)
+	recd, err := c.host.mgr.RevokeInvite(qaOpCtx(t), c.nid, inv2.InviteID)
 	if err != nil {
 		t.Fatalf("RevokeInvite: %v", err)
 	}
@@ -577,9 +577,9 @@ func TestQA02_ClientInvites(t *testing.T) {
 		return st.OwnInvite == nil
 	})
 	late := newQAClient(t, c.env, newQAFP("qa/dev", "late-user"), "LatePC")
-	_, err = late.mgr.ImportInvite(ctx, inv2.Code, client.ImportOptions{})
+	_, err = late.mgr.ImportInvite(qaOpCtx(t), inv2.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeInviteInvalid)
-	_, err = c.host.mgr.RevokeInvite(ctx, c.nid, inv2.InviteID)
+	_, err = c.host.mgr.RevokeInvite(qaOpCtx(t), c.nid, inv2.InviteID)
 	qaExpectErrCode(t, err, protocol.CodeInviteNotActive)
 
 	// ---- 管理员：TTL 1/3/7/never；全部加入访客；不能 600 ----
@@ -588,7 +588,7 @@ func TestQA02_ClientInvites(t *testing.T) {
 	if aInv.InviterRole != protocol.RoleAdmin || aInv.InviterType != "member" || aInv.TTLSeconds != 604800 || aInv.ExpiresAt != aInv.CreatedAt+604800 {
 		t.Fatalf("admin invite result wrong: %+v", aInv)
 	}
-	_, err = admin.mgr.GenerateInvite(ctx, c.nid, 600)
+	_, err = admin.mgr.GenerateInvite(qaOpCtx(t), c.nid, 600)
 	qaExpectErrCode(t, err, protocol.CodeInviteTTLInvalid)
 	_, vst := c.joinWith(t, aInv.Code, "ViaAdminPC", newQAFP("qa/dev", "via-admin"))
 	if vst.MyRole != protocol.RoleGuest {
@@ -598,7 +598,7 @@ func TestQA02_ClientInvites(t *testing.T) {
 	// ---- 玩家：固定 600、只能刷新 ----
 	player, playerMID := c.joinAs(t, "PlayerPC", newQAFP("qa/dev", "player-inv"), protocol.RolePlayer)
 	for _, ttl := range []int64{0, 86400, 259200, 604800, 601} {
-		_, err = player.mgr.GenerateInvite(ctx, c.nid, ttl)
+		_, err = player.mgr.GenerateInvite(qaOpCtx(t), c.nid, ttl)
 		qaExpectErrCode(t, err, protocol.CodeInviteTTLInvalid)
 	}
 	pInv := qaInvite(t, player.mgr, c.nid, 600)
@@ -653,7 +653,7 @@ func TestQA02_ClientInvites(t *testing.T) {
 		}
 	}
 	// 管理员撤销玩家记录（当前玩家）→ 成功，玩家自己的明文清除。
-	if _, err := admin.mgr.RevokeInvite(ctx, c.nid, pRef.InviteID); err != nil {
+	if _, err := admin.mgr.RevokeInvite(qaOpCtx(t), c.nid, pRef.InviteID); err != nil {
 		t.Fatalf("admin RevokeInvite(player record): %v", err)
 	}
 	qaWaitFor(t, 5*time.Second, "player invite cleared after admin revoke", func() bool {
@@ -662,10 +662,10 @@ func TestQA02_ClientInvites(t *testing.T) {
 		return st.OwnInvite == nil && !ok
 	})
 	badNew := newQAClient(t, c.env, newQAFP("qa/dev", "revoked-code-user"), "RevokedPC")
-	_, err = badNew.mgr.ImportInvite(ctx, pRef.Code, client.ImportOptions{})
+	_, err = badNew.mgr.ImportInvite(qaOpCtx(t), pRef.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeInviteInvalid)
 	// 玩家不能撤管理员/房主记录（用当前管理员仍 active 的 aInv 与新房主记录）。
-	_, err = player.mgr.RevokeInvite(ctx, c.nid, aInv.InviteID)
+	_, err = player.mgr.RevokeInvite(qaOpCtx(t), c.nid, aInv.InviteID)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
 
 	// ---- 管理员降玩家：原长期码失效，本地 OwnInvite 清除 ----
@@ -689,7 +689,7 @@ func TestQA02_ClientInvites(t *testing.T) {
 		return false
 	})
 	badDemoted := newQAClient(t, c.env, newQAFP("qa/dev", "demoted-code-user"), "DemotedPC")
-	_, err = badDemoted.mgr.ImportInvite(ctx, aInv2.Code, client.ImportOptions{})
+	_, err = badDemoted.mgr.ImportInvite(qaOpCtx(t), aInv2.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeInviteInvalid)
 	// 降为玩家后可创建 600 秒码；用它加入的是访客。
 	p2 := qaInvite(t, admin.mgr, c.nid, 600)
@@ -707,8 +707,7 @@ func TestQA02_ClientInvites(t *testing.T) {
 	kickInv := qaInvite(t, admin.mgr, c.nid, 600)
 	viaKick, _ := c.joinWith(t, kickInv.Code, "ViaKickPC", newQAFP("qa/dev", "via-kick"))
 	_ = viaKick
-	kctx := qaCtx(t, 8*time.Second)
-	if _, err := c.host.mgr.KickMember(kctx, c.nid, adminMID); err != nil {
+	if _, err := c.host.mgr.KickMember(qaOpCtx(t), c.nid, adminMID); err != nil {
 		t.Fatalf("KickMember(player who owned invite): %v", err)
 	}
 	qaWaitStatus(t, admin.mgr, c.nid, 6*time.Second, "kicked client terminal KICKED", func(s client.NetworkStatus) bool {
@@ -718,7 +717,7 @@ func TestQA02_ClientInvites(t *testing.T) {
 		t.Fatal("kicked client still holds CurrentInvite")
 	}
 	afterKick := newQAClient(t, c.env, newQAFP("qa/dev", "after-kick-user"), "AfterKickPC")
-	_, err = afterKick.mgr.ImportInvite(ctx, kickInv.Code, client.ImportOptions{})
+	_, err = afterKick.mgr.ImportInvite(qaOpCtx(t), kickInv.Code, client.ImportOptions{})
 	qaExpectErrCode(t, err, protocol.CodeInviteInvalid)
 	qaWaitFor(t, 5*time.Second, "host sees invalid/inviter_removed invite history", func() bool {
 		invites, _ := c.host.mgr.Invites(c.nid)

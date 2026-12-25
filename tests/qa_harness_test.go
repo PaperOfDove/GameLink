@@ -723,6 +723,17 @@ func qaCtx(t *testing.T, d time.Duration) context.Context {
 	return ctx
 }
 
+// qaOpCtx 为单次公开 API 操作返回一个“从此调用时刻开始计时”的新鲜超时上下文（单一操作上限 10s）。
+// 长测试不应在测试开头创建一个共享 deadline 并沿用到末尾：那样在 -race/高负载慢机上，末尾操作可能仅因
+// 测试总耗时逼近该 deadline 而以 context deadline exceeded 假失败（与产品行为无关）。每次操作独立计时，
+// 单次操作超时仍是 10s，不放大产品等待上限。
+func qaOpCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 // qaNextEvent 从事件通道等待满足条件的事件（超时失败）。
 func qaNextEvent(t *testing.T, ch <-chan client.Event, d time.Duration, what string, cond func(client.Event) bool) client.Event {
 	t.Helper()
@@ -1031,8 +1042,8 @@ func callErrAPI(t *testing.T, c *rawClient, typ protocol.MessageType, req any, w
 
 func (c *rawClient) hello() protocol.ServerHelloData {
 	c.t.Helper()
-	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.2：2.0.2；协议仍 gamelink/2）。
-	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.2", Platform: "test"})
+	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.3：2.0.3；协议仍 gamelink/2）。
+	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.3", Platform: "test"})
 	if sh.Protocol != protocol.ProtocolVersion {
 		c.t.Fatalf("SERVER_HELLO.protocol = %d, want %d", sh.Protocol, protocol.ProtocolVersion)
 	}

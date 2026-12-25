@@ -197,6 +197,10 @@ func (s *session) serveMemberConn(p config.NetworkProfile, cc *controlConn, rela
 
 	// 认证响应携带当前角色；快照中的成员记录为权威（applySnapshot 会据此更新角色并触发能力刷新）。
 	s.setAuthRole(s.nid, role)
+	// 仅测试钩子（生产为 nil）：在认证快照应用（syncNetwork 登记所有者路径）之前提供确定性窗口。
+	if hook := s.m.opts.testHooks; hook != nil && hook.beforeRelaySync != nil {
+		hook.beforeRelaySync(s.nid)
+	}
 	s.applySnapshot(s.nid, network)
 
 	// 补拉一次快照，覆盖“认证响应与占位之间到达的事件”窗口（同 revision 幂等）；同时保证随后的初始

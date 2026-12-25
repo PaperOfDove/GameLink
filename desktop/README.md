@@ -1,17 +1,18 @@
-# Game Link（鸽链）· Windows 桌面客户端（v0.2.2 / gamelink/2）
+# Game Link（鸽链）· Windows 桌面客户端（v0.2.3 / gamelink/2）
 
-Wails v2 + React 19 的 Windows 桌面客户端。**v0.2.2 是测试稳定性补丁（基于 v0.2.1）**：协议仍为 `gamelink/2`，界面、数据契约与客户端功能行为不变；
-仅升级桌面自身版本元数据（桌面 `0.2.2`、PE 固定 `0.2.2.0`）及对应版本字面量，并随修复后的客户端核心 `client` 2.0.2 重建单 exe
-（编入 LN-R021-01 测试同步修复与版本字符串，详见 §1.8）。v0.2.1 是 v0.2.0 的补丁版本（LN-002：成员初始可见邀请列表同步时序，内置 client 2.0.1，历史说明见 §1.7）。
+Wails v2 + React 19 的 Windows 桌面客户端。**v0.2.3 是多所有者 UDP 重连恢复补丁（基于 v0.2.2）**：协议仍为 `gamelink/2`，桌面界面、数据契约与依赖不变；
+桌面侧仅升级自身版本元数据（桌面 `0.2.3`、PE 固定 `0.2.3.0`）及对应版本字面量，并随修复后的客户端核心 `client` 2.0.3 重建单 exe
+（编入 LN-R022-01 的客户端运行时竞态修复与版本字符串；测试同步强化随 `client` 源码树交付、不进入 exe，详见 §1.9；服务端 0.2.3 审计未发现产品缺陷）。
+历史说明：v0.2.2 是测试稳定性补丁（LN-R021-01，内置 client 2.0.2，见 §1.8）；v0.2.1 是 v0.2.0 的补丁版本（LN-002：成员初始可见邀请列表同步时序，内置 client 2.0.1，见 §1.7）。
 v0.2.0 曾按已冻结的 gamelink/2 协议重做了界面数据契约与交互：持久化网络、四级角色（JSON 整数 1..4：房主 / 管理员 / 玩家 / 访客）、
 每成员独立邀请码、设备指纹绑定、多所有者隧道、昵称 + 只读设备名双层显示、Windows 原生托盘与关闭偏好。
 
-> **桌面 0.2.2 发布候选状态**：`live_backend.go` 已接入真实客户端核心 `client.Manager` v2（本次内置 `client.ClientVersion=2.0.2`，
-> 协议 `gamelink/2`；与 `cmd/gamelink-server` 0.2.2 真实进程联调通过）。桌面端不包含“尚未接入”占位或 Mock 后端：
+> **桌面 0.2.3 发布候选状态**：`live_backend.go` 已接入真实客户端核心 `client.Manager` v2（本次内置 `client.ClientVersion=2.0.3`，
+> 协议 `gamelink/2`；与 `cmd/gamelink-server` 0.2.3 真实进程联调通过）。桌面端不包含“尚未接入”占位或 Mock 后端：
 > 生产构建的 `frontend/dist` 经 `__GAMELINK_ALLOW_MOCK__=false` 编译期裁剪 TS Mock 与演示种子数据，exe 内嵌资源中
 > 不含演示数据/演示存储键；所有网络、角色、邀请、隧道、中继、托盘批量开关、关闭退出均走真实核心。
 
-## 1. v0.2 功能一览（v0.2.1 / v0.2.2 沿用）
+## 1. v0.2 功能一览（v0.2.1 / v0.2.2 / v0.2.3 沿用）
 
 ### 1.1 昵称 / 设备名双层显示
 - **全局昵称**（设置 → 个人资料）：`trim` 首尾空白、显示宽度最多 **16 列**（中文/全角/emoji 每字 2 列、ASCII 每字 1 列；
@@ -93,7 +94,7 @@ v0.2.0 曾按已冻结的 gamelink/2 协议重做了界面数据契约与交互�
 
 ### 1.7 v0.2.1 补丁说明（LN-002：成员初始可见邀请列表同步）
 
-> 历史说明：本节记录 v0.2.1 的 LN-002 修复与当时（client 2.0.1 / server 0.2.1）的验证证据；v0.2.2 沿用该行为，并在 client 2.0.2 中继续携带（见 §1.8）。
+> 历史说明：本节记录 v0.2.1 的 LN-002 修复与当时（client 2.0.1 / server 0.2.1）的验证证据；v0.2.2 / v0.2.3 沿用该行为，并在 client 2.0.2 / 2.0.3 中继续携带（见 §1.8、§1.9）。
 
 - **版本关系**：桌面 `appVersion=0.2.1`（PE `FileVersion`/`ProductVersion=0.2.1`，原始数值/固定版本 `0.2.1.0`）；内置客户端核心
   `client.ClientVersion=2.0.1`（HELLO 与 `gamelink-client` 版本 2.0.1）；协议仍为 `gamelink/2`（ALPN、消息类型、端口/部署语义不变）。
@@ -125,6 +126,8 @@ v0.2.0 曾按已冻结的 gamelink/2 协议重做了界面数据契约与交互�
 
 ### 1.8 v0.2.2 补丁说明（测试稳定性：LN-R021-01 测试同步修复随 client 2.0.2 编入）
 
+> 历史说明：本节记录 v0.2.2 的补丁内容与当时（client 2.0.2 / server 0.2.2）的验证证据；v0.2.3 沿用该测试同步修复并在 client 2.0.3 中继续携带（见 §1.9）。
+
 - **版本关系**：桌面 `appVersion=0.2.2`（PE `FileVersion`/`ProductVersion=0.2.2`，原始数值/固定版本 `0.2.2.0`）；内置客户端核心
   `client.ClientVersion=2.0.2`（HELLO 与 `gamelink-client` 版本 2.0.2）；协议仍为 `gamelink/2`（ALPN、消息类型、端口/部署语义不变）。
   桌面仍仅通过 `desktop/go.mod` 的本地 `replace github.com/game-link/game-link => ../` 编入同一工作树的 `client` 源码；
@@ -146,6 +149,51 @@ v0.2.0 曾按已冻结的 gamelink/2 协议重做了界面数据契约与交互�
 - **产物**：`desktop/scripts/build.ps1` 重新执行 `npm ci` → 生产前端构建 → Wails production 单 exe，并覆盖 `dist/GameLink.exe`；
   新产物 15,794,176 字节 / 15.06 MB，SHA-256 `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`，
   PE `FileVersion`/`ProductVersion=0.2.2`（固定 `0.2.2.0`），明细见 §2。
+
+### 1.9 v0.2.3 补丁说明（多所有者 UDP 重连恢复：LN-R022-01 运行时竞态修复 + 测试同步强化随 client 2.0.3 编入）
+
+- **版本关系**：桌面 `appVersion=0.2.3`（PE `FileVersion`/`ProductVersion=0.2.3`，原始数值/固定版本 `0.2.3.0`）；内置客户端核心
+  `client.ClientVersion=2.0.3`（HELLO 与 `gamelink-client` 版本 2.0.3）；服务端 `gamelink-server` 0.2.3；协议仍为 `gamelink/2`
+  （ALPN、消息类型、数据报格式、端口/部署语义不变）。桌面仍仅通过 `desktop/go.mod` 的本地 `replace github.com/game-link/game-link => ../`
+  编入同一工作树的 `client` 源码；`desktop/go.mod`/`go.sum`、桌面依赖版本、DTO、界面、事件契约与 Wails 绑定均未改。
+  v0.2.0 / v0.2.1 / v0.2.2 / v0.2.3 在 `gamelink/2` 协议层互通，发布时建议服务端/客户端/桌面统一到 0.2.3。
+- **补丁性质（含客户端核心真实运行时修复；桌面 GUI 无功能行为变化）**：与 v0.2.2 纯测试同步补丁不同，v0.2.3 编入的 `client` 2.0.3
+  包含 LN-R022-01 的**真实客户端运行时竞态修复**（`client/relay_session.go`、`client/member.go`）：服务端在成员重连
+  `MEMBER_RESUME`/`NETWORK_OPEN` 绑定新连接后即广播隧道 online 并转发请求者的 DATAGRAM / 入站 TCP 流，而新客户端
+  `relayConn` 的 `nets`/`own` 视图要等认证响应 → `applySnapshot` → `syncNetwork` 才登记；旧实现 `handleDatagram` 在 `rn==nil` 时直接丢包、
+  `handleOwnerTCPStream` 以 `SERVICE_NOT_FOUND` 重置流。修复为增加 `syncCh`/`signalSyncedLocked` 与 `relayOwnerSyncWait=2s` 兜底：
+  所有者侧提前到达的数据报/入站流短暂等待视图登记后再处理；`droppedNets` 保证 `dropNetwork` 显式移除网络的迟到交付仍立即丢弃、
+  不阻塞其他网络。不改协议/API/schema/业务语义，正常路径与桌面调用面不变；**桌面自身没有客户端功能行为变化**。
+- **随客户端工作树交付的测试同步强化与审计（测试代码，不进入 exe）**：新增 `waitTunnelsReady`（要求指定隧道全部 `Enabled && Online`、
+  在线无 `ListenErrors`，超时打印 state/rev/listen_errors/relay_errors/各隧道标志）与 `udpEchoThroughDiag`（保持 6s/300ms/60ms 不变，
+  失败附 attempts 与状态诊断），不靠 sleep/加大超时掩盖；`relay_integration_test.go`、`lifecycle_restart_test.go` 的重启/离线后
+  UDP/TCP 回显点补齐等待；新增 `client/relay_owner_ready_test.go`（`TestOwnerRelayDeliversDuringAuthSnapshotWindow`）确定性回归，
+  负向对照（新测试/钩子 + 旧 `relay_session.go`）确定性 FAIL（首包未进入等待登记路径）；同类审计确认 client 中仅这两文件做 UDP 中继回显，其余 UDP 测试仅配置/状态断言。
+- **服务端审计（server 0.2.3）**：服务端工程师审计了多所有者 UDP 路由/flow 在所有者断线、重连、清理时的生命周期与事件时序，
+  未发现导致 LN-R022-01 的服务端缺陷；`server` 产品代码未改，仅将版本元数据升至 0.2.3 并新增 `server/udp_lifecycle_test.go`
+  4 个 UDP 路由生命周期定向/并发压测回归。真实 `-race` 与 Linux/Docker 运行由外部复测覆盖。
+- **证据与边界（以修复方交付为准）**：修复方报告确定性负向对照（新测试/钩子 + 旧 `relay_session.go` 在 Linux `-race` 下首包未进入
+  等待登记路径而 FAIL）；修复后 owner-ready 回归 `-race -count=100` 100/100 PASS，三用例（`TestMultiOwnerTCPAndUDP`、`TestServerRestartAndClientRestartRecovery`、`TestOwnerRelayDeliversDuringAuthSnapshotWindow`）
+  各 `-count=50` 共 150 轮 PASS；Windows 普通/race 与 WSL2 Linux `-race` 累计 300+ 轮全 PASS、0 DATA RACE。但外部报告的 6.35s
+  UDP 回显超时**未在本地复现**，因此本补丁同时修复已证实窗口并强化测试/诊断，**不宣称 LN-R022-01 已由外部 Linux `-race` 实测关闭**，
+  仍需按 v0.2.3 QA/复测任务书做多轮 `-race` 与高配云主机/公网复测。详见仓库根 `docs/client-v2-api.md` §18 与 v0.2.3 QA/复测任务书；
+  桌面工程师本次只运行 desktop 模块质量门/集成测试与只读版本探针，未重跑根模块全套或 `-race`（桌面质量门/构建脚本不启用 `-race`）。
+- **桌面侧改动范围**：仅版本元数据与对应字面量——`wails.json` `productVersion`、`build/windows/info.json`（固定 `0.2.3.0`，0804/0409
+  `FileVersion`/`ProductVersion`=`0.2.3`）、`backend.go` `appVersion`、`frontend/package.json` 与 `frontend/package-lock.json` 顶层/根包 `version`、
+  TS Mock `about.version` / 演示种子启动日志 / 夹具与界面测试断言（含旧版 GLI1 提示与导入提示中的版本号）、类型契约与样式文件头注释及本 README；
+  `live_backend.go`、`invite_sync_ln002_test.go` 仅更新说明性注释。未改 `go.mod`/`go.sum`、依赖、协议、DTO、前端业务逻辑、Wails 绑定或托盘行为。
+- **桌面级验证（v0.2.3 本次实跑）**：`desktop/scripts/check.ps1` 通过（tsc --noEmit；vitest 7 文件 67 用例全部通过；生产前端构建成功；
+  gofmt / go vet / go test 通过）。另以隔离 Go 工具链无缓存运行 `go test ./... -count=1 -v` 全部通过：`desktop/shell` 13 用例 + `desktop`
+  9 个顶层测试（6 个基础单元 + **3 个真实集成测试** `TestDesktopIntegrationV2FullFlow`、`TestDesktopIntegrationV2CloseReleaseAndRestart`、
+  `TestDesktopIntegrationV2MemberInviteHistoryAtOnline`），共 22 个顶层测试全部 PASS。集成测试在运行时自构建并启动真实 `gamelink-server` 0.2.3 子进程
+  （由 `desktop/go.mod` 本地 replace 指向同一工作树）+ 真实 `client.Manager` 2.0.3，经 `App`/`LiveBackend` 验证；绑定层测试断言
+  （`Boot.About.Version == "0.2.3"`）与 TS Mock `about.version == "0.2.3"` 同步通过。只读探针：`gamelink-client version` 输出 2.0.3、
+  `gamelink-server version` 输出 0.2.3、`go version -m dist/GameLink.exe` 含 `dep github.com/game-link/game-link => ../ (devel)`；
+  exe 内嵌前端含 `不兼容 v0.2.3`（不含 `不兼容 v0.2.2`、`GLI2-demo-host`、`gamelink.desktop.mock.v2` 等旧版本/演示标记）。
+- **产物**：`desktop/scripts/build.ps1` 重新执行 `npm ci` → 生产前端构建（`index-CizvdTGN.js` 361.58 kB / gzip 112.13 kB）→ Wails production 单 exe，
+  并覆盖 `dist/GameLink.exe`；新产物 **15,796,736 字节 / 15.06 MB**，SHA-256
+  `d08f2316a7c91aceb722e42ccc82bf98409f750151a74d8667363e2022a5c9fc`，本地构建时间 2026-12-25 17:19:31 +08:00，
+  PE `FileVersion`/`ProductVersion=0.2.3`（原始数值/固定 `0.2.3.0`），`ProductName`/`FileDescription` 不变，明细见 §2。
 
 ## 2. 快速开始（PowerShell，仓库根目录执行）
 
@@ -178,20 +226,23 @@ Pop-Location
   较 t4 含 Mock 的 398.8 kB 更小，资源中不存在 `gamelink.desktop.mock.v2`/`GLI2-demo-host`/`DESKTOP-7K3Q9M2` 等演示标记）。
   若缺失 Wails 绑定（例如直接用浏览器打开生产 dist）会显示明确错误而不是回退演示。独立静态演示可显式
   `$env:VITE_GAMELINK_ALLOW_MOCK='1'; npm run build`。
-- **发布候选产物（v0.2.2 本次实建，已覆盖旧 0.2.1 的 `dist/GameLink.exe`）**：`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 为同一文件
-  （字节数、构建时间与 SHA-256 一致），**15,794,176 字节 / 15.06 MB**（与 v0.2.1 字节数相同但内容不同），SHA-256
-  `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`（本地构建时间 2026-12-25 11:39:37 +08:00）。
-  PE `FileVersion`/`ProductVersion` = `0.2.2`（`FileVersionRaw`/`ProductVersionRaw` = `0.2.2.0`，对应 `info.json` 固定版本 `0.2.2.0`），
-  `FileDescription` = “Game Link（鸽链）桌面客户端”，`ProductName` = “Game Link（鸽链）”（与 0.2.1 一致，CompanyName=`Game Link`、
+- **发布候选产物（v0.2.3 本次实建，已覆盖旧 0.2.2 的 `dist/GameLink.exe`）**：`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 为同一文件
+  （字节数、构建时间与 SHA-256 一致），**15,796,736 字节 / 15.06 MB**，SHA-256
+  `d08f2316a7c91aceb722e42ccc82bf98409f750151a74d8667363e2022a5c9fc`（本地构建时间 2026-12-25 17:19:31 +08:00）。
+  PE `FileVersion`/`ProductVersion` = `0.2.3`（`FileVersionRaw`/`ProductVersionRaw` = `0.2.3.0`，对应 `info.json` 固定版本 `0.2.3.0`），
+  `FileDescription` = “Game Link（鸽链）桌面客户端”，`ProductName` = “Game Link（鸽链）”（与 0.2.2 一致，CompanyName=`Game Link`、
   OriginalFilename=`GameLink.exe` 均未变）。
   `dist/GameLink.exe` 与 `desktop/build/bin/` 均被仓库 `.gitignore` 忽略，由 release 流程统一归档/校验。
-- **v0.2.1 历史产物（已被 v0.2.2 取代，哈希仅作历史存档，勿用于 0.2.2 校验）**：15,794,176 字节 / 15.06 MB，SHA-256
+- **v0.2.2 历史产物（已被 v0.2.3 取代，哈希仅作历史存档，勿用于 0.2.3 校验）**：15,794,176 字节 / 15.06 MB，SHA-256
+  `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`（本地构建时间 2026-12-25 11:39:37 +08:00），
+  PE `FileVersion`/`ProductVersion` = `0.2.2`（固定 `0.2.2.0`）。
+- **v0.2.1 历史产物（已被 v0.2.2、v0.2.3 取代，哈希仅作历史存档，勿用于 0.2.3 校验）**：15,794,176 字节 / 15.06 MB，SHA-256
   `e2ba25a36b740e3d4f4bbfac99ca8c0887b5bb18cf3f3e6b771cc6d660bd7434`（本地构建时间 2026-12-25 02:48:18 +08:00），
   PE `FileVersion`/`ProductVersion` = `0.2.1`（固定 `0.2.1.0`）。
-- **v0.2.0 历史产物（已被 v0.2.1、v0.2.2 取代，仅存档，勿用于 0.2.2 校验）**：15,782,400 字节 / 15.05 MB，SHA-256
+- **v0.2.0 历史产物（已被 v0.2.1、v0.2.2、v0.2.3 取代，仅存档，勿用于 0.2.3 校验）**：15,782,400 字节 / 15.05 MB，SHA-256
   `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`，PE `FileVersion`/`ProductVersion` = `0.2.0`（固定 `0.2.0.0`）。
-- **dist 旧归档**：`dist/` 下 `game-link-v0.2.1-source.tar.gz`、`game-link-v0.2.1-source.zip`、`SHA256SUMS`、`RETEST-HANDOFF-v0.2.1.md`
-  仍为 v0.2.1 发布归档，本次桌面补丁只覆盖 `dist/GameLink.exe`，未改动这些旧归档（由 release 流程统一清理/重建）。
+- **dist 旧归档**：`dist/` 下 `game-link-v0.2.2-source.tar.gz`、`game-link-v0.2.2-source.zip`、`SHA256SUMS`（仍登记旧 v0.2.2 `GameLink.exe` 哈希）与
+  `RETEST-HANDOFF-v0.2.2.md` 仍为 v0.2.2 发布归档，`compat/` 为随附兼容归档；本次桌面补丁只覆盖 `dist/GameLink.exe`，未改动这些旧归档（由 release-v023 流程统一清理/重建）。
 - 运行要求：Windows 10 2004+ / Windows 11，已安装 Microsoft Edge WebView2 Runtime；普通用户权限即可。
 - **旧版数据不兼容**：客户端核心 v0.2 拒绝 v1 配置/密文（`client.NewManager` 返回明确错误，启动页显示）；需清空旧数据目录或用新的
   `GAMELINK_DATA_DIR` 重新配置服务器/建房密钥（重新 `init` 服务端并导入新的 `GLI2` 邀请码）。
@@ -208,8 +259,8 @@ desktop/
   shutdown_windows.go / shutdown_other.go       OS 关机/注销放行监听
   shell/                  平台无关纯 Go：CloseController、TrayMenu 状态模型、DesktopPrefs 原子读写 + 单测
   tray_app_test.go        托盘状态映射、控制器缓存/应用顺序、App 托盘/关闭/autoConnect 桥接、真实核心基础测试
-  integration_v2_test.go  真实 gamelink-server 0.2.2 子进程 + 真实 client.Manager 2.0.2 的 App 绑定级集成测试（全流程 / 退出释放与重启）
-  invite_sync_ln002_test.go  v0.2.1 引入、v0.2.2 沿用的 LN-002 桌面回归：成员邀请历史在首次在线快照与 state-changed 推送中完整（真实 server + client）
+  integration_v2_test.go  真实 gamelink-server 0.2.3 子进程 + 真实 client.Manager 2.0.3 的 App 绑定级集成测试（全流程 / 退出释放与重启）
+  invite_sync_ln002_test.go  v0.2.1 引入、v0.2.2/v0.2.3 沿用的 LN-002 桌面回归：成员邀请历史在首次在线快照与 state-changed 推送中完整（真实 server + client）
   frontend/
     index.html / vite.config.ts                __GAMELINK_ALLOW_MOCK__ 编译期开关（生产构建裁剪 Mock）
     src/api/types.ts      DesktopBridge v2 契约（角色/成员/邀请/隧道/托盘/关闭偏好）
@@ -220,7 +271,7 @@ desktop/
     src/features/networks/ NetworkCard、TunnelsPanel、MembersPanel、InvitesPanel、TunnelFormModal、创建/导入弹窗
     src/components/       Identity（双层显示）、RoleBadge、CloseBehaviorDialog、Modal、ConfirmDialog 等
     src/pages/            NetworksPage / SettingsPage / LogsPage / AboutPage
-    src/styles/v2.css     v0.2 新增界面样式（v0.2.1/v0.2.2 沿用；沿用暗色 + 樱花粉/紫罗兰令牌）
+    src/styles/v2.css     v0.2 新增界面样式（v0.2.1/v0.2.2/v0.2.3 沿用；沿用暗色 + 樱花粉/紫罗兰令牌）
     src/test/app.test.tsx 19 组界面测试（昵称、权限矩阵、邀请时长、隧道、关闭弹窗、托盘菜单状态等）
 ```
 
@@ -243,11 +294,11 @@ desktop/
 | `npm run typecheck`（desktop/frontend） | tsc --noEmit（含测试文件） | 通过 |
 | `npm test`（desktop/frontend） | vitest：nickname / validators / permissions / tray / mock bridge / wails bridge / app UI 共 7 文件 **67 用例** | 全部通过 |
 | `npm run build`（desktop/frontend） | 生产构建 → `dist/`（Mock 与演示种子被裁剪；JS 361.58 kB / gzip 112.13 kB） | 通过 |
-| `..\scripts\go.ps1 test ./... -count=1 -v`（desktop） | `desktop/shell`（关闭/托盘/偏好 13 用例）+ `desktop`：托盘/App 桥接/真实核心基础单元测试（6 个）+ **3 个真实集成测试**（`TestDesktopIntegrationV2FullFlow`、`TestDesktopIntegrationV2CloseReleaseAndRestart` 与 v0.2.1 引入、v0.2.2 沿用的 `TestDesktopIntegrationV2MemberInviteHistoryAtOnline`；自构建并启动真实 `gamelink-server` 0.2.2 子进程 + 真实 `client.Manager` 2.0.2） | 全部通过（v0.2.2 本次实跑无缓存 `-count=1 -v`，22 个顶层测试全部 PASS） |
+| `..\scripts\go.ps1 test ./... -count=1 -v`（desktop） | `desktop/shell`（关闭/托盘/偏好 13 用例）+ `desktop`：托盘/App 桥接/真实核心基础单元测试（6 个）+ **3 个真实集成测试**（`TestDesktopIntegrationV2FullFlow`、`TestDesktopIntegrationV2CloseReleaseAndRestart` 与 v0.2.1 引入、v0.2.2/v0.2.3 沿用的 `TestDesktopIntegrationV2MemberInviteHistoryAtOnline`；自构建并启动真实 `gamelink-server` 0.2.3 子进程 + 真实 `client.Manager` 2.0.3） | 全部通过（v0.2.3 本次实跑无缓存 `-count=1 -v`，22 个顶层测试全部 PASS） |
 | `..\scripts\go.ps1 vet ./...`（desktop） | Go vet | 通过（由 check.ps1 执行） |
-| `pwsh -NoProfile -File desktop/scripts/check.ps1` | 上述前端 + Go 全套质量门 | 通过（v0.2.2 本次实跑：tsc / vitest 67 用例 / 生产构建 / gofmt / vet / go test） |
-| `pwsh -NoProfile -File desktop/scripts/build.ps1` | npm ci → 生产前端构建 → Wails production 单 exe → 复制到 `dist/GameLink.exe` | 通过（15,794,176 字节 / 15.06 MB，SHA-256 `c321aa3e…2e71b` 见 §2；PE 0.2.2 / 0.2.2.0） |
-| `pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`（仓库根） | 根模块客户端/CLI 回归（LN-R021-01 修复方交付证据；桌面工程师本次只运行 desktop 模块质量门/集成测试，未重跑根模块全套） | 修复方报告：Windows 本机普通构建验证与 Linux 交叉编译通过；本机无 gcc/CGO，真实 `-race` 需外部 Linux 复测（见根 `docs/` §17 与 v0.2.2 复测任务书） |
+| `pwsh -NoProfile -File desktop/scripts/check.ps1` | 上述前端 + Go 全套质量门 | 通过（v0.2.3 本次实跑：tsc / vitest 67 用例 / 生产构建 / gofmt / vet / go test） |
+| `pwsh -NoProfile -File desktop/scripts/build.ps1` | npm ci → 生产前端构建 → Wails production 单 exe → 复制到 `dist/GameLink.exe` | 通过（v0.2.3 本次实跑：15,796,736 字节 / 15.06 MB，SHA-256 `d08f2316…a5c9fc` 见 §2；PE 0.2.3 / 0.2.3.0） |
+| `..\scripts\go.ps1 run ./cmd/gamelink-client version` / `./cmd/gamelink-server version`（仓库根，只读版本探针） | 根模块 CLI/服务端版本输出（修复与 `-race` 证据由客户端/服务端工程师交付；桌面工程师本次只运行 desktop 模块质量门/集成测试与此只读探针，未重跑根模块全套测试） | `gamelink-client 2.0.3 (gamelink/2, ALPN gamelink/2)`；`gamelink-server 0.2.3 (protocol v2)`；修复方报告：Linux WSL2 `-race` 下 owner-ready `-count=100` 与三用例各 `-count=50` 全 PASS、0 DATA RACE，Windows 普通/race 与 WSL2 Linux `-race` 累计 300+ 轮全 PASS（外部 6.35s 超时未本地复现，未宣称实测关闭；见根 `docs/client-v2-api.md` §18 与 v0.2.3 复测任务书） |
 
 **真实集成测试覆盖（App 绑定层，注入合成指纹/设备名/独立回环段，真实 server v2 子进程仅监听 127.0.0.1 临时端口）**：
 - 服务器管理：`SaveServer` 新增/重复拒绝/非法建房密钥拒绝（掩码不含明文）；`ProbeServerFingerprint`（仅握手 TOFU）→ `Pending`；
@@ -275,31 +326,32 @@ desktop/
   降为玩家后仅保留自己的历史（旧码 `replaced` + 新码 `invalid/role_changed`）且当前邀请明文清除。
 
 **已知无法自动验证 / 边界（如实记录）：**
-- **未在本次自动验证中启动真实 exe 的 WebView2 窗口/托盘（v0.2.2 重建后同样未启动 exe）**：v0.2.2 仅重建单 exe 并校验 PE 版本/大小/SHA-256；
-  未启动 `dist/GameLink.exe`、未触发或绕过 SmartScreen。真实 WebView2 界面渲染、关于页/设置页/侧栏“版本 v0.2.2”的实际显示（版本字面量仅由 Go 单测/集成断言与前端 jsdom 测试覆盖，未做真实 exe 目视）、邀请面板真实视觉与即时刷新、
+- **未在本次自动验证中启动真实 exe 的 WebView2 窗口/托盘（v0.2.3 重建后同样未启动 exe）**：v0.2.3 仅重建单 exe 并校验 PE 版本/大小/SHA-256 与内嵌前端版本标记；
+  未启动 `dist/GameLink.exe`、未触发或绕过 SmartScreen。真实 WebView2 界面渲染、关于页/设置页/侧栏“版本 v0.2.3”的实际显示（版本字面量仅由 Go 单测/集成断言与前端 jsdom 测试覆盖，未做真实 exe 目视）、邀请面板真实视觉与即时刷新、
   托盘图标显示、左键/双击恢复窗口、右键菜单文案/置灰实时刷新、`OnBeforeClose`/`runtime.WindowHide`/`runtime.Quit` 窗口行为、
   `WM_QUERYENDSESSION` 关机放行、任务栏普通最小化与托盘隐藏差异均需人工在桌面会话复核（§7 清单）。自动化证据仅覆盖 Go 后端/绑定/托盘状态机逻辑与前端 jsdom 测试。
-- **v0.2.2 补丁证据边界**：v0.2.2 是测试稳定性补丁，未改产品运行逻辑；本次桌面质量门与 3 个真实集成测试（真实 `gamelink-server` 0.2.2 子进程 + 真实 `client.Manager` 2.0.2）
-  无缓存 `-count=1 -v` 全部通过，v0.2.1 引入的 LN-002 回归测试同样通过（v0.2.1 当时的 `-count=10` 证据为历史记录，见 §1.7；v0.2.2 本次未重跑 `-count=10`）。
-  LN-R021-01 属 `client` 测试同步（`-race` 并发下的等待时序），其修复、同类测试同步审计与真实 `-race` 多轮复测在根模块/client 与外部 Linux QA 中完成；
-  Windows 本机无 gcc/CGO，桌面工程师未运行 `-race`，也未重跑根模块测试。真实 Linux 复测、Docker/systemd 部署验证不在桌面工程师范围。
+- **v0.2.3 补丁证据边界**：v0.2.3 编入的 `client` 2.0.3 含真实客户端运行时修复（所有者侧重连快照登记窗口），桌面侧自身无功能行为变化；本次桌面质量门与 3 个真实集成测试（真实 `gamelink-server` 0.2.3 子进程 + 真实 `client.Manager` 2.0.3）
+  无缓存 `-count=1 -v` 全部通过，v0.2.1 引入的 LN-002 回归测试同样通过（v0.2.1/v0.2.2 当时的 `-count=10` 证据为历史记录，见 §1.7/§1.8；本次未重跑 `-count=10`）。
+  LN-R022-01 的客户端运行时修复、测试同步强化、服务端审计（未发现服务端缺陷）与真实 `-race` 多轮复测由客户端/服务端工程师及外部 Linux QA 完成；
+  外部 6.35s 超时未在本地复现，**不宣称问题已由外部 Linux `-race` 实测关闭**。桌面质量门/构建脚本不启用 `-race`，桌面工程师本次未运行 `-race`，也未重跑根模块测试全套；
+  真实 Linux 多轮 `-race`、高配云主机/公网复测、Docker/systemd 部署验证不在桌面工程师范围，按 v0.2.3 复测任务书执行。
 - **真实硬件设备指纹/Windows DPAPI**：集成测试注入合成指纹（不读取真实 MachineGuid/SMBIOS、不写真实密钥）；Windows 真实 DPAPI 与指纹采集路径沿用 `client` 包自带测试与此前 v0.2.0 桌面接入（t5/t3）交付，
   本次桌面集成测试仍走 Windows 上的 DPAPI 加密存储（临时数据目录），但设备指纹为合成值。
 - **托盘菜单 `SetTitle/Enable/Disable` 运行时更新**：逻辑与状态同步已由 Go 单测/集成测试验证；energye/systray 在真实通知区的视觉更新需人工确认。
 - **SmartScreen/代码签名**：未签名、未触发/绕过 SmartScreen；发布签名由 release 流程处理。
 - 根 `dist/`/`build/bin/` 产物被 `.gitignore` 忽略，未提交；未 commit/tag/push。
 
-## 6. 真实客户端核心接入映射（t5 已完成，v0.2.1 / v0.2.2 沿用）
+## 6. 真实客户端核心接入映射（t5 已完成，v0.2.1 / v0.2.2 / v0.2.3 沿用）
 
 `App` 绑定方法 → `Backend`（`LiveBackend`）→ `client.Manager` v2 / 桌面壳层：
 - `GetBootstrap` ← `Manager.Statuses()` + `Nickname()`/`DeviceName()`/`HostInfos()` + 内存日志；`NetworkStatus.State`（`stopped`→`offline`）→ UI `status`；
-  `Snapshot`（Host/Members/Tunnels/Lock/QuotaDisabled/GuestRetained/Online）→ DTO；`Invites`（随 client 2.0.1 修复，v0.2.2 经 client 2.0.2 继续携带；首次 online 即完整可见历史）；
+  `Snapshot`（Host/Members/Tunnels/Lock/QuotaDisabled/GuestRetained/Online）→ DTO；`Invites`（随 client 2.0.1 修复，v0.2.2 经 client 2.0.2、v0.2.3 经 client 2.0.3 继续携带；首次 online 即完整可见历史）；
   `OwnInvite`（仅未过期且有明文时映射）；`ListenErrors` 转中文提示。
 - `UpdateProfile` ← `SetNickname(raw)`（无 ctx）；`UpdatePreferences`/`SetCloseBehavior`/`ResolveClose` ← App 状态机 + `desktop.json`（`autoConnect` 亦持久化于此）。
 - `SaveServer/DeleteServer/ProbeServerFingerprint/ConfirmServerFingerprint` ← `HostInfo*/AddHostServer/RenameHostServer/RemoveHostServer/ChangeHostServerAddress/ProbeHostFingerprint/ConfirmHostFingerprint`；
   `ServerProfile.ID` = 规范化服务器地址；`Fingerprint` 已固定→`ServerFingerprint`，待确认→`PendingFingerprint`。
 - `CreateNetwork` ← `CreateHostNetwork`（等待在线/终态）+ `GenerateInvite(ttl)`；`DeleteNetwork` ← `DeleteHostNetwork`；`SetNetworkEnabled` ← `SetNetworkEnabled`（Start/Stop 语义）；
-  `ImportInvite` ← `ImportInvite(ctx, code, ImportOptions{})`（核心 `waitImportReady` 等在线；LN-002 修复后返回时初始可见邀请已同步应用，v0.2.2 沿用）。
+  `ImportInvite` ← `ImportInvite(ctx, code, ImportOptions{})`（核心 `waitImportReady` 等在线；LN-002 修复后返回时初始可见邀请已同步应用，v0.2.2 / v0.2.3 沿用）。
 - `SetMemberRole` ← `SetMemberRole(ctx,nid,mid,protocol.Role)`；`KickMember` ← `KickMember`。
 - `CreateInvite` ← `GenerateInvite(ctx,nid,ttl)`；`RevokeInvite` ← `RevokeInvite(ctx,nid,inviteID)`；返回后用 `Status(nid)` 组装最新 Network。
 - `CreateTunnel/UpdateTunnel/SetTunnelEnabled/DeleteTunnel/LockTunnel/UnlockTunnel` ← 同名 `Manager` 方法（`client.TunnelInput`），返回更新后的 `NetworkStatus`。
@@ -307,7 +359,7 @@ desktop/
 - 事件：`Subscribe()` 事件循环 → 日志 + `toast`/`state-changed`（见 §4）；`Close()` ← `Manager.Close()`（幂等；隐藏托盘不调用）。
 - 错误：`errors.As(*client.Error)` 取 `Message`（中文，直接展示；剥去 `CODE:` 前缀）；`context.DeadlineExceeded` 等归一中文；操作失败写入对应网络日志（warn/error）。
 - 自动连接：`client.Options.AutoStart=false`；`App.startup` 在 `autoConnect` 为 true 时调用 `StartAutoConnect()` → `Manager.StartEnabled()`。
-- 版本：桌面 `appVersion=0.2.2`（PE `0.2.2` / 固定 `0.2.2.0`）；客户端核心 `client.ClientVersion=2.0.2`（协议仍 `gamelink/2`）。
+- 版本：桌面 `appVersion=0.2.3`（PE `0.2.3` / 固定 `0.2.3.0`）；客户端核心 `client.ClientVersion=2.0.3`（协议仍 `gamelink/2`）；服务端默认版本 `0.2.3`。LN-R022-01 的多所有者 UDP 重连恢复修复位于 `client` 核心内部（见 §1.9），桌面调用面与 DTO 未变。
 
 ## 7. 人工验证清单（真实桌面会话，release exe）
 
@@ -319,8 +371,9 @@ desktop/
 6. 真实联机：按 README 使用 `gamelink-server` 初始化 → 客户端添加服务器/探测并核对证书指纹（与服务器输出一致）→ 建网 → 其他客户端导入 GLI2 邀请码为访客 → 设置角色 → 建隧道/锁定/托盘切换 → 踢出/删除网络；核对界面提示与日志。
 7. 偏好为“每次询问/最小化到托盘”时执行 Windows 关机或注销：应用直接退出，不弹询问框、不阻止关机。
 8. 任务栏最小化按钮：普通最小化（任务栏保留窗口按钮），与“隐藏到托盘”不同。
-9. **v0.2.1 LN-002（人工，v0.2.2 沿用）**：房主把某成员提升为管理员 → 该成员在真实 exe 中生成 1 日邀请码再更换为 3 日邀请码，邀请记录表立即含旧码“已替换”与新码“有效”；关闭并重新打开 exe（自动连接）后，进入邀请面板即可看到完整历史与当前邀请码明文；房主再将其降为玩家后，界面只保留其自己的记录（原管理员码“已失效/角色变更”）且当前邀请码明文消失。该项与第 3、7 项一样**尚未在真实桌面会话自动验证**，需人工复核；自动化仅覆盖后端/绑定层（§1.7、§1.8、§5）。
-10. **v0.2.2 版本显示（人工）**：真实 exe 的侧栏版本徽标、设置页页脚、关于页版本徽章均显示 `v0.2.2`，关于页“复制诊断信息”含 `版本: v0.2.2`，真实模式启动日志含 `Game Link v0.2.2 已启动`；该项**尚未在真实桌面会话自动验证**（自动化仅覆盖 Go 绑定版本断言与前端 jsdom 测试），需人工复核。
+9. **v0.2.1 LN-002（人工，v0.2.2/v0.2.3 沿用）**：房主把某成员提升为管理员 → 该成员在真实 exe 中生成 1 日邀请码再更换为 3 日邀请码，邀请记录表立即含旧码“已替换”与新码“有效”；关闭并重新打开 exe（自动连接）后，进入邀请面板即可看到完整历史与当前邀请码明文；房主再将其降为玩家后，界面只保留其自己的记录（原管理员码“已失效/角色变更”）且当前邀请码明文消失。该项与第 3、7 项一样**尚未在真实桌面会话自动验证**，需人工复核；自动化仅覆盖后端/绑定层（§1.7、§1.8、§1.9、§5）。
+10. **v0.2.3 版本显示（人工）**：真实 exe 的侧栏版本徽标、设置页页脚、关于页版本徽章均显示 `v0.2.3`，关于页“复制诊断信息”含 `版本: v0.2.3`，真实模式启动日志含 `Game Link v0.2.3 已启动`；该项**尚未在真实桌面会话自动验证**（自动化仅覆盖 Go 绑定版本断言与前端 jsdom 测试），需人工复核。
+11. **v0.2.3 多所有者 UDP 重连恢复（人工/外部复测）**：按 v0.2.3 QA/复测任务书与根 README 真实联机步骤，在真实桌面会话中由成员重连/重启后，验证其他成员经其 UDP 隧道（及同一所有者的 TCP 隧道）回显恢复、6 秒超时内无丢包；并完成多轮 Linux `-race` 与高配云主机/公网复测。该项**尚未在真实桌面会话自动验证**，由外部 QA 复测覆盖。
 
 ## 8. 相关文档
 

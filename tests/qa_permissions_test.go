@@ -426,8 +426,8 @@ func qaFakeMemberID(t *testing.T) protocol.MemberID {
 // TestQA01_ClientSidePrecheckRejects 验证客户端核心（公开 API）对越权操作同样拒绝且不改状态。
 func TestQA01_ClientSidePrecheckRejects(t *testing.T) {
 	c := newQACluster(t, "QA 客户端权限")
-	ctx := qaCtx(t, 10*time.Second)
-	hostTun, err := c.host.mgr.CreateTunnel(ctx, c.nid, client.TunnelInput{Name: "host-echo", Protocol: "tcp", LocalPort: startQATCPEcho(t, "").port, ExternalPort: freeTCPPort(t)})
+	// 本测试的每个公开 API 操作都使用各自新鲜计时的 qaOpCtx(t)（单次操作 10s 上限），不在测试开头创建共享 deadline。
+	hostTun, err := c.host.mgr.CreateTunnel(qaOpCtx(t), c.nid, client.TunnelInput{Name: "host-echo", Protocol: "tcp", LocalPort: startQATCPEcho(t, "").port, ExternalPort: freeTCPPort(t)})
 	if err != nil {
 		t.Fatalf("host CreateTunnel: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestQA01_ClientSidePrecheckRejects(t *testing.T) {
 	guest, _ := c.joinAs(t, "GuestPC", newQAFP("qa/dev", "guest"), protocol.RoleGuest)
 
 	mkTun := func(m *client.Manager, name string) string {
-		st, err := m.CreateTunnel(ctx, c.nid, client.TunnelInput{Name: name, Protocol: "tcp", LocalPort: startQATCPEcho(t, "").port, ExternalPort: freeTCPPort(t)})
+		st, err := m.CreateTunnel(qaOpCtx(t), c.nid, client.TunnelInput{Name: name, Protocol: "tcp", LocalPort: startQATCPEcho(t, "").port, ExternalPort: freeTCPPort(t)})
 		if err != nil {
 			t.Fatalf("%s CreateTunnel: %v", name, err)
 		}
@@ -506,80 +506,80 @@ func TestQA01_ClientSidePrecheckRejects(t *testing.T) {
 	_ = roles
 
 	// --- 访客 ---
-	_, err = guest.mgr.CreateTunnel(ctx, c.nid, client.TunnelInput{Name: "g", Protocol: "tcp", LocalPort: 20001, ExternalPort: freeTCPPort(t)})
+	_, err = guest.mgr.CreateTunnel(qaOpCtx(t), c.nid, client.TunnelInput{Name: "g", Protocol: "tcp", LocalPort: 20001, ExternalPort: freeTCPPort(t)})
 	expectDenied("guest CreateTunnel", err, protocol.CodeForbidden)
-	_, err = guest.mgr.GenerateInvite(ctx, c.nid, 600)
+	_, err = guest.mgr.GenerateInvite(qaOpCtx(t), c.nid, 600)
 	expectDenied("guest GenerateInvite", err, protocol.CodeForbidden)
 	adminMID := qaStatus(t, admin.mgr, c.nid).MyMemberID
 	admin2MID := qaStatus(t, admin2.mgr, c.nid).MyMemberID
 	playerMID := qaStatus(t, player.mgr, c.nid).MyMemberID
 	guestMID := qaStatus(t, guest.mgr, c.nid).MyMemberID
-	_, err = guest.mgr.SetMemberRole(ctx, c.nid, playerMID, protocol.RoleAdmin)
+	_, err = guest.mgr.SetMemberRole(qaOpCtx(t), c.nid, playerMID, protocol.RoleAdmin)
 	expectDenied("guest SetMemberRole", err, protocol.CodeForbidden)
-	_, err = guest.mgr.KickMember(ctx, c.nid, playerMID)
+	_, err = guest.mgr.KickMember(qaOpCtx(t), c.nid, playerMID)
 	expectDenied("guest KickMember", err, protocol.CodeForbidden)
-	_, err = guest.mgr.LockTunnel(ctx, c.nid, playerSID)
+	_, err = guest.mgr.LockTunnel(qaOpCtx(t), c.nid, playerSID)
 	expectDenied("guest LockTunnel", err, protocol.CodeForbidden)
-	_, err = guest.mgr.UnlockTunnel(ctx, c.nid, playerSID)
+	_, err = guest.mgr.UnlockTunnel(qaOpCtx(t), c.nid, playerSID)
 	expectDenied("guest UnlockTunnel", err, protocol.CodeForbidden)
-	_, err = guest.mgr.UpdateTunnel(ctx, c.nid, hostSID, client.TunnelInput{Name: "hijack", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
+	_, err = guest.mgr.UpdateTunnel(qaOpCtx(t), c.nid, hostSID, client.TunnelInput{Name: "hijack", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
 	expectDenied("guest UpdateTunnel", err, protocol.CodeForbidden)
-	_, err = guest.mgr.SetTunnelEnabled(ctx, c.nid, hostSID, false)
+	_, err = guest.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, hostSID, false)
 	expectDenied("guest SetTunnelEnabled", err, protocol.CodeForbidden)
-	_, err = guest.mgr.DeleteTunnel(ctx, c.nid, hostSID)
+	_, err = guest.mgr.DeleteTunnel(qaOpCtx(t), c.nid, hostSID)
 	expectDenied("guest DeleteTunnel", err, protocol.CodeForbidden)
-	err = guest.mgr.DeleteHostNetwork(ctx, c.nid)
+	err = guest.mgr.DeleteHostNetwork(qaOpCtx(t), c.nid)
 	expectDenied("guest DeleteHostNetwork", err, client.ErrCodeNotHost)
 
 	// --- 玩家 ---
-	_, err = player.mgr.SetMemberRole(ctx, c.nid, guestMID, protocol.RolePlayer)
+	_, err = player.mgr.SetMemberRole(qaOpCtx(t), c.nid, guestMID, protocol.RolePlayer)
 	expectDenied("player SetMemberRole", err, protocol.CodeForbidden)
-	_, err = player.mgr.KickMember(ctx, c.nid, guestMID)
+	_, err = player.mgr.KickMember(qaOpCtx(t), c.nid, guestMID)
 	expectDenied("player KickMember", err, protocol.CodeForbidden)
-	_, err = player.mgr.LockTunnel(ctx, c.nid, adminSID)
+	_, err = player.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID)
 	expectDenied("player LockTunnel", err, protocol.CodeForbidden)
-	_, err = player.mgr.UnlockTunnel(ctx, c.nid, adminSID)
+	_, err = player.mgr.UnlockTunnel(qaOpCtx(t), c.nid, adminSID)
 	expectDenied("player UnlockTunnel", err, protocol.CodeForbidden)
-	_, err = player.mgr.UpdateTunnel(ctx, c.nid, hostSID, client.TunnelInput{Name: "hijack", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
+	_, err = player.mgr.UpdateTunnel(qaOpCtx(t), c.nid, hostSID, client.TunnelInput{Name: "hijack", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
 	expectDenied("player UpdateTunnel other", err, protocol.CodeForbidden)
-	_, err = player.mgr.SetTunnelEnabled(ctx, c.nid, adminSID, false)
+	_, err = player.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, false)
 	expectDenied("player SetTunnelEnabled other", err, protocol.CodeForbidden)
-	_, err = player.mgr.DeleteTunnel(ctx, c.nid, adminSID)
+	_, err = player.mgr.DeleteTunnel(qaOpCtx(t), c.nid, adminSID)
 	expectDenied("player DeleteTunnel other", err, protocol.CodeForbidden)
-	err = player.mgr.DeleteHostNetwork(ctx, c.nid)
+	err = player.mgr.DeleteHostNetwork(qaOpCtx(t), c.nid)
 	expectDenied("player DeleteHostNetwork", err, client.ErrCodeNotHost)
 	// 玩家不能自选 TTL（仅 600），客户端预检拒绝。
-	_, err = player.mgr.GenerateInvite(ctx, c.nid, 86400)
+	_, err = player.mgr.GenerateInvite(qaOpCtx(t), c.nid, 86400)
 	expectDenied("player GenerateInvite ttl 86400", err, protocol.CodeInviteTTLInvalid)
-	_, err = player.mgr.GenerateInvite(ctx, c.nid, 0)
+	_, err = player.mgr.GenerateInvite(qaOpCtx(t), c.nid, 0)
 	expectDenied("player GenerateInvite ttl 0", err, protocol.CodeInviteTTLInvalid)
 
 	// --- 管理员 ---
-	_, err = admin.mgr.SetMemberRole(ctx, c.nid, admin2MID, protocol.RolePlayer)
+	_, err = admin.mgr.SetMemberRole(qaOpCtx(t), c.nid, admin2MID, protocol.RolePlayer)
 	expectDenied("admin SetMemberRole other admin", err, protocol.CodeForbidden)
-	_, err = admin.mgr.SetMemberRole(ctx, c.nid, adminMID, protocol.RolePlayer)
+	_, err = admin.mgr.SetMemberRole(qaOpCtx(t), c.nid, adminMID, protocol.RolePlayer)
 	expectDenied("admin SetMemberRole self", err, protocol.CodeForbidden)
-	_, err = admin.mgr.SetMemberRole(ctx, c.nid, playerMID, protocol.RoleAdmin)
+	_, err = admin.mgr.SetMemberRole(qaOpCtx(t), c.nid, playerMID, protocol.RoleAdmin)
 	expectDenied("admin promote player to admin", err, protocol.CodeForbidden)
-	_, err = admin.mgr.SetMemberRole(ctx, c.nid, guestMID, protocol.RoleAdmin)
+	_, err = admin.mgr.SetMemberRole(qaOpCtx(t), c.nid, guestMID, protocol.RoleAdmin)
 	expectDenied("admin promote guest to admin", err, protocol.CodeForbidden)
-	_, err = admin.mgr.KickMember(ctx, c.nid, admin2MID)
+	_, err = admin.mgr.KickMember(qaOpCtx(t), c.nid, admin2MID)
 	expectDenied("admin KickMember other admin", err, protocol.CodeForbidden)
-	_, err = admin.mgr.KickMember(ctx, c.nid, adminMID)
+	_, err = admin.mgr.KickMember(qaOpCtx(t), c.nid, adminMID)
 	expectDenied("admin KickMember self", err, protocol.CodeForbidden)
-	_, err = admin.mgr.LockTunnel(ctx, c.nid, admin2SID)
+	_, err = admin.mgr.LockTunnel(qaOpCtx(t), c.nid, admin2SID)
 	expectDenied("admin LockTunnel other admin", err, protocol.CodeForbidden)
-	_, err = admin.mgr.LockTunnel(ctx, c.nid, hostSID)
+	_, err = admin.mgr.LockTunnel(qaOpCtx(t), c.nid, hostSID)
 	expectDenied("admin LockTunnel host", err, protocol.CodeForbidden)
-	_, err = admin.mgr.UpdateTunnel(ctx, c.nid, playerSID, client.TunnelInput{Name: "hijack", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
+	_, err = admin.mgr.UpdateTunnel(qaOpCtx(t), c.nid, playerSID, client.TunnelInput{Name: "hijack", Protocol: "tcp", LocalPort: 1, ExternalPort: 2})
 	expectDenied("admin UpdateTunnel player", err, protocol.CodeForbidden)
-	_, err = admin.mgr.SetTunnelEnabled(ctx, c.nid, playerSID, false)
+	_, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, false)
 	expectDenied("admin SetTunnelEnabled player", err, protocol.CodeForbidden)
-	_, err = admin.mgr.DeleteTunnel(ctx, c.nid, admin2SID)
+	_, err = admin.mgr.DeleteTunnel(qaOpCtx(t), c.nid, admin2SID)
 	expectDenied("admin DeleteTunnel other admin", err, protocol.CodeForbidden)
-	_, err = admin.mgr.DeleteTunnel(ctx, c.nid, hostSID)
+	_, err = admin.mgr.DeleteTunnel(qaOpCtx(t), c.nid, hostSID)
 	expectDenied("admin DeleteTunnel host", err, protocol.CodeForbidden)
-	err = admin.mgr.DeleteHostNetwork(ctx, c.nid)
+	err = admin.mgr.DeleteHostNetwork(qaOpCtx(t), c.nid)
 	expectDenied("admin DeleteHostNetwork", err, client.ErrCodeNotHost)
 
 	// 客户端侧 NetworkStatus 细粒度判断与服务端规则一致（管理员视角）。

@@ -1,5 +1,8 @@
 # Game Link（鸽链）v0.2.2 服务端 Linux 聚焦复测任务书（多轮 -race 与 v0.2.0→v0.2.2 保数据升级；含 Windows 人工复核清单）
 
+> **历史存档注记（v0.2.3，2026-12-25）**：本任务书针对 **v0.2.2**（服务端 `0.2.2`、客户端核心/CLI `2.0.2`、桌面 `0.2.2`），仅作历史记录与 v0.2.2 的 LN-R021-01 测试同步/多轮 `-race` 回归步骤参考。**当前（v0.2.3）聚焦复测请使用 [`server-retest-v0.2.3.md`](server-retest-v0.2.3.md)**：v0.2.3 是 v0.2.2 的客户端 UDP 重连恢复修复（LN-R022-01，真实运行时竞态）+ 测试稳定性强化版本（协议仍 `gamelink/2`；服务端 `0.2.3`、客户端核心/CLI `2.0.3`、桌面 `0.2.3`）。新任务书要求 **`CGO_ENABLED=1 go test -race -count=1 ./...` 连续至少 5 轮（建议更多）**、`client -race -run '^TestMultiOwnerTCPAndUDP$' -count=100 -v`、owner-ready `-race -count=100`、restart `-race` 多轮、client 全包 `-race -count=3 -shuffle=on`、同步审计 3 测试 `-race -count=20`，并含 Docker/systemd 0.2.3 实机与 **B4/C-upgrade v0.2.0→v0.2.3 保数据升级**（随包附带 v0.2.0 兼容输入）。当前发布说明与证据见 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release.md`](release.md) 与 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §11。本文中的版本期望（`0.2.2`/`2.0.2`）、exe 候选哈希（`c321aa3e…2e71b`，15,794,176 字节）、升级范围与判定规则不适用于 v0.2.3；v0.2.3 交付以随附 `SHA256SUMS` 与实际版本为准。下文正文保留 v0.2.2 原文。
+
+
 > **交付对象**：能够登录/操作一台（或两台）Linux 测试机的测试 Agent 或工程师；以及可访问可交互 Windows 桌面会话的复核人员。
 > **被测版本**：Game Link（鸽链）**`v0.2.2`**（测试稳定性补丁；协议 **`gamelink/2`**；服务端 `0.2.2`、客户端核心/CLI `2.0.2`、桌面 `0.2.2`；配置与状态 `version: 2`）。
 > **任务书日期**：2026-12-25（Asia/Shanghai）。**报告交付**：`retest-report-v0.2.2.md`（或等价命名）。

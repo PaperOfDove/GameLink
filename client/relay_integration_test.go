@@ -116,6 +116,8 @@ func TestMultiOwnerTCPAndUDP(t *testing.T) {
 	tcpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "tcp", extBobTCP), big)
 
 	// 3) UDP 矩阵：访客 → 房主/成员 UDP；房主 → 成员 UDP；成员 → 房主 UDP；含超过单个数据报的分片载荷。
+	//    回显前确认请求者 Charlie 的公开快照已同时看到两条 UDP 隧道在线且无 ListenErrors（监听对账无遗留错误）。
+	waitTunnelsReady(t, charlie.mgr, nid, 5*time.Second, "charlie ready for initial UDP matrix (HostUDP+BobUDP online, no listen errors)", hUDP.ServiceID.String(), bUDP.ServiceID.String())
 	udpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "udp", extHostUDP), []byte("charlie→host-udp-tunnel"))
 	udpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "udp", extBobUDP), []byte("charlie→bob-udp-tunnel"))
 	bigUDP := bytes.Repeat([]byte("U"), 5000) // 分片（max_datagram_size 默认 1200 → 5 片）
@@ -205,15 +207,20 @@ func TestMultiOwnerTCPAndUDP(t *testing.T) {
 	tcpDialExpectFailure(t, loopbackAddr(cstNow.LoopbackIP, "tcp", extBobTCP))
 	// 成员离线期间房主隧道仍可用。
 	tcpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "tcp", extHostTCP), "host-still-up-while-bob-offline")
-	udpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "udp", extHostUDP), []byte("host-udp-still-up"))
+	waitTunnelsReady(t, charlie.mgr, nid, 5*time.Second, "charlie ready for HostUDP while bob offline", hUDP.ServiceID.String())
+	udpEchoThroughDiag(t, loopbackAddr(cstNow.LoopbackIP, "udp", extHostUDP), []byte("host-udp-still-up"), tunnelDiagnostics(charlie.mgr, nid, hUDP.ServiceID.String(), bTCP.ServiceID.String(), bUDP.ServiceID.String()))
 
 	// Bob 重新打开客户端（同一数据目录）并启动已启用网络：成员恢复（MEMBER_RESUME）、隧道恢复在线。
 	bob.mgr = bob.openManager()
 	bob.mgr.StartEnabled()
 	waitOnline(t, bob.mgr, nid)
+	// 请求者视角：Bob 重连后必须等 Charlie 的公开快照同时看到同一所有者的 BobTCP 与 BobUDP 均在线、且
+	// 监听对账无 ListenErrors（UDP 回环监听可能刚重建或处于 sweep 重试中），而不是只等 BobTCP 一条。
+	waitTunnelsReady(t, bob.mgr, nid, 6*time.Second, "bob own snapshot BobTCP+BobUDP online after bob restart", bTCP.ServiceID.String(), bUDP.ServiceID.String())
 	waitTunnel(t, charlie.mgr, nid, bTCP.ServiceID.String(), 6*time.Second, "BobTCP online after bob restart", func(tt protocol.Tunnel) bool { return tt.Online })
+	waitTunnelsReady(t, charlie.mgr, nid, 6*time.Second, "charlie snapshot BobTCP+BobUDP online after bob restart (no listen errors)", bTCP.ServiceID.String(), bUDP.ServiceID.String())
 	tcpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "tcp", extBobTCP), "bob-back-online")
-	udpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "udp", extBobUDP), []byte("bob-udp-back-online"))
+	udpEchoThroughDiag(t, loopbackAddr(cstNow.LoopbackIP, "udp", extBobUDP), []byte("bob-udp-back-online"), tunnelDiagnostics(charlie.mgr, nid, bUDP.ServiceID.String(), bTCP.ServiceID.String(), hUDP.ServiceID.String()))
 
 	// 7) 房主关闭客户端：房主隧道离线、成员看到 HostOnline=false；成员自有隧道仍可被其他成员访问；房主重开恢复。
 	_ = host.mgr.Close()
@@ -225,7 +232,8 @@ func TestMultiOwnerTCPAndUDP(t *testing.T) {
 	// 房主离线：Bob 自有隧道在线且可被 Charlie 访问（TCP/UDP）。
 	waitTunnel(t, charlie.mgr, nid, bTCP.ServiceID.String(), 5*time.Second, "BobTCP stays online with host offline", func(tt protocol.Tunnel) bool { return tt.Online })
 	tcpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "tcp", extBobTCP), "member-tunnel-while-host-offline")
-	udpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "udp", extBobUDP), []byte("member-udp-while-host-offline"))
+	waitTunnelsReady(t, charlie.mgr, nid, 5*time.Second, "charlie ready for BobUDP while host offline (no listen errors)", bUDP.ServiceID.String())
+	udpEchoThroughDiag(t, loopbackAddr(cstNow.LoopbackIP, "udp", extBobUDP), []byte("member-udp-while-host-offline"), tunnelDiagnostics(charlie.mgr, nid, bUDP.ServiceID.String(), bTCP.ServiceID.String()))
 	// 请求者（Bob）对房主隧道（离线）的映射已撤销。
 	tcpDialExpectFailure(t, loopbackAddr(bstNow.LoopbackIP, "tcp", extHostTCP))
 
@@ -239,6 +247,9 @@ func TestMultiOwnerTCPAndUDP(t *testing.T) {
 	}
 	waitStatus(t, charlie.mgr, nid, 6*time.Second, "charlie sees host online again", func(s NetworkStatus) bool { return s.HostOnline })
 	waitTunnel(t, charlie.mgr, nid, hTCP.ServiceID.String(), 6*time.Second, "HostTCP online after host reconnect", func(tt protocol.Tunnel) bool { return tt.Online })
+	// 同为房主所有者的两条隧道：HostTCP 与 HostUDP 都须在 Charlie 的公开快照中在线且无 ListenErrors 后再回显。
+	waitTunnelsReady(t, host.mgr, nid, 6*time.Second, "host own snapshot HostTCP+HostUDP online after host restart", hTCP.ServiceID.String(), hUDP.ServiceID.String())
+	waitTunnelsReady(t, charlie.mgr, nid, 6*time.Second, "charlie snapshot HostTCP+HostUDP online after host restart (no listen errors)", hTCP.ServiceID.String(), hUDP.ServiceID.String())
 	tcpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "tcp", extHostTCP), "host-tunnel-back")
-	udpEchoThrough(t, loopbackAddr(cstNow.LoopbackIP, "udp", extHostUDP), []byte("host-udp-back"))
+	udpEchoThroughDiag(t, loopbackAddr(cstNow.LoopbackIP, "udp", extHostUDP), []byte("host-udp-back"), tunnelDiagnostics(charlie.mgr, nid, hUDP.ServiceID.String(), hTCP.ServiceID.String()))
 }
