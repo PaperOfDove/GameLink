@@ -1,6 +1,6 @@
 package main
 
-// live_backend.go（v0.2.0 / t5 真实集成；v0.2.1 沿用并随客户端核心 2.0.1 带入 LN-002 修复；v0.2.2 测试稳定性补丁沿用；v0.2.3 多所有者 UDP 重连恢复修复沿用，经本地 replace 编入客户端核心 2.0.3）：
+// live_backend.go（v0.2.0 / t5 真实集成；v0.2.1 沿用并随客户端核心 2.0.1 带入 LN-002 修复；v0.2.2 测试稳定性补丁沿用；v0.2.3 多所有者 UDP 重连恢复修复沿用；v0.2.4 测试端口夹具可靠性补丁沿用，经本地 replace 编入客户端核心 2.0.4）：
 //
 // LiveBackend 把桌面 Backend 接口映射到真实客户端核心 client.Manager（gamelink/2）：
 //   - 快照/角色/权限/成员/邀请/隧道/在线状态 ← Manager.Statuses() + Status(id)（轮询）；

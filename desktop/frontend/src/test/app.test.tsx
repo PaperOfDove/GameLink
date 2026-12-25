@@ -980,7 +980,7 @@ describe('创建网络与导入邀请码（GLI2 / 旧版拒绝 / 加入为访客
     const box = within(dlg).getByLabelText(/邀请码（GLI2/);
     await user.type(box, 'GLI1-abcdefghijk');
     await user.click(within(dlg).getByRole('button', { name: '加入网络' }));
-    expect(await within(dlg).findByText(/旧版邀请码（GLI1）不兼容 v0\.2\.3/)).toBeInTheDocument();
+    expect(await within(dlg).findByText(/旧版邀请码（GLI1）不兼容 v0\.2\.4/)).toBeInTheDocument();
     expect(dlg.textContent).toContain('加入一律为访客');
 
     await user.clear(box);

@@ -1,14 +1,14 @@
 # Game Link（鸽链）架构说明
 
-> 本文面向想了解「它是怎么工作的」的用户、部署者与贡献者，说明 v0.2.3（协议 `gamelink/2`）各组件的职责、数据如何流动、信任边界在哪里。
-> **v0.2.3 是 v0.2.2 的客户端 UDP 重连恢复修复与测试稳定性强化版本**：协议 `gamelink/2`、数据格式、部署端口、权限模型、API/schema 与安全模型均未变化。**客户端运行时修复 LN-R022-01**：所有者重连（成员 `MEMBER_RESUME` 或房主 `NETWORK_OPEN`）后，服务端可能在客户端 `relayConn` 完成网络视图登记之前就转发请求者的 UDP 数据报/入站 TCP 流；旧实现会丢弃提前到达的首个数据报（`rn==nil`）或以 `SERVICE_NOT_FOUND` 重置首个入站流。v0.2.3 让所有者侧短暂等待首个网络视图登记后再处理（`syncCh` 唤醒、`relayOwnerSyncWait=2s` 兜底；显式 `dropNetwork` 的网络立即丢弃不等待），并强化多所有者 UDP/重启回显测试的同步与诊断（未放宽超时）。**服务端产品代码未改**（仅版本 `0.2.3` 与新增 UDP 路由生命周期测试）。独立 QA 还审计了 `tests/`：8 处同步用途的固定 `time.Sleep` 改为事件/真实流量屏障、长测试共享起始 deadline 改为逐操作上下文。v0.2.2 的 LN-R021-01（测试同步）及 v0.2.1 的 LN-001（`GLFILE2` 测试/文档同步）、LN-002（一次性 `invite list` 初始同步时序）、LN-003（QA04 重启夹具屏障）全部包含在本版中。系统架构、角色与数据平面语义继承自 v0.2.0–v0.2.2；历史发布说明见 [`release-v0.2.2.md`](release-v0.2.2.md)、[`release-v0.2.1.md`](release-v0.2.1.md) 与 [`release-v0.2.0.md`](release-v0.2.0.md)。
+> 本文面向想了解「它是怎么工作的」的用户、部署者与贡献者，说明 v0.2.4（协议 `gamelink/2`；**测试可靠性补丁**，功能架构沿用 v0.2.0–v0.2.3）各组件的职责、数据如何流动、信任边界在哪里。
+> **v0.2.4 是 v0.2.3 的测试可靠性补丁**：协议 `gamelink/2`、数据格式、部署端口、权限模型、API/schema、加密与安全模型、客户端/桌面功能与 v0.2.3 相同，不新增功能或权限；服务端与客户端仅版本字符串/注释变化（`server/` 产品代码零改动）。**唯一缺陷修复 LN-R023-01 在 `tests/`**：v0.2.3 外部 Linux 复测 QA04 `-count=200` 中 1/200 次 `PORT_CONFLICT` 来自旧测试夹具 `freeTCPPort`/`freeUDPPort` 连续 bind-close 的端口复用（服务端按 `(协议, 外部端口)` 唯一规则正确拒绝，非产品缺陷）；v0.2.4 新增按顶层测试作用域隔离的 `qaTestPorts`（TCP/UDP/排除项统一已用集合、真实 bind 探测、非临时范围 `20000–29999`、不长期占位、耗尽明确报错），全部 `free*` 调用点与 `reserveUDPAddr` 自动覆盖，新增 7 个 `TestPortAllocator*` 回归；未弱化 `PORT_CONFLICT` 断言。独立 QA 在 `tests/` 同步强化数据面同步屏障（`qaWaitTunnelsReady`/`qaTunnelDiag`；QA04 四端全部 5 条隧道与 `QA05_MultiOwnerUDP` 四请求者屏障）与 `udpRoundTripVia` 严格 `ok` 判定，超时未放宽。**v0.2.4 记录一处低风险产品边界/已知限制 LN-R023-02（非阻断，运行时未改）**：Linux 上 wildcard `0.0.0.0:<临时端口>` 与特定地址 `127.77.x.y:P` 绑定互斥，若 `external_port` 落在 OS 临时端口范围，所有者重连新建的 QUIC wildcard socket 可能抢占刚释放的端口，使请求者回环监听 `address already in use`；详见 §12 第 13 条。**继承与外部关闭证据**：v0.2.3 的客户端运行时修复 **LN-R022-01**（所有者重连后等待首个网络视图登记再处理提前到达的 UDP 数据报/入站 TCP 流，`syncCh`/`relayOwnerSyncWait=2s`/`droppedNets`）已由外部独立 Linux 真实 `-race` 关闭——连续 8/8 轮完整 `-race ./...` exit 0/0 DATA RACE/0 FAIL、定向压力全过（详见 [`release-v0.2.4.md`](release-v0.2.4.md) §1.1）；v0.2.4 未改 `client/` 运行时逻辑，继承该修复与 v0.2.2 的 LN-R021-01（测试同步）、v0.2.1 的 LN-001（`GLFILE2` 测试/文档同步）、LN-002（一次性 `invite list` 初始同步时序）、LN-003（QA04 重启夹具屏障）。系统架构、角色与数据平面语义继承自 v0.2.0–v0.2.3；历史发布说明见 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release-v0.2.2.md`](release-v0.2.2.md)、[`release-v0.2.1.md`](release-v0.2.1.md) 与 [`release-v0.2.0.md`](release-v0.2.0.md)。
 > 线级细节（帧格式、字段、错误码、状态机、权限辅助）以 [`protocol.md`](protocol.md) 为唯一权威；本文与协议冲突时以协议为准。客户端 API 见 [`client-v2-api.md`](client-v2-api.md)，实现要点速查见 [`protocol-v2-notes.md`](protocol-v2-notes.md)。
 
 ## 1. 设计目标
 
 Game Link 想解决的是一个很小的场景：**几个朋友想联机玩一款只认局域网/本机地址的游戏，但房主没有公网 IP（或在 NAT 后面），也不想把自家电脑的端口直接暴露到公网。**
 
-v0.2.0 引入、v0.2.1/v0.2.2/v0.2.3 沿用的治理能力是「小圈子也要有基本治理」：网络不再随房主断开而消失，成员分四级角色、每人有自己的可撤销邀请码、被移出设备按指纹拉黑、成员也能分享自己的游戏端口（多所有者隧道），并限制玩家可声明的隧道数量。
+v0.2.0 引入、v0.2.1/v0.2.2/v0.2.3/v0.2.4 沿用的治理能力是「小圈子也要有基本治理」：网络不再随房主断开而消失，成员分四级角色、每人有自己的可撤销邀请码、被移出设备按指纹拉黑、成员也能分享自己的游戏端口（多所有者隧道），并限制玩家可声明的隧道数量。
 
 | 目标 | 做法 | 代价 |
 |---|---|---|
@@ -26,12 +26,12 @@ v0.2.0 引入、v0.2.1/v0.2.2/v0.2.3 沿用的治理能力是「小圈子也要�
 
 | 组件 | 位置 | 语言 / 形态 | 职责 |
 |---|---|---|---|
-| 中继服务端 `gamelink-server` | `server/`、`cmd/gamelink-server/` | Go 单二进制，Docker / systemd 部署，版本 `0.2.3` | 监听单个 UDP 端口（QUIC，ALPN `gamelink/2`）；认证房主与成员；管理持久化网络、角色、邀请记录（仅密钥哈希）、设备指纹绑定/拉黑、多所有者隧道与锁/配额/访客保留标记；按 `(network_id, service_id)` 在任意所有者的连接与成员连接之间中继 TCP 流与 UDP 数据报；状态变更落盘 v2 并广播事件；限速与资源上限 |
-| 客户端核心 `client` | `client/`、`cmd/gamelink-client/` | Go 库 + 测试 CLI（`2.0.3`） | 配置与 DPAPI 密钥存储、证书指纹固定、房主/成员会话、设备指纹采集与哈希、昵称/设备名、每成员邀请码、自建隧道登记与本机 `127.0.0.1` 拨号/监听、多所有者回环映射、断线重连、托盘批量开关语义与真实退出；自 v0.2.3 起所有者侧在首个网络视图登记前短暂等待提前到达的中继数据报/入站 TCP 流（LN-R022-01）；CLI 与 GUI 共用同一 `Manager` |
-| Windows 图形客户端 | `desktop/` | 单 exe（Wails v2 外壳，内嵌 React 前端；`0.2.3`） | 暗色中文界面；昵称/设备名双层显示；角色/成员/邀请/隧道管理；原生通知区托盘；关闭主窗口偏好；调用客户端核心 |
+| 中继服务端 `gamelink-server` | `server/`、`cmd/gamelink-server/` | Go 单二进制，Docker / systemd 部署，版本 `0.2.4` | 监听单个 UDP 端口（QUIC，ALPN `gamelink/2`）；认证房主与成员；管理持久化网络、角色、邀请记录（仅密钥哈希）、设备指纹绑定/拉黑、多所有者隧道与锁/配额/访客保留标记；按 `(network_id, service_id)` 在任意所有者的连接与成员连接之间中继 TCP 流与 UDP 数据报；状态变更落盘 v2 并广播事件；限速与资源上限 |
+| 客户端核心 `client` | `client/`、`cmd/gamelink-client/` | Go 库 + 测试 CLI（`2.0.4`） | 配置与 DPAPI 密钥存储、证书指纹固定、房主/成员会话、设备指纹采集与哈希、昵称/设备名、每成员邀请码、自建隧道登记与本机 `127.0.0.1` 拨号/监听、多所有者回环映射、断线重连、托盘批量开关语义与真实退出；自 v0.2.3 起所有者侧在首个网络视图登记前短暂等待提前到达的中继数据报/入站 TCP 流（LN-R022-01）；v0.2.4 未改运行逻辑，仅版本元数据；CLI 与 GUI 共用同一 `Manager` |
+| Windows 图形客户端 | `desktop/` | 单 exe（Wails v2 外壳，内嵌 React 前端；`0.2.4`） | 暗色中文界面；昵称/设备名双层显示；角色/成员/邀请/隧道管理；原生通知区托盘；关闭主窗口偏好；调用客户端核心（v0.2.4 仅版本元数据/文案与重建，功能行为同 v0.2.3） |
 | 共享协议包 | `pkg/protocol`、`pkg/invite`、`pkg/config`、`pkg/transport`、`pkg/zbase32` | 纯 Go 库 | 帧与消息、ID、角色权限辅助、昵称宽度、密钥与签名（`gamelink/v2/*` 域分离）、指纹哈希、限额；`GLI2` 邀请码；v2 配置与 `ServerState` 模型/原子读写；证书/指纹固定/QUIC 参数 |
 
-普通用户只需要图形客户端；房主或组织者需要额外部署一个服务端。服务端与客户端都是同一仓库的 Go 代码，协议版本 `2`，ALPN `gamelink/2`。v0.1.x（`gamelink/1`）与 v0.2.x（当前 v0.2.3）不能互通。
+普通用户只需要图形客户端；房主或组织者需要额外部署一个服务端。服务端与客户端都是同一仓库的 Go 代码，协议版本 `2`，ALPN `gamelink/2`。v0.1.x（`gamelink/1`）与 v0.2.x（当前 v0.2.4）不能互通。
 
 ## 3. 拓扑与数据流
 
@@ -216,7 +216,7 @@ v0.2 用**持久化网络（Network）**取代 v1 的「房间（Room）」。�
 - **分片与重组**：`FragmentUDP` 在两端按 `limits.max_datagram_size`（默认 1200，范围 576..1200）分片，单包载荷 = `max_datagram_size - 40`（默认 1160 字节）；UDP 载荷理论上限 65507 字节（默认配置下约 57 片）。QUIC DATAGRAM 不可靠、不重传、不保序；丢失任一分片整条消息丢弃。服务端不重组、不缓存、不记录负载，只校验与逐跳改写。
 - **空闲回收**：flow / 路由双向活动时间超过 `udp_flow_idle_seconds`（默认 60 秒，范围 5..600）回收；客户端另有 `UDPIdleGrace`（默认 15 秒）宽限本地 flow 表。状态变化/断线/删除/网络关闭时立即回收相关路由并通知/静默丢弃（按场景）。
 - **限速**：数据报按每连接每秒 1000、每网络每秒 5000（`datagrams_per_second_per_network`）计；中继字节按每网络 32 MiB/s（`relay_bytes_per_second_per_network`，TCP+UDP 合计）计；超限丢弃。
-- **所有者侧重连就绪（v0.2.3，LN-R022-01）**：服务端在 `MEMBER_RESUME`/`NETWORK_OPEN` 绑定新连接后即可广播隧道 online 并转发请求者的 DATAGRAM；而客户端 `relayConn` 的 `nets`/`own` 映射要等认证响应 → `applySnapshot` → `syncNetwork` 才登记。v0.2.3 起所有者侧的 `handleDatagram`/`handleOwnerTCPStream` 在视图尚未登记时短暂等待 `syncCh` 关闭（`syncNetwork` 完成登记即唤醒；`stopCh` 关闭或最长 `relayOwnerSyncWait=2s` 后按原语义丢弃/重置）；`dropNetwork` 显式移除的网络由 `droppedNets` 记录并立即唤醒丢弃，不阻塞其它网络。正常服务端下等待为毫秒级；异常服务端对从未进入快照的未知网络投递可使该连接其它网络的数据报最多延后 2s，属已知低风险观察，不影响协议与合法流量。服务端转发逻辑与 UDP 线协议未变。
+- **所有者侧重连就绪（v0.2.3，LN-R022-01；v0.2.4 未改）**：服务端在 `MEMBER_RESUME`/`NETWORK_OPEN` 绑定新连接后即可广播隧道 online 并转发请求者的 DATAGRAM；而客户端 `relayConn` 的 `nets`/`own` 映射要等认证响应 → `applySnapshot` → `syncNetwork` 才登记。v0.2.3 起所有者侧的 `handleDatagram`/`handleOwnerTCPStream` 在视图尚未登记时短暂等待 `syncCh` 关闭（`syncNetwork` 完成登记即唤醒；`stopCh` 关闭或最长 `relayOwnerSyncWait=2s` 后按原语义丢弃/重置）；`dropNetwork` 显式移除的网络由 `droppedNets` 记录并立即唤醒丢弃，不阻塞其它网络。正常服务端下等待为毫秒级；异常服务端对从未进入快照的未知网络投递可使该连接其它网络的数据报最多延后 2s，属已知低风险观察，不影响协议与合法流量。服务端转发逻辑与 UDP 线协议未变。该修复已由 v0.2.3 外部独立 Linux 真实 `-race` 关闭（8/8 完整轮 + 定向压力全过），v0.2.4 原样继承。
 
 ## 9. 资源上限与限速
 
@@ -254,11 +254,11 @@ v0.2 用**持久化网络（Network）**取代 v1 的「房间（Room）」。�
 
 ## 11. 部署形态
 
-- 服务端是单个 Go 可执行文件，只需要一个 UDP 端口与可写的状态目录：原生/systemd 与二进制 `init` 默认 `0.0.0.0:443`；Docker Compose 模板默认 `8443/udp`（非 root `65532`、不保留任何 capability，`init --listen 0.0.0.0:8443` 写入配置，见 [deploy-docker.md](deploy-docker.md)）。两种路径的默认端口与 v0.1.1 相同，**v0.2.0 未改动，v0.2.1、v0.2.2 与 v0.2.3 保持不变**。
+- 服务端是单个 Go 可执行文件，只需要一个 UDP 端口与可写的状态目录：原生/systemd 与二进制 `init` 默认 `0.0.0.0:443`；Docker Compose 模板默认 `8443/udp`（非 root `65532`、不保留任何 capability，`init --listen 0.0.0.0:8443` 写入配置，见 [deploy-docker.md](deploy-docker.md)）。两种路径的默认端口与 v0.1.1 相同，**v0.2.0 未改动，v0.2.1、v0.2.2、v0.2.3 与 v0.2.4 保持不变**。
 - 两种部署方式：[Docker / Compose](deploy-docker.md) 与 [systemd](deploy-systemd.md)。均要求以非 root 身份运行、只读程序文件、仅持久化 `state_file`（以及由操作者保管的配置、证书私钥）。两套路径的磁盘布局不同，切勿混用：Docker 卷 `./data → /var/lib/gamelink`（配置 `server.json`、`certs/`、状态 `data/state.json` 相对路径）；systemd `/etc/gamelink/server.json` + `/etc/gamelink/certs/` + `/var/lib/gamelink/state.json`。
 - 启用 `state_file`（默认与生产推荐）时，服务端重启恢复网络、角色、隧道参数与标记、邀请记录与封禁指纹（在线状态重置为离线），并依靠客户端自动重连恢复；`--no-state` 为纯内存模式，重启丢失全部状态。
-- v0.2.x（自 v0.2.0 起，当前 v0.2.3 沿用）与 v0.1.x 不兼容：旧的 `version: 1` 配置/状态会被拒绝且不迁移。升级必须按部署文档**全新初始化**（新建房密钥/证书/指纹、空状态），客户端清空旧数据并重新加入。
-- v0.2.0/v0.2.1/v0.2.2→v0.2.3 为保数据补丁升级：协议、`state_file` v2、客户端 `config.json`/DPAPI 容器（`GLDPAPI2`）均未变，服务端与所有客户端一起替换、保留原配置/证书/私钥/状态/客户端数据即可，无需重新 `init` 或重发仍有效的邀请码；真实 Linux 上的升级路径仍属外部复测项。
+- v0.2.x（自 v0.2.0 起，当前 v0.2.4 沿用）与 v0.1.x 不兼容：旧的 `version: 1` 配置/状态会被拒绝且不迁移。升级必须按部署文档**全新初始化**（新建房密钥/证书/指纹、空状态），客户端清空旧数据并重新加入。
+- v0.2.0/v0.2.1/v0.2.2/v0.2.3→v0.2.4 为保数据补丁升级：协议、`state_file` v2、客户端 `config.json`/DPAPI 容器（`GLDPAPI2`）与 v0.2.3 相同；服务端与所有客户端一起替换、保留原配置/证书/私钥/状态/客户端数据即可，无需重新 `init` 或重发仍有效的邀请码。**外部实测依据**：v0.2.3 外部 Linux 复测已完成 B4 Docker 与 C-upgrade systemd 的 v0.2.0→v0.2.3 保数据升级（真实旧版生成旧数据后不重新 `init`、保留卷或配置/状态替换，原网络/成员/角色/邀请历史/隧道保留、旧有效邀请码以独立指纹导入为访客、state v2 无明文，全部 PASS）；v0.2.4 服务端产品代码与 v0.2.3 相同、数据格式未变，继承该兼容性；v0.2.4 自身的 B4/C-upgrade v0.2.0→v0.2.4 为可选抽检（若随包附带兼容输入），已无必跑升级缺口。
 - 服务端只接受 UDP/QUIC，不监听 TCP；不需要域名或公网 CA 证书。
 
 ## 12. 已知限制（如实披露）
@@ -271,10 +271,11 @@ v0.2 用**持久化网络（Network）**取代 v1 的「房间（Room）」。�
 6. **网络内无服务级 ACL**：任何已绑定成员（含访客）都能访问非自有且在线隧道；访客可访问管理员/玩家/房主开放的隧道，因此每位所有者只应声明愿意让该网络成员访问的本机端口；所有者只拨号 `127.0.0.1`。
 7. **UDP 不可靠**：大包分片在丢包链路上容易整体丢失；无重传、无有序保证。
 8. **仅 IPv4 回环映射**：成员侧映射地址为 `127.77.0.0/16`；服务端地址支持域名/IPv4/IPv6。
-9. **客户端形态**：Windows 图形客户端 + Go 客户端核心/测试 CLI（CLI 版本 `2.0.3`）；没有移动端、常驻系统服务、自动更新器或企业集中管理/审计。非 Windows 密钥回退、设备指纹回退仅供自动化测试。
+9. **客户端形态**：Windows 图形客户端 + Go 客户端核心/测试 CLI（CLI 版本 `2.0.4`）；没有移动端、常驻系统服务、自动更新器或企业集中管理/审计。非 Windows 密钥回退、设备指纹回退仅供自动化测试。
 10. **网络/成员/邀请/封禁状态依赖服务端磁盘**：启用 `state_file` 且可写才可靠；`state_file` 丢失或被删除等于全新空服务端。房主/成员数据目录（`secrets.dat`）丢失则房主建房密钥/成员设备身份不可恢复（成员需新邀请码、房主可轮换建房密钥）。
-11. **v0.2.x（当前 v0.2.3）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1、v0.2.2 与 v0.2.3 沿用；无迁移工具、旧数据不读取。相邻 v0.2.x 补丁之间（含 v0.2.2→v0.2.3）保持数据兼容；详见 [release-v0.2.3.md](release-v0.2.3.md)（升级路径）、[release-v0.2.2.md](release-v0.2.2.md)（历史）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
-12. **验证边界**：Windows 上已通过质量门与独立 QA，本机 WSL2 Linux（20 vCPU）真实 `-race` 下 client 多所有者/owner-ready/UDP 重启压力/client 全包/新 QA UDP 重连回归与 server/pkg/cmd 均通过、0 DATA RACE（v0.2.3 结论 PASS，范围见 [tests/QA-REPORT.md](../tests/QA-REPORT.md) §11）；但 WSL2 是本机虚拟化 Linux，**外部高配云主机/独立 Linux 的连续多轮完整 `-race`、UDP 长稳压力、真实 Docker/systemd 实机、v0.2.0/v0.2.1/v0.2.2→v0.2.3 保数据升级、真实硬件指纹变化、公网/WAN/NAT、真实托盘/WebView2/OS 关机仍属外部复测项**（见 [release.md](release.md)、[release-v0.2.3.md](release-v0.2.3.md) 与 [server-retest-v0.2.3.md](server-retest-v0.2.3.md)）。
+11. **v0.2.x（当前 v0.2.4）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1、v0.2.2、v0.2.3 与 v0.2.4 沿用；无迁移工具、旧数据不读取。相邻 v0.2.x 补丁之间（含 v0.2.3→v0.2.4）保持数据兼容；详见 [release-v0.2.4.md](release-v0.2.4.md)（升级路径）、[release-v0.2.3.md](release-v0.2.3.md)（历史）、[release-v0.2.2.md](release-v0.2.2.md)（历史）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
+12. **验证边界**：v0.2.4 为测试可靠性补丁。独立 QA（`t5/qa-verify-024`）在 Windows 本机可执行范围与本机 WSL2 Linux（20 vCPU）真实 `-race` 范围内 PASS（[tests/QA-REPORT.md](../tests/QA-REPORT.md) §12）：Windows QA04 `-count=300/500` PASS、`TestPortAllocator*` 回归 PASS、全量乱序 PASS；WSL2 最终无 `.git` 副本单进程顺序 3×QA04 `-count=500` 全 PASS（0 FAIL / 0 PORT_CONFLICT / 0 bind 错误 / 0 8s 超时）、全量 `tests -race -count=1` PASS（0 DATA RACE）；WSL2 的 `-race` 仅覆盖 `tests` 包。**历史外部证据**：v0.2.3 外部独立 Linux 已完成完整 `-race ./...` 8/8、定向压力全过（LN-R022-01 closed）、B1–B4/C1–C4 实机 PASS（含 B4/C-upgrade v0.2.0→v0.2.3）；唯一阻断 LN-R023-01 已在本版修复。**尚未执行的外部/实机项**：v0.2.4 自身的外部 A5 `-count=200/300/500` 与完整 `-race ./...` 多轮回归、Docker/systemd 0.2.4 实机冒烟、可选 B4/C-upgrade v0.2.0→v0.2.4；真实硬件指纹变化、公网/WAN/NAT（需真实云测试机+第二台外网主机）、真实托盘/WebView2/关闭弹窗/OS 关机人工复核（v0.2.4 exe 未启动）。详见 [release.md](release.md)、[release-v0.2.4.md](release-v0.2.4.md) 与 [server-retest-v0.2.4.md](server-retest-v0.2.4.md)；结果交回前不得写成 v0.2.4 已由外部实测通过。
+13. **已知低风险产品边界 LN-R023-02（v0.2.4 记录，运行时未改、非阻断）**：Linux 上请求者回环监听绑定 `127.77.x.y:P` 时，若外部端口 `P` 落在 OS 临时端口范围，所有者重连/`StartNetwork` 新建的 QUIC 客户端 UDP socket（内核分配 wildcard `0.0.0.0:<临时端口>`）可能恰好选中刚释放的同一 `P`；Linux 上 wildcard 与特定地址绑定互斥，请求者重新监听会持续 `bind: address already in use` 直到该 socket 关闭（实测 >10s 不恢复）；`127.0.0.1:P` 与 `127.77.x.y:P` 可共存。Windows 探针允许 wildcard 与 `127.0.0.1`/`127.77.54.1` 共存，该失败在 Windows 未复现。v0.2.4 只在 `tests/` 侧把夹具候选端口移出临时范围（`20000–29999`）并强化数据面同步屏障/严格 `ok` 判定，**产品运行时未修复**。建议 `external_port` 避开 Linux 默认临时范围 `32768–60999` 与 Windows 默认临时范围 `49152–65535`，优先使用 `8443`/`443` 等固定低位端口或 `20000–29999` 等非临时范围；若遇所有者重连后映射持续不可用，检查 `ListenErrors` 含 `address already in use` 时可重启请求者客户端或更换 `external_port`。后续版本可评估运行时避让（如监听冲突重试/端口选择策略）。
 
 更完整的威胁模型与加固建议见 [security.md](security.md)；协议级细节见 [protocol.md](protocol.md) 与 [protocol-v2-notes.md](protocol-v2-notes.md)。
 
@@ -284,7 +285,7 @@ v0.2 用**持久化网络（Network）**取代 v1 的「房间（Room）」。�
 - [protocol-v2-notes.md](protocol-v2-notes.md)：gamelink/2 实现要点速查（给开发者/审查者）。
 - [client-v2-api.md](client-v2-api.md)：客户端核心稳定 API。
 - [security.md](security.md)：威胁模型、加密边界、邀请/角色/指纹/拉黑、建房密钥、部署加固清单。
-- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：把服务端跑起来（v0.2.3 全新初始化与升级）。
+- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：把服务端跑起来（v0.2.4 全新初始化与升级；含 `external_port` 避开系统临时端口范围的建议）。
 - [development.md](development.md)：构建、测试与贡献。
 - [faq.md](faq.md)：常见问题。
-- [release-v0.2.3.md](release-v0.2.3.md) / [release.md](release.md)：发布、升级、校验值与验证边界；历史 [release-v0.2.2.md](release-v0.2.2.md)、[release-v0.2.1.md](release-v0.2.1.md)、[release-v0.2.0.md](release-v0.2.0.md)。
+- [release-v0.2.4.md](release-v0.2.4.md) / [release.md](release.md)：发布、升级、校验值与验证边界（v0.2.4 候选）；历史 [release-v0.2.3.md](release-v0.2.3.md)、[release-v0.2.2.md](release-v0.2.2.md)、[release-v0.2.1.md](release-v0.2.1.md)、[release-v0.2.0.md](release-v0.2.0.md)。

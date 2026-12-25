@@ -1,12 +1,12 @@
 package main
 
-// invite_sync_ln002_test.go：v0.2.1 引入、v0.2.2/v0.2.3 沿用的桌面端 LN-002 回归（真实 gamelink-server 0.2.3 + 真实 client.Manager v2.0.3）。
+// invite_sync_ln002_test.go：v0.2.1 引入、v0.2.2/v0.2.3/v0.2.4 沿用的桌面端 LN-002 回归（真实 gamelink-server 0.2.4 + 真实 client.Manager v2.0.4）。
 //
 // LN-002 根因：成员会话在初始可见邀请列表 INVITE_LIST 同步并应用之前就置为 online 并唤醒 WaitReady，
 // 一次性读取可能得到空/过期邀请记录。修复后成员在 online/WaitReady 返回前完成同步并应用（旧顺序的
 // 确定性复现由 client 包 invite_sync_ln002_test.go 借助未导出的测试钩子完成）。桌面端 LiveBackend
 // 不另行拉取邀请：GetBootstrap/Status 直接映射 Manager.Statuses()/Status() 的 Invites，邀请面板只渲染
-// network.invites。桌面 0.2.1 起通过 go.mod 的本地 replace 编入修复后的 client（0.2.2/v0.2.3 携带该修复），无需也无法在桌面侧显式等待。
+// network.invites。桌面 0.2.1 起通过 go.mod 的本地 replace 编入修复后的 client（0.2.2/v0.2.3/v0.2.4 携带该修复），无需也无法在桌面侧显式等待。
 //
 // 本测试从桌面绑定层（App.GetBootstrap + LiveBackend 事件推送载荷）验证：
 //  1. 成员（管理员）生成并替换邀请码后，GetBootstrap 快照立即含自己的完整历史（replaced + active），且不含房主记录；

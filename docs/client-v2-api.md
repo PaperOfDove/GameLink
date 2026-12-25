@@ -1,8 +1,9 @@
-# Game Link v0.2.3 客户端核心（`client` 包）稳定 API 契约
+# Game Link v0.2.4 客户端核心（`client` 包）稳定 API 契约
 
 > 面向 gui-dev（桌面 v0.2）与 cmd/gamelink-client。**实现以 `client/` 代码与本文件为准**；协议语义见 `docs/protocol.md`（gamelink/2）。
-> 版本：`client.ClientVersion = "2.0.3"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.3，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.3"`、`protocol=2`，协议仍为 `gamelink/2`）。
-> v0.2.3 是面向 LN-R022-01 的客户端稳定性补丁（协议 `gamelink/2`、公开 API 签名、配置/状态格式与角色/权限/中继语义均不变）：修复所有者客户端在重连认证窗口内提前到达的 DATAGRAM/入站 TCP 流被误丢弃/重置的真实运行时竞态（`client/relay_session.go`，详见 §18），并按公开快照强化多所有者 UDP/重启回显测试的同步点与失败诊断；同时同步版本元数据为 Client/CLI 2.0.3 与包/CLI 文案 v0.2.3。本轮客户端范围仅 `client/`、`cmd/gamelink-client/` 与本文件；LN-R021-01（§17）、LN-002（§16）及更早修复全部继承。
+> 版本：`client.ClientVersion = "2.0.4"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.4，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.4"`、`protocol=2`，协议仍为 `gamelink/2`）。
+> v0.2.4 是测试可靠性补丁（详见 §19）：协议 `gamelink/2`、客户端运行逻辑、公开 API 签名、依赖、配置/状态格式与角色/权限/中继语义均不变，客户端范围**仅同步版本元数据**为 Client/CLI 2.0.4 与包/CLI 文案 v0.2.4。LN-R022-01 已在 v0.2.3 修复并继续继承（§18）；v0.2.4 修复的 LN-R023-01 是 `tests/` 中 `freeTCPPort` 连续 bind-close 端口复用导致的偶发 `PORT_CONFLICT`，由 `tests/` 的按测试作用域互不重复 TCP/UDP 端口分配器修复与迁移，不在客户端包内。
+> v0.2.3 是面向 LN-R022-01 的客户端稳定性补丁（协议 `gamelink/2`、公开 API 签名、配置/状态格式与角色/权限/中继语义均不变）：修复所有者客户端在重连认证窗口内提前到达的 DATAGRAM/入站 TCP 流被误丢弃/重置的真实运行时竞态（`client/relay_session.go`，详见 §18），并按公开快照强化多所有者 UDP/重启回显测试的同步点与失败诊断；同时同步版本元数据为 Client/CLI 2.0.3 与包/CLI 文案 v0.2.3。该轮客户端范围仅 `client/`、`cmd/gamelink-client/` 与本文件；LN-R021-01（§17）、LN-002（§16）及更早修复全部继承。
 
 ## 1. 入口与生命周期
 
@@ -334,7 +335,7 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
   - `lifecycle_restart_test.go`：Stop/Close/RemoveNetwork 本地语义 vs 显式 `NETWORK_DELETE`、在线/离线成员删除终态与持久化、服务端重启恢复（角色/邀请/隧道/锁/中继）、成员/房主客户端重启恢复、state_file v2。
 - CLI 测试（`cmd/gamelink-client/main_test.go`）：帮助/版本/用法（版本断言已更新为 2.0.2）、昵称/资料/空状态/GLI1 拒绝、真实 server v2 的完整房主 CLI 端到端（add→trust→nickname→create→status --connect→invite new/show/list→tunnel create/check-port/list/toggle×2→member list→delete→空列表）；v0.2.1 新增 `TestCLIEndToEndMemberInviteListAfterRoleChange`：真实 server v2 + 两个独立数据目录，全程为独立的一次性 CLI 调用（每次都是新 Manager→`ensureOnline`→`WaitReady`→读取/打印）：房主建网/发码 → 成员导入（访客）→ `invite list --json` 输出 `[]` → 房主提升管理员 → `invite new` 7d 码 A 再替换为 1d 码 B → 连续 6 次独立进程 `invite list --json` 均立即得到 A(replaced)+B(active)（原始 JSON 无 `code`/`key`/`key_hash` 字段；修复前复测报告环境为 `[]`）→ `invite show --json` 立即返回 B → 房主降为玩家（B→invalid/role_changed）→ 连续 8 次独立进程 `invite list --json` 均得到自己的全部历史 A(replaced)+B(invalid/role_changed) → 玩家 7d 被拒 `INVITE_TTL_INVALID`、600 生成新码 C → 连续 4 次列表为 A+B+C → `invite show` 返回 C → 房主 `invite list --json` 看到全部 4 条（自己的 active + 成员 A/B/C）。测试夹具放宽测试服务端按 IP 加入/连接速率窗口以承载短时间多次一次性重连，产品默认限流不变。
 - 验收命令（v0.2.2）：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1` 与 `-count=3`；`pwsh -NoProfile -File scripts/go.ps1 test ./client/ -run 'TestServerRestartAndClientRestartRecovery' -count=100`；审计涉及的同类用例多轮（见 §17）；`build ./client/... ./cmd/gamelink-client/...`、`vet ./client/... ./cmd/gamelink-client/...`、`gofmt -l client cmd/gamelink-client` 为空；Linux 交叉构建与测试编译通过。本机 Windows 无 gcc 未执行 `-race`，真实 `-race` 由外部 Linux 复测阶段确认（命令建议见 §17）。CLI/客户端核心版本 **2.0.2**（协议仍 `gamelink/2`）。
-> 注：以上 §14–§17 中出现的 2.0.1/2.0.2 为对应历史版本的证据原文；当前 v0.2.3 的版本与验收命令见 §18。
+> 注：以上 §14–§17 中出现的 2.0.1/2.0.2 为对应历史版本的证据原文；v0.2.3 的版本与验收证据见 §18；当前 v0.2.4 的版本说明见 §19。
 
 ## 16. v0.2.1 补丁说明（LN-002：成员初始可见邀请列表同步时序）
 
@@ -447,3 +448,10 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
   for i in 1 2 3 4 5; do CGO_ENABLED=1 go test -race -count=1 -timeout 30m ./... || break; done  # 至少 3 轮/建议 5 轮，全 exit 0、0 DATA RACE
   ```
   期望：owner-ready 回归 100/100 PASS；三用例各 50/50 PASS；client 全包乱序 5 轮 0 FAIL；上述各包 0 DATA RACE；完整 `./...` 每轮 exit 0 且 0 `WARNING: DATA RACE`。任何 FAIL/race 请保留完整 `-v` 日志、失败行诊断（`attempts`、`listen_errors`、隧道 `online` 标志）与 `nproc`/内核/负载信息。
+
+## 19. v0.2.4 测试可靠性补丁（客户端仅版本元数据）
+
+- **范围与缺陷归属**：v0.2.4 修复 v0.2.3 外部 Linux 复测唯一阻断 LN-R023-01（QA04 `-count=200` 中 1 次测试夹具 `freeTCPPort` 连续 bind-close 端口复用导致 `PORT_CONFLICT`）：在 `tests/` 引入按测试作用域保证互不重复的 TCP/UDP 端口分配器并迁移全部调用点、审计同类夹具。该修复位于 `tests/` 与 v0.2.4 测试/发布文档，不在 `client/`、`cmd/gamelink-client/` 范围内；LN-R023-01 与客户端产品代码无关。
+- **历史缺陷状态**：LN-R022-01 已在 v0.2.3 修复（所有者认证窗口真实运行时竞态修复与测试同步强化见 §18），v0.2.4 未改动 `client/` 运行时逻辑与测试逻辑；v0.2.3 的外部 Linux `-race` 8/8、LN-R022-01 closed、B4/C-upgrade PASS 记录见 v0.2.4 发布文档。
+- **版本**：`client.ClientVersion` 与 CLI/HELLO/`version`/`--json version`/`--help` 标题统一为 **2.0.4**；包注释/CLI 说明标题更新为 v0.2.4；`protocol=2`、`ALPN=gamelink/2`、`GLI2`、v2 配置/状态与全部公开 API 不变；`cmd/gamelink-client/main_test.go` 版本断言同步为 2.0.4。客户端仅改动版本常量/注释/测试期望与本文件。
+- **验证（客户端范围）**：`gofmt -l client cmd/gamelink-client` 为空；`go vet ./client/ ./cmd/gamelink-client/` 通过；`go test ./client/... ./cmd/gamelink-client/... -count=1` 通过；临时构建 `gamelink-client version` 输出 `gamelink-client 2.0.4 (gamelink/2, ALPN gamelink/2)`，`--json version` 返回 `version=2.0.4`、`protocol=2`、`alpn=gamelink/2`。

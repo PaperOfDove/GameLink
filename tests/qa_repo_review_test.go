@@ -38,6 +38,7 @@ const syntheticHostKeyVector = "glhost_yrbygbyfyadoonekbcgy4doxnyetrrawnwmbqgy3d
 var qaScannerSelfFiles = map[string]bool{
 	"tests/qa_repo_review_test.go": true,
 	"tests/QA-REPORT.md":           true,
+	"tests/QA-REPORT-v0.2.3.md":    true,
 	"tests/QA-REPORT-v0.2.2.md":    true,
 	"tests/QA-REPORT-v0.2.0.md":    true,
 	"tests/QA-REPORT-v0.2.1.md":    true,
@@ -227,9 +228,9 @@ func TestQA09_RepositoryHygieneAndSecretScan(t *testing.T) {
 	textScanned, binaryScanned := 0, 0
 	allowedHostKeyHits, allowedInviteHits := 0, 0
 	distinctIPs := map[string]bool{}
-	// 占位地址 / Windows 版本资源固定版本号（0.1.0.0、0.1.1.0、0.2.0.0、0.2.1.0、0.2.2.0 为历史值、当前 0.2.3.0 等只是版本号，不是公网 IPv4）。
-	// 历史版本号保留，避免归档报告/旧产物说明被误报为公网 IPv4；新增 0.2.3.0 仅放行版本占位符，不放宽任何真实公网地址检查。
-	allowedSpecialIPs := map[string]bool{"1.2.3.4": true, "0.1.0.0": true, "0.1.1.0": true, "0.2.0.0": true, "0.2.1.0": true, "0.2.2.0": true, "0.2.3.0": true, "2.0.0.0": true, "6.0.0.0": true}
+	// 占位地址 / Windows 版本资源固定版本号（0.1.0.0、0.1.1.0、0.2.0.0、0.2.1.0、0.2.2.0、0.2.3.0 为历史值、当前 0.2.4.0 等只是版本号，不是公网 IPv4）。
+	// 历史版本号保留，避免归档报告/旧产物说明被误报为公网 IPv4；新增 0.2.4.0 仅放行版本占位符，不放宽任何真实公网地址检查。
+	allowedSpecialIPs := map[string]bool{"1.2.3.4": true, "0.1.0.0": true, "0.1.1.0": true, "0.2.0.0": true, "0.2.1.0": true, "0.2.2.0": true, "0.2.3.0": true, "0.2.4.0": true, "2.0.0.0": true, "6.0.0.0": true}
 	allowedInvitePrefixes := []string{syntheticGLI1Vector, syntheticGLI2Vector}
 
 	for _, rel := range files {
@@ -524,7 +525,7 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 			"# syntax=docker/dockerfile:1",
 			"FROM golang:1.27.5-alpine AS build",
 			"FROM gcr.io/distroless/static-debian12:nonroot",
-			"ARG VERSION=0.2.3",
+			"ARG VERSION=0.2.4",
 			"CGO_ENABLED=0 GOOS=linux",
 			"go build -trimpath -ldflags=\"-s -w -X main.version=${VERSION}\" -o /out/gamelink-server ./cmd/gamelink-server",
 			"USER 65532:65532",
@@ -686,14 +687,14 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 		}
 	})
 
-	t.Run("version_metadata_v023", func(t *testing.T) {
+	t.Run("version_metadata_v024", func(t *testing.T) {
 		var wails struct {
 			Info struct {
 				ProductVersion string `json:"productVersion"`
 			} `json:"info"`
 		}
-		if err := json.Unmarshal([]byte(read("desktop/wails.json")), &wails); err != nil || wails.Info.ProductVersion != "0.2.3" {
-			t.Fatalf("desktop/wails.json productVersion = %q err=%v, want 0.2.3", wails.Info.ProductVersion, err)
+		if err := json.Unmarshal([]byte(read("desktop/wails.json")), &wails); err != nil || wails.Info.ProductVersion != "0.2.4" {
+			t.Fatalf("desktop/wails.json productVersion = %q err=%v, want 0.2.4", wails.Info.ProductVersion, err)
 		}
 		var info struct {
 			Fixed struct {
@@ -705,23 +706,23 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 		if err := json.Unmarshal([]byte(read("desktop/build/windows/info.json")), &info); err != nil {
 			t.Fatalf("parse desktop/build/windows/info.json: %v", err)
 		}
-		if info.Fixed.FileVersion != "0.2.3.0" || info.Fixed.ProductVersion != "0.2.3.0" {
-			t.Fatalf("info.json fixed versions = %q/%q, want 0.2.3.0", info.Fixed.FileVersion, info.Fixed.ProductVersion)
+		if info.Fixed.FileVersion != "0.2.4.0" || info.Fixed.ProductVersion != "0.2.4.0" {
+			t.Fatalf("info.json fixed versions = %q/%q, want 0.2.4.0", info.Fixed.FileVersion, info.Fixed.ProductVersion)
 		}
 		for _, lang := range []string{"0804", "0409"} {
-			if info.Info[lang]["ProductVersion"] != "0.2.3" || info.Info[lang]["FileVersion"] != "0.2.3" {
-				t.Fatalf("info.json %s versions = %q/%q, want 0.2.3", lang, info.Info[lang]["ProductVersion"], info.Info[lang]["FileVersion"])
+			if info.Info[lang]["ProductVersion"] != "0.2.4" || info.Info[lang]["FileVersion"] != "0.2.4" {
+				t.Fatalf("info.json %s versions = %q/%q, want 0.2.4", lang, info.Info[lang]["ProductVersion"], info.Info[lang]["FileVersion"])
 			}
 		}
 		// 桌面 Go 侧版本字面量（Boot.About.Version / 关于页数据来源）与 wails.json/info.json 同步。
-		if be := read("desktop/backend.go"); !regexp.MustCompile(`appVersion\s*=\s*"0\.2\.3"`).MatchString(be) {
-			t.Fatal("desktop/backend.go appVersion drifted from 0.2.3")
+		if be := read("desktop/backend.go"); !regexp.MustCompile(`appVersion\s*=\s*"0\.2\.4"`).MatchString(be) {
+			t.Fatal("desktop/backend.go appVersion drifted from 0.2.4")
 		}
 		var pkg struct {
 			Version string `json:"version"`
 		}
-		if err := json.Unmarshal([]byte(read("desktop/frontend/package.json")), &pkg); err != nil || pkg.Version != "0.2.3" {
-			t.Fatalf("desktop/frontend/package.json version = %q err=%v, want 0.2.3", pkg.Version, err)
+		if err := json.Unmarshal([]byte(read("desktop/frontend/package.json")), &pkg); err != nil || pkg.Version != "0.2.4" {
+			t.Fatalf("desktop/frontend/package.json version = %q err=%v, want 0.2.4", pkg.Version, err)
 		}
 		var lock struct {
 			Version  string `json:"version"`
@@ -732,28 +733,28 @@ func TestQA10_DeployStaticReview(t *testing.T) {
 		if err := json.Unmarshal([]byte(read("desktop/frontend/package-lock.json")), &lock); err != nil {
 			t.Fatalf("parse desktop/frontend/package-lock.json: %v", err)
 		}
-		if lock.Version != "0.2.3" || lock.Packages[""].Version != "0.2.3" {
-			t.Fatalf("desktop/frontend/package-lock.json versions = %q/%q, want 0.2.3/0.2.3", lock.Version, lock.Packages[""].Version)
+		if lock.Version != "0.2.4" || lock.Packages[""].Version != "0.2.4" {
+			t.Fatalf("desktop/frontend/package-lock.json versions = %q/%q, want 0.2.4/0.2.4", lock.Version, lock.Packages[""].Version)
 		}
-		// 服务端 / CLI / 协议版本：协议仍为 gamelink/2（v0.2.3 为多所有者 UDP 重连恢复与测试稳定性补丁，协议/GLFILE2/DPAPI 均不变）；
-		// server 默认版本 0.2.3（ldflags 可覆盖）；client/CLI 2.0.3；Dockerfile 与 CI 构建参数同步。
+		// 服务端 / CLI / 协议版本：协议仍为 gamelink/2（v0.2.4 为测试夹具端口分配器可靠性补丁 LN-R023-01，产品运行逻辑/协议/GLFILE2/DPAPI 均不变）；
+		// server 默认版本 0.2.4（ldflags 可覆盖）；client/CLI 2.0.4；Dockerfile 与 CI 构建参数同步。
 		if protocol.ProtocolVersion != 2 || protocol.ALPN != "gamelink/2" || protocol.DatagramVersion != 2 {
 			t.Fatalf("protocol constants drifted: version=%d alpn=%q datagram=%d", protocol.ProtocolVersion, protocol.ALPN, protocol.DatagramVersion)
 		}
-		if client.ClientVersion != "2.0.3" {
-			t.Fatalf("client.ClientVersion = %q, want 2.0.3", client.ClientVersion)
+		if client.ClientVersion != "2.0.4" {
+			t.Fatalf("client.ClientVersion = %q, want 2.0.4", client.ClientVersion)
 		}
-		if srvMain := read("cmd/gamelink-server/main.go"); !strings.Contains(srvMain, `const defaultVersion = "0.2.3"`) {
-			t.Fatal("cmd/gamelink-server/main.go defaultVersion drifted from 0.2.3")
+		if srvMain := read("cmd/gamelink-server/main.go"); !strings.Contains(srvMain, `const defaultVersion = "0.2.4"`) {
+			t.Fatal("cmd/gamelink-server/main.go defaultVersion drifted from 0.2.4")
 		}
-		if df := read("deploy/Dockerfile"); !strings.Contains(df, "ARG VERSION=0.2.3") {
-			t.Fatal("deploy/Dockerfile ARG VERSION drifted from 0.2.3")
+		if df := read("deploy/Dockerfile"); !strings.Contains(df, "ARG VERSION=0.2.4") {
+			t.Fatal("deploy/Dockerfile ARG VERSION drifted from 0.2.4")
 		}
-		if ci := read(".github/workflows/ci.yml"); !strings.Contains(ci, "--build-arg VERSION=0.2.3") {
-			t.Fatal(".github/workflows/ci.yml docker build-arg VERSION drifted from 0.2.3")
+		if ci := read(".github/workflows/ci.yml"); !strings.Contains(ci, "--build-arg VERSION=0.2.4") {
+			t.Fatal(".github/workflows/ci.yml docker build-arg VERSION drifted from 0.2.4")
 		}
-		if cliMain := read("cmd/gamelink-client/main.go"); !strings.Contains(cliMain, "client.ClientVersion") || !strings.Contains(cliMain, "gamelink/%d") || !strings.Contains(cliMain, "Game Link（鸽链）v0.2.3 客户端核心命令行（gamelink/2）") {
-			t.Fatalf("%s", "cmd/gamelink-client/main.go version/help output no longer reports client.ClientVersion with gamelink/%d and the v0.2.3 usage banner")
+		if cliMain := read("cmd/gamelink-client/main.go"); !strings.Contains(cliMain, "client.ClientVersion") || !strings.Contains(cliMain, "gamelink/%d") || !strings.Contains(cliMain, "Game Link（鸽链）v0.2.4 客户端核心命令行（gamelink/2）") {
+			t.Fatalf("%s", "cmd/gamelink-client/main.go version/help output no longer reports client.ClientVersion with gamelink/%d and the v0.2.4 usage banner")
 		}
 	})
 

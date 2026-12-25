@@ -117,15 +117,16 @@ func relaxRates(cfg *config.ServerConfig) {
 	cfg.RateLimits = rl
 }
 
+// reserveUDPAddr 为进程内服务端选取一个 127.0.0.1 上的 UDP 监听地址（127.0.0.1:<port>）。
+// 端口经 qaTestPorts（见 qa_port_allocator_test.go）按测试作用域分配并登记：探测套接字立即关闭，
+// 同一测试后续的 freeTCPPort/freeUDPPort/freeUDPPortNotIn 不会再返回这个监听端口号。
 func reserveUDPAddr(t *testing.T) string {
 	t.Helper()
-	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	p, err := qaTestPorts.alloc(t, qaPortUDP, nil, "reserveUDPAddr(relay listen)")
 	if err != nil {
 		t.Fatalf("reserve udp address: %v", err)
 	}
-	addr := pc.LocalAddr().String()
-	_ = pc.Close()
-	return addr
+	return net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", p))
 }
 
 func newQAEnv(t *testing.T, mutate func(*config.ServerConfig)) *qaEnv {
@@ -683,6 +684,65 @@ func qaWaitTunnelOnline(t *testing.T, m *client.Manager, nid, sid string, timeou
 	return qaWaitTunnel(t, m, nid, sid, timeout, "online", func(tt protocol.Tunnel) bool { return tt.Online })
 }
 
+// qaWaitTunnelsReady 是 UDP/重启回显前的数据面就绪屏障（v0.2.4 与 client 包 waitTunnelsReady 同步点对齐）：
+// 等待 m 的公开快照同时满足：在线/已连接/有快照、当前无回环监听失败（ListenErrors 为空），且 sids 指定的
+// 全部隧道都存在、Enabled 且 Online。只等某一条（或仅 TCP）隧道 online 不足以证明请求者所需的所有隧道
+// （尤其同一所有者的 UDP 隧道）都已进入快照并完成 relay.syncNetwork 的监听对账；监听绑定失败只体现在
+// ListenErrors 并由 sweepLoop 周期重试。本函数不改变任何回显超时（udpEchoVia 仍为 8s/350ms/60ms），
+// 超时 t.Fatalf 并输出完整公开状态诊断（不固定 sleep，10ms 仅为采样间隔）。
+func qaWaitTunnelsReady(t *testing.T, m *client.Manager, nid string, timeout time.Duration, what string, sids ...string) client.NetworkStatus {
+	t.Helper()
+	var last client.NetworkStatus
+	sawStatus := false
+	deadline := time.Now().Add(timeout)
+	for {
+		if st, ok := m.Status(nid); ok {
+			last, sawStatus = st, true
+			if st.State == client.StateOnline && st.Connected && st.HasSnapshot && len(st.ListenErrors) == 0 {
+				allReady := len(sids) > 0
+				for _, sid := range sids {
+					if tt, ok := qaTunnel(st, sid); !ok || !tt.Enabled || !tt.Online {
+						allReady = false
+					}
+				}
+				if allReady {
+					return st
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			if !sawStatus {
+				t.Fatalf("timed out waiting for %s: network %s has no public status", what, qaShort(nid))
+			}
+			t.Fatalf("timed out waiting for %s: %s", what, qaTunnelStatusText(last, sids))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// qaTunnelStatusText 生成只读公开状态诊断（不改变任何判断）。
+func qaTunnelStatusText(st client.NetworkStatus, sids []string) string {
+	flags := make([]string, 0, len(sids))
+	for _, sid := range sids {
+		tt, ok := qaTunnel(st, sid)
+		flags = append(flags, fmt.Sprintf("[%s found=%v name=%q enabled=%v online=%v lock=%v quotaDisabled=%v retained=%v]",
+			qaShort(sid), ok, tt.Name, tt.Enabled, tt.Online, tt.Lock != nil, tt.QuotaDisabled, tt.GuestRetained))
+	}
+	return fmt.Sprintf("state=%s connected=%v hasSnapshot=%v hostOnline=%v rev=%d listen_errors=%v relay_errors=%v tunnels=%v",
+		st.State, st.Connected, st.HasSnapshot, st.HostOnline, st.Revision, st.ListenErrors, st.RelayErrors, flags)
+}
+
+// qaTunnelDiag 返回供 udpEchoVia 等超时失败时追加诊断的闭包（只在最终失败路径采样，成功路径零开销）。
+func qaTunnelDiag(m *client.Manager, nid string, sids ...string) func() string {
+	return func() string {
+		st, ok := m.Status(nid)
+		if !ok {
+			return fmt.Sprintf("network %s has no public status", qaShort(nid))
+		}
+		return qaTunnelStatusText(st, sids)
+	}
+}
+
 func qaWaitTunnelGone(t *testing.T, m *client.Manager, nid, sid string, timeout time.Duration) {
 	t.Helper()
 	qaWaitFor(t, timeout, "tunnel "+qaShort(sid)+" removed from snapshot", func() bool {
@@ -1042,8 +1102,8 @@ func callErrAPI(t *testing.T, c *rawClient, typ protocol.MessageType, req any, w
 
 func (c *rawClient) hello() protocol.ServerHelloData {
 	c.t.Helper()
-	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.3：2.0.3；协议仍 gamelink/2）。
-	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.3", Platform: "test"})
+	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.4：2.0.4；协议仍 gamelink/2）。
+	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.4", Platform: "test"})
 	if sh.Protocol != protocol.ProtocolVersion {
 		c.t.Fatalf("SERVER_HELLO.protocol = %d, want %d", sh.Protocol, protocol.ProtocolVersion)
 	}
@@ -1444,46 +1504,39 @@ func startQAUDPEcho(t *testing.T, prefix string) *qaUDPEcho {
 	return e
 }
 
-// freeTCPPort 返回当前空闲的 127.0.0.1 TCP 端口（存在极小竞争窗口）。
+// freeTCPPort 返回一个当前空闲的 127.0.0.1 TCP 端口（取自非临时夹具范围 20000–29999，LN-R023-02），
+// 并保证它与同一测试作用域内此前由夹具分配（freeTCPPort/freeUDPPort/freeUDPPortNotIn/reserveUDPAddr）
+// 过的任何端口都不相同。端口不长期占位：探测套接字关闭后才返回；重复与重试语义由 qaTestPorts 统一保证，
+// 因此形如 `a, b, c := freeTCPPort(t), freeTCPPort(t), freeTCPPort(t)` 的连续调用也不会重名。
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	p, err := qaTestPorts.alloc(t, qaPortTCP, nil, "freeTCPPort")
 	if err != nil {
 		t.Fatalf("free tcp port: %v", err)
 	}
-	p := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
 	return p
 }
 
+// freeUDPPort 返回一个当前空闲的 127.0.0.1 UDP 端口，与同一测试作用域内此前分配过的全部端口
+// （TCP 与 UDP 合并计数）互不相同；语义与 freeTCPPort 一致。
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
-	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	p, err := qaTestPorts.alloc(t, qaPortUDP, nil, "freeUDPPort")
 	if err != nil {
 		t.Fatalf("free udp port: %v", err)
 	}
-	p := pc.LocalAddr().(*net.UDPAddr).Port
-	_ = pc.Close()
 	return p
 }
 
-// freeUDPPortNotIn 返回一个不与 used 中任何端口冲突的空闲 UDP 端口。
+// freeUDPPortNotIn 返回一个当前空闲的 127.0.0.1 UDP 端口：它既不在 used 中，也不与同一测试作用域
+// 内此前分配过的任何端口重复。used 中的合法端口同时登记为已占用，后续分配不会再返回它们。
 func freeUDPPortNotIn(t *testing.T, used ...int) int {
 	t.Helper()
-	for i := 0; i < 100; i++ {
-		p := freeUDPPort(t)
-		ok := true
-		for _, u := range used {
-			if p == u {
-				ok = false
-			}
-		}
-		if ok {
-			return p
-		}
+	p, err := qaTestPorts.alloc(t, qaPortUDP, used, "freeUDPPortNotIn")
+	if err != nil {
+		t.Fatalf("could not allocate a distinct free UDP port: %v", err)
 	}
-	t.Fatal("could not allocate a distinct free UDP port")
-	return 0
+	return p
 }
 
 // tcpRoundTrip 在已建立连接上写入 payload 并读回等长字节（写/读并发，支持大载荷）。
@@ -1582,7 +1635,9 @@ func tcpExpectNoListener(t *testing.T, addr string, wait time.Duration) {
 }
 
 // udpEchoVia 通过 addr 发送 UDP 载荷并等待期望回复（带重试：等待回环监听/UDP flow 建立）。
-func udpEchoVia(t *testing.T, addr string, payload []byte, wantReply []byte) {
+// 超时预算保持 8s、每轮读超时 350ms、间隔 60ms 不变；可选 diag 仅在最终超时失败时采样并追加到错误信息，
+// 用于区分“快照/监听未就绪”与“传输丢包”，不影响成功路径与通过条件。
+func udpEchoVia(t *testing.T, addr string, payload []byte, wantReply []byte, diag ...func() string) {
 	t.Helper()
 	raddr, err := net.ResolveUDPAddr("udp4", addr)
 	if err != nil {
@@ -1594,8 +1649,10 @@ func udpEchoVia(t *testing.T, addr string, payload []byte, wantReply []byte) {
 	}
 	defer conn.Close()
 	buf := make([]byte, 65535)
+	attempts := 0
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
+		attempts++
 		if _, werr := conn.Write(payload); werr != nil {
 			t.Fatalf("udp echo via %s write: %v", addr, werr)
 		}
@@ -1609,7 +1666,13 @@ func udpEchoVia(t *testing.T, addr string, payload []byte, wantReply []byte) {
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
-	t.Fatalf("udp echo via %s timed out (payload %d bytes)", addr, len(payload))
+	msg := fmt.Sprintf("udp echo via %s timed out (payload %d bytes, attempts=%d)", addr, len(payload), attempts)
+	for _, d := range diag {
+		if d != nil {
+			msg += "; diagnostics: " + d()
+		}
+	}
+	t.Fatalf("%s", msg)
 }
 
 // udpExpectNoReply 断言 addr 不返回任何 UDP 回复（无可用路由/所有者离线/隧道不可路由）。

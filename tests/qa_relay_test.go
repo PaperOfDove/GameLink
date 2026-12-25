@@ -214,20 +214,29 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	player, _ := c.joinAs(t, "PlayerUDPPC", newQAFP("qa/dev", "player-udp"), protocol.RolePlayer)
 	playerSID := mustCreateTunnel(t, player.mgr, c.nid, client.TunnelInput{Name: "player-udp", Protocol: "udp", LocalPort: playerEcho.port, ExternalPort: extP})
 	guest, _ := c.joinAs(t, "GuestUDPPC", newQAFP("qa/dev", "guest-udp"), protocol.RoleGuest)
-	for _, sid := range []string{hostSID, adminSID, playerSID} {
-		qaWaitTunnelOnline(t, guest.mgr, c.nid, sid, 8*time.Second)
-	}
+	// 数据面同步屏障（v0.2.4）：每位请求者在自己的公开快照中同时看到全部 3 条 UDP 隧道 Enabled&&Online 且无
+	// ListenErrors 后再发回显（快照状态可见可能先于 relay.syncNetwork 的监听对账完成；只等某一条隧道 online
+	// 不足以保证请求者自己的回环监听已就绪）。回显超时预算仍为 8s/350ms/60ms，未放宽。
+	udpAll := []string{hostSID, adminSID, playerSID}
+	diagGuestUDP := qaTunnelDiag(guest.mgr, c.nid, udpAll...)
+	diagAdminUDP := qaTunnelDiag(admin.mgr, c.nid, udpAll...)
+	diagPlayerUDP := qaTunnelDiag(player.mgr, c.nid, udpAll...)
+	diagHostUDP := qaTunnelDiag(c.host.mgr, c.nid, udpAll...)
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 8*time.Second, "guest snapshot sees all 3 UDP tunnels online/no ListenErrors before baseline echoes", udpAll...)
+	qaWaitTunnelsReady(t, admin.mgr, c.nid, 8*time.Second, "admin snapshot sees all 3 UDP tunnels online/no ListenErrors before baseline echoes", udpAll...)
+	qaWaitTunnelsReady(t, player.mgr, c.nid, 8*time.Second, "player snapshot sees all 3 UDP tunnels online/no ListenErrors before baseline echoes", udpAll...)
+	qaWaitTunnelsReady(t, c.host.mgr, c.nid, 8*time.Second, "host snapshot sees all 3 UDP tunnels online/no ListenErrors before baseline echoes", udpAll...)
 
 	// 访客访问三位所有者的 UDP 隧道；其它成员/房主作为请求者。
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extH), []byte("g→h"), []byte("HOSTUDP:g→h"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("g→a"), []byte("ADMINUDP:g→a"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extP), []byte("g→p"), []byte("PLAYERUDP:g→p"))
-	udpEchoVia(t, loopbackAddr(t, admin.mgr, c.nid, extH), []byte("a→h"), []byte("HOSTUDP:a→h"))
-	udpEchoVia(t, loopbackAddr(t, admin.mgr, c.nid, extP), []byte("a→p"), []byte("PLAYERUDP:a→p"))
-	udpEchoVia(t, loopbackAddr(t, player.mgr, c.nid, extH), []byte("p→h"), []byte("HOSTUDP:p→h"))
-	udpEchoVia(t, loopbackAddr(t, player.mgr, c.nid, extA), []byte("p→a"), []byte("ADMINUDP:p→a"))
-	udpEchoVia(t, loopbackAddr(t, c.host.mgr, c.nid, extA), []byte("h→a"), []byte("ADMINUDP:h→a"))
-	udpEchoVia(t, loopbackAddr(t, c.host.mgr, c.nid, extP), []byte("h→p"), []byte("PLAYERUDP:h→p"))
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extH), []byte("g→h"), []byte("HOSTUDP:g→h"), diagGuestUDP)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("g→a"), []byte("ADMINUDP:g→a"), diagGuestUDP)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extP), []byte("g→p"), []byte("PLAYERUDP:g→p"), diagGuestUDP)
+	udpEchoVia(t, loopbackAddr(t, admin.mgr, c.nid, extH), []byte("a→h"), []byte("HOSTUDP:a→h"), diagAdminUDP)
+	udpEchoVia(t, loopbackAddr(t, admin.mgr, c.nid, extP), []byte("a→p"), []byte("PLAYERUDP:a→p"), diagAdminUDP)
+	udpEchoVia(t, loopbackAddr(t, player.mgr, c.nid, extH), []byte("p→h"), []byte("HOSTUDP:p→h"), diagPlayerUDP)
+	udpEchoVia(t, loopbackAddr(t, player.mgr, c.nid, extA), []byte("p→a"), []byte("ADMINUDP:p→a"), diagPlayerUDP)
+	udpEchoVia(t, loopbackAddr(t, c.host.mgr, c.nid, extA), []byte("h→a"), []byte("ADMINUDP:h→a"), diagHostUDP)
+	udpEchoVia(t, loopbackAddr(t, c.host.mgr, c.nid, extP), []byte("h→p"), []byte("PLAYERUDP:h→p"), diagHostUDP)
 
 	// 同一 UDP flow（同一本地套接字）连续多条消息、两个并发 flow。
 	raddr, err := net.ResolveUDPAddr("udp4", loopbackAddr(t, guest.mgr, c.nid, extA))
@@ -285,11 +294,11 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	for _, n := range []int{3000, 5000} {
 		payload := qaPattern(n, byte(n%200+3))
 		want := append([]byte("PLAYERUDP:"), payload...)
-		udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extP), payload, want)
+		udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extP), payload, want, diagGuestUDP)
 	}
 	// 同时经房主隧道的大载荷（另一所有者连接），校验隔离。
 	big := qaPattern(4000, 77)
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extH), big, append([]byte("HOSTUDP:"), big...))
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extH), big, append([]byte("HOSTUDP:"), big...), diagGuestUDP)
 
 	// 所有者停用 UDP 隧道：请求者侧映射撤销、无回复、本机回显后端不再被触达；启用后恢复。
 	adminEchoHits := adminEcho.hits.Load()
@@ -306,8 +315,8 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	if _, err := admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, true); err != nil {
 		t.Fatalf("admin re-enable udp tunnel: %v", err)
 	}
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, adminSID, 6*time.Second)
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("udp-back"), []byte("ADMINUDP:udp-back"))
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 6*time.Second, "guest snapshot sees admin UDP tunnel online/no ListenErrors after re-enable", adminSID)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("udp-back"), []byte("ADMINUDP:udp-back"), diagGuestUDP)
 
 	// 所有者离线（真实退出）：管理员/房主 UDP 隧道不可用；玩家隧道仍可用；重启恢复。
 	admin.close()
@@ -318,8 +327,9 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	if adminEcho.hits.Load() != hitsBefore {
 		t.Fatal("offline admin's UDP tunnel still delivered datagrams")
 	}
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extP), []byte("player-while-admin-off"), []byte("PLAYERUDP:player-while-admin-off"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extH), []byte("host-while-admin-off"), []byte("HOSTUDP:host-while-admin-off"))
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 6*time.Second, "guest snapshot sees host/player UDP tunnels online/no ListenErrors while admin offline", hostSID, playerSID)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extP), []byte("player-while-admin-off"), []byte("PLAYERUDP:player-while-admin-off"), diagGuestUDP)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extH), []byte("host-while-admin-off"), []byte("HOSTUDP:host-while-admin-off"), diagGuestUDP)
 	admin.reopen("")
 	if err := admin.mgr.StartNetwork(c.nid); err != nil {
 		t.Fatalf("admin StartNetwork after reopen: %v", err)
@@ -327,8 +337,8 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	qaWaitStatus(t, admin.mgr, c.nid, 10*time.Second, "admin online after reopen (udp)", func(s client.NetworkStatus) bool {
 		return s.State == client.StateOnline && s.Connected && s.MyRole == protocol.RoleAdmin
 	})
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, adminSID, 8*time.Second)
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("udp-after-admin-back"), []byte("ADMINUDP:udp-after-admin-back"))
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 8*time.Second, "guest snapshot sees admin UDP tunnel online/no ListenErrors after admin reopen", adminSID)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extA), []byte("udp-after-admin-back"), []byte("ADMINUDP:udp-after-admin-back"), diagGuestUDP)
 
 	// 跨网络隔离：第二个网络（同一服务端/同一房主客户端）的 UDP 隧道对第一网络的访客不可见/不可达。
 	net2 := c.host.createNetwork("QA UDP 第二网络")
@@ -336,12 +346,13 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	echo2 := startQAUDPEcho(t, "NET2UDP:")
 	ext2 := freeUDPPortNotIn(t, extH, extA, extP)
 	mustCreateTunnel(t, c.host.mgr, nid2, client.TunnelInput{Name: "host2-udp", Protocol: "udp", LocalPort: echo2.port, ExternalPort: ext2})
-	qaWaitTunnelOnline(t, c.host.mgr, nid2, hostSIDFor(t, c.host.mgr, nid2), 6*time.Second)
+	host2SID := hostSIDFor(t, c.host.mgr, nid2)
+	qaWaitTunnelOnline(t, c.host.mgr, nid2, host2SID, 6*time.Second)
 	gst := qaStatus(t, guest.mgr, c.nid)
 	if len(gst.Snapshot.Tunnels) != 3 {
 		t.Fatalf("guest net1 snapshot has %d tunnels, want 3 (net2 tunnels must not leak)", len(gst.Snapshot.Tunnels))
 	}
-	if _, has := qaTunnel(gst, hostSIDFor(t, c.host.mgr, nid2)); has {
+	if _, has := qaTunnel(gst, host2SID); has {
 		t.Fatal("net2 tunnel leaked into net1 member snapshot")
 	}
 	hits2 := echo2.hits.Load()
@@ -355,8 +366,8 @@ func TestQA05_MultiOwnerUDP(t *testing.T) {
 	if st2u.MyRole != protocol.RoleGuest || st2u.NetworkID != nid2 {
 		t.Fatalf("guest join net2 wrong: %+v", st2u)
 	}
-	qaWaitTunnelOnline(t, guest.mgr, nid2, hostSIDFor(t, c.host.mgr, nid2), 6*time.Second)
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, nid2, ext2), []byte("net2-own"), []byte("NET2UDP:net2-own"))
+	qaWaitTunnelsReady(t, guest.mgr, nid2, 6*time.Second, "guest snapshot sees net2 UDP tunnel online/no ListenErrors before echo", host2SID)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, nid2, ext2), []byte("net2-own"), []byte("NET2UDP:net2-own"), qaTunnelDiag(guest.mgr, nid2, host2SID))
 }
 
 func itoaInt(n int) string {

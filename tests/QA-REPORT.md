@@ -1,4 +1,10 @@
-# Game Link（鸽链）v0.2.3（`gamelink/2`）独立 QA 复验报告（含 v0.2.2、v0.2.1、v0.2.0 历史原文）
+# Game Link（鸽链）v0.2.4（`gamelink/2`）独立 QA 复验报告（含 v0.2.3、v0.2.2、v0.2.1、v0.2.0 历史原文）
+
+> **v0.2.4 阅读指引**：本文件 §0–§11 是 v0.2.3 QA 报告的**历史原文**（未改动的完整归档见 `tests/QA-REPORT-v0.2.3.md`，184,423 字节，SHA-256 `71B8995F6F34C94A654647CD6A82A93B0B95B8BED6C25612906F012C81316980`，与本轮修改前的当前报告逐字节一致）；旧章节中的版本号/哈希/exe 大小/测试计数/缺陷编号均为 **v0.2.3 及更早的历史事实**，不代表 v0.2.4 当前值。**v0.2.4 的独立复验范围、当前版本/产物数值、LN-R023-01 端口分配器修复、LN-R023-02 产品边界与测试侧规避、数据面同步屏障强化、实跑证据、结论与未实跑边界见 §12。**
+>
+> v0.2.4 复验角色：独立测试工程师（`qa`，任务 `t1 / qa-port-allocator-fix` 与 `t5 / qa-verify-024`，t5 attempt `45f90f78-ca97-4460-a8d1-e982a6e01a39`，时间 2026-12-25 19:51 – 21:20 Asia/Shanghai）。v0.2.4 仅修改 `tests/`（测试代码、QA 报告与归档），未修改实现、共享包、服务端、客户端、CLI、桌面端、部署、根文档或发布产物。
+
+> **以下为 v0.2.3 历史指引原文（保留用于追溯 §0–§11 的基线口径）**：
 
 > **v0.2.3 阅读指引**：本文件 §0–§10 是 v0.2.2 QA 报告的**历史原文**（未改动的完整归档见 `tests/QA-REPORT-v0.2.2.md`，143,779 字节，SHA-256 `1AF74788265662D460389739D080A77FA7DA228F5792300F65DEC6A83C371896`，与本轮修改前的当前报告逐字节一致）；旧章节中的版本号/哈希/exe 大小/测试计数/缺陷编号均为 **v0.2.2 及更早的历史事实**，不代表 v0.2.3 当前值。**v0.2.3 的独立复验范围、当前版本/产物数值、实跑证据、结论与未实跑边界见 §11。**
 >
@@ -858,4 +864,143 @@ pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA04_HostTakeoverA
 
 ---
 
-*报告结束。§0–§8 与 `tests/QA-REPORT-v0.2.0.md` 为 t6（qa-v2）v0.2.0 基线产出；§9 为 t4（qa-fix-verify-021）v0.2.1 独立 QA 产出；§10 为 t4（qa-verify-022）v0.2.2 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.2.md`）；§11 与本轮 `tests/` 稳定性审计/版本同步/新增回归为 t4（qa-verify-023）v0.2.3 独立 QA 产出；观察与边界已同步 captain。*
+## 12. v0.2.4 独立 QA 复验：LN-R023-01 端口分配器修复、LN-R023-02 产品边界与测试侧规避、数据面同步屏障强化、版本同步与全量回归（2026-12-25）
+
+### 12.0 结论
+
+**PASS（Windows 本机可执行范围 + 本机 WSL2 Linux 真实内核/真实 `-race` 范围）**。v0.2.4 是**测试可靠性补丁**：协议 `gamelink/2`、客户端/服务端/桌面运行逻辑、公开 API、依赖、配置/状态格式与部署语义均未变，改动限于 `tests/`（QA 报告与测试代码）与版本元数据（t2/t3/t4 已在各自范围完成）。独立 QA 确认：
+
+- **LN-R023-01 修复成立**：`tests/` 引入按顶层测试作用域保证 TCP/UDP 端口互不重复的分配器；`freeTCPPort/freeUDPPort/freeUDPPortNotIn/reserveUDPAddr` 全部经它分配（保留原签名，自动覆盖既有 **28 行调用点 / 40 次语法调用**）；同测试内连续/复合/并发分配与 `freeUDPPortNotIn` 排除均唯一，不长期占位、耗尽明确失败；`PORT_CONFLICT` 断言、测试与轮次一条未删、未放宽、未加固定 sleep。
+- **LN-R023-02（低风险产品边界/已知限制，非 v0.2.4 阻断）被发现并完成测试侧规避**：长压发现外部端口若取自 OS 临时端口范围，Linux 上新建 QUIC wildcard（`0.0.0.0`）UDP socket 可抢占刚释放的外部端口，导致请求者 `127.77.x.y:<external_port>` 回环监听在占用 socket 生命周期内 `bind: address already in use`；经 captain 决策授权方案 A，仅把夹具端口改为**非临时范围 20000–29999**（随机起点顺序探测、逐个真实 bind 验证空闲、仍走去重与 `t.Cleanup`），产品运行时不在本版修改。真实用户若把 `external_port` 选在 OS 临时端口范围也可能遇到同类低概率问题，部署/使用文档应引导避开（见 §12.2、§12.7）。
+- **测试同步缺口已修复并保留/强化断言**：QA04 在服务端重启后仅等三条 TCP 隧道 online 即发 UDP 回显的假设，以及其它 `udpEchoVia` 站点只等单条/仅 TCP 的同类缺口，统一改为等待**所需全部隧道 Enabled&&Online 且无 `ListenErrors`** 的公开快照屏障；UDP 超时预算 **8s/350ms/60ms 未放宽**，失败附 attempts 与四端状态诊断；`udpRoundTripVia` 此前只检查 `err` 而忽略 `ok` 的漏洞已改为 `err != nil || !ok` 严格失败。WSL2 长压 QA04 `-count=500` 连续 3 次全部 PASS（0 FAIL / 0 PORT_CONFLICT / 无 bind 错误 / 无 8s 超时）。
+- **版本/部署断言已同步**：server `0.2.4 (protocol v2)`、client/CLI `2.0.4`、desktop `0.2.4`（PE 固定 `0.2.4.0`）、Dockerfile/CI `ARG VERSION=0.2.4`、CLI 帮助横幅 `v0.2.4`；协议 v2、`GLFILE2`、`GLDPAPI2` 严格断言与真实密钥扫描未放宽。`dist/GameLink.exe` 大小/SHA-256/PE 与 desktop README 实测一致。
+- **外部 v0.2.3 复测结论（历史关闭证据，QA 引用 captain 同步结果，未由本机重跑）**：外部独立 Linux 主机 `-race` **8/8**、**LN-R022-01 closed**、**B4/C-upgrade PASS**；v0.2.4 未改 `client/` 运行时逻辑与 `server/` 产品逻辑，继承该修复与兼容性。**v0.2.4 自身的外部 Linux A5 压力/完整 `-race`/Docker/systemd 实机/公网/Windows 人工未执行**，见 §12.5。
+
+### 12.1 LN-R023-01 根因、最终分配器设计与全量审计
+
+1. **外部复测阻断与根因**：v0.2.3 外部 Linux 复测 `QA04 TestQA04_ClientHostOfflineRestartAndDelete -count=200` 中 1/200 失败：`CreateTunnel(player-tcp): PORT_CONFLICT: 外部端口 TCP/38635 已被网络内隧道 host-tun 占用`。旧 `freeTCPPort/freeUDPPort` 每次 `bind 127.0.0.1:0` 后立即 Close；高频 `-count` 下 Linux 临时端口分配器可把刚释放的同一端口再次发给同测试的后续调用，使 host 与 player 的外部端口重名。服务端按 `(protocol, external_port)` 跨所有者校验并返回 `PORT_CONFLICT` 是**正确产品行为**，缺陷在测试夹具。
+2. **本机 Linux 复现（修复前逻辑）**：在 WSL2 Linux 回放旧 QA04 分配顺序（行 383–387：`freeTCPPort`×3 与 `freeUDPPort`×2 交错）500,000 次：**TCP 外部端口重名 232 次**（首个 iteration 4151：`extHost=45281 extAdmin=38531 extPlayer=38531`），**UDP 重名 14 次**（首个 iteration 80128：`extAdminUDP=36635 extPlayerUDP=36635`）。纯 `127.0.0.1:0` bind-close 微探针 200,000 次：TCP 相邻重复 26 次、滑动三元组含重复 85/199998；UDP 相邻 7 次、三元组 15/199998；Windows 同探针 100,000 次仅整轮回绕后复用（distinct TCP 12,649 / UDP 14,934），故 Windows 原生复现概率极低，以 WSL2 真实 Linux 证据为准。
+3. **最终分配器设计（`tests/qa_port_allocator_test.go`）**：
+   - **作用域**：键为顶层测试名（`t.Name()` 取 `/` 前段）；父测试与全部子测试共享同一集合；每个参与分配的 `*testing.T` 只登记一次 `t.Cleanup`，引用计数归零删除作用域条目；`-count=N` 每次重复独立清理，不跨重复累积/泄漏。
+   - **唯一性**：`used map[int]string` 统一登记 TCP、UDP、`reserveUDPAddr` 与调用方排除项（比各协议各自唯一更强）；命中已用/排除则重试，上限 `qaPortAllocMaxAttempts=1024`，耗尽返回明确错误并由 `free*` `t.Fatalf`，绝不静默返回重复端口；`freeUDPPortNotIn` 的 `used` 合法端口同时登记为已用，后续不再返回。
+   - **端口范围（LN-R023-02 规避）**：真实探针 `qaNonEphemeralProbe` 只在 `[20000, 29999]` 内取候选（低于本机实测 Linux `ip_local_port_range=32768 60999` 与 Windows 动态端口：TCP `1024+13977`、UDP `49152+16384`），以时间/PID 派生的随机起点 + 全进程 TCP/UDP 共享原子计数器顺序轮转；每个候选显式 `bind 127.0.0.1:<port>` 成功并 Close 才返回（已被其它进程或 wildcard socket 占用的候选自动跳过），不保留任何监听/占位套接字，因此不影响真实 relay 在 `127.77.x.y:<port>` 的绑定；`reserveUDPAddr` 同样使用该范围。
+   - **探针注入**：`qaPortAllocator.probe` 可注入；回归用确定性“立即复用恶劣内核”（每次新候选连续返回两次、有限池轮转）与常量探针证明唯一性不依赖 OS 偶然性。
+4. **全量调用点审计（自动覆盖，无遗漏）**：
+
+   | 文件 | 调用行 | 语法调用数 | 备注 |
+   |---|---|---|---|
+   | `qa_locks_quota_test.go` | 19, 148, 201, 218, 267, 388 | 11 | 含 4 连 TCP、3 连 TCP 与循环/子场景多次分配 |
+   | `qa_relay_test.go` | 39, 138, 139, 210, 337, 780 | 10 | 3 连 TCP/UDP、`missingLocal/extMissing`、`freeUDPPortNotIn(t, extH, extA, extP)` |
+   | `qa_profile_tray_test.go` | 113, 116, 520, 538, 604 | 7 | 同测试跨阶段多次 TCP |
+   | `qa_persistence_test.go` | 383–387, 673 | 6 | **LN-R023-01 触发站点**（3 TCP + 2 UDP 交错） |
+   | `qa_permissions_test.go` | 430, 446, 509 | 3 | 行 446 闭包在测试内被调用 3 次 |
+   | `qa_v023_udp_recovery_test.go` | 103 | 2 | UDP+TCP 复合表达式 |
+   | `qa_repo_review_test.go` | 353 | 1 | 单端口 |
+   | **合计** | **28 行** | **40 次** | 全部因保留签名自动经 `qaTestPorts.alloc`；另 `reserveUDPAddr`（`qa_harness_test.go:169` 调用点）由手写 bind-close 迁入分配器 |
+
+   其它端口模式审计：`startQATCPEcho/startQAUDPEcho` 在 `127.0.0.1:0` 绑定并持有至 `t.Cleanup`，同协议不会被 OS 重发（未改）；`qa_relay_test.go:756` 的 `127.0.0.2:0` 金丝雀监听是故意的非本机回环目标验证（未改）；`rawCreateTunnel` 字面量端口只在原始协议测试使用、同一网络内静态互异，不同协议同号是 `qa_general_test.go:396-402` 明确验证的产品语义（未改）；`DialUDP`/`udpRoundTripVia` 的临时源端口非夹具分配。**未改动任何 `PORT_CONFLICT` 断言**（`qa_general_test.go:397` 原样；`qa_persistence_test.go:389-395` 的 `mustCreateTunnel` 原样），未删除/跳过测试、未减少轮次、未新增任何固定 sleep（新增等待均为带超时公开状态谓词，10ms 采样）。
+5. **新增回归 `TestPortAllocator*`（7 个顶层、9 个子测试）**：`RealSockets`（同测试 512 TCP + 512 UDP + 复合表达式 + `freeUDPPortNotIn` 共 1028 个端口唯一且逐个真实重绑，断言全部位于 20000–29999）；`ProbeSkipsBusyCandidates`（3/4 候选被 `127.0.0.1` 监听占用时只返回空闲者、全占则报错；Linux 上进一步验证 wildcard `0.0.0.0` 被占用候选被跳过，Windows 实测允许 wildcard 与特定地址共存时明确 `t.Log` 跳过该子断言）；`SimulatedRecyclingKernel`（旧策略对照必重复；新分配器 64 端口池全唯一、耗尽报 `after 1024 attempts` 且不再返回重复端口；探针错误/不支持协议原样上抛）；`ExclusionAndCleanup`（排除项跳过且被记住；常量复用探针第二次失败；子测试清理后 `liveScopeCount=0`）；`SubtestScopeShared`（父/子/兄弟共享，子清理不丢集合，`users=1/used=4`）；`Concurrent`（32 goroutine×8 全唯一且可重绑）；`ReserveRelayListen`（`reserveUDPAddr` 同测试不重复、真实服务端可启动、`free*` 不返回监听/预留端口、全部在非临时范围）。
+
+### 12.2 LN-R023-02：长压发现、根因、范围决策与数据面同步强化
+
+1. **最初观察（旧分配器）**：t1 在 WSL2 长压 QA04 `-count=500` 偶发 `qa_persistence_test.go:509/510 udp echo via ... timed out`（8s 预算耗尽，`PORT_CONFLICT=0`）；pristine v0.2.3 基线同命令 2 次中 1 次同型失败（`baseline_seq500_b`，line510 payload31），说明属 v0.2.3 既有现象，非端口唯一性修复引入。
+2. **按 captain 指示先处理测试同步缺口**：
+   - `qa_harness_test.go` 新增 `qaWaitTunnelsReady`（公开快照：在线/已连接/有快照、`len(ListenErrors)==0`、指定隧道全部 `Enabled&&Online`；超时输出 `qaTunnelStatusText` 完整诊断）、`qaTunnelDiag`；`udpEchoVia` 保持 8s/350ms/60ms，仅新增尝试次数计数与可选失败诊断。
+   - `qa_persistence_test.go` QA04：基线、房主离线、服务端重启后均等待所需全部隧道（重启后为**四端各自快照的全部 5 条隧道**，含 `admin-udp/player-udp`）就绪后再回显；`admin StopNetwork→StartNetwork` 后同时等待 admin 自身与 guest 快照中 admin TCP+UDP 两项 online 且无 `ListenErrors`；所有正向往返 UDP 回显失败时附四端状态诊断。
+   - `qa_persistence_test.go` 行 537 原 `if _, _, err := udpRoundTripVia(...); err != nil` 只看 `err`（该函数超时返回 `ok=false, err=nil`，会静默放过绑定失败/超时）；改为 **`err != nil || !ok` 才 fatal** 并附诊断（严格强化，保留 8s/350ms/60ms）。
+   - `qa_relay_test.go` `TestQA05_MultiOwnerUDP`：基线为 guest/admin/player/host 四位请求者分别等待其快照中全部 3 条 UDP 隧道 online 且无 `ListenErrors`；`admin` 重新启用/离线期间/重开、第二网络加入后等站点均改为 `qaWaitTunnelsReady` 要求全部相关隧道（不再单条/TCP-only）并附请求者诊断。`qa_v023_udp_recovery_test.go` 既有 `qaV023TunnelsReady`（全部 BobUDP+BobTCP、无 `ListenErrors`）审计确认已满足同类同步要求，未放宽。
+3. **新屏障捕获真实 bind 失败（`syncfix_a`，旧临时范围分配器，WSL2 单进程 `-count=500`）**：失败于 `qa_persistence_test.go:549`：`timed out waiting for guest snapshot sees admin TCP+UDP tunnels online/no ListenErrors after admin StartNetwork: state=online connected=true hasSnapshot=true hostOnline=true rev=19 listen_errors=[{udp 54055 127.77.54.1:54055 listen udp4 127.77.54.1:54055: bind: address already in use}] relay_errors=[] tunnels=[admin-tcp enabled=true online=true, admin-udp enabled=true online=true]`；重试持续 >10s（sweepLoop 每 80ms 重试仍失败）。同一批 `syncfix_b/syncfix_c` 分别 PASS（126.297s / 127.074s）；原 509/510 在 3 次中均未失败（a 已通过它们后才在 549 失败）。
+4. **根因（高置信，已用内核探针证实）**：`54055` 是旧分配器从 OS 临时范围取的外部端口 `extAdminUDP`。admin `StopNetwork` 后 guest `syncNetwork` 关闭并删除 `127.77.54.1:54055` 的 UDP listener，端口释放；admin `StartNetwork` 新建 QUIC 客户端连接，其 UDP socket 由内核自动绑定 wildcard `0.0.0.0:<临时端口>`，可能选中刚释放的 `54055`；admin 恢复 online 后 guest 重新绑定 `127.77.54.1:54055`，在 Linux 上与持有 `0.0.0.0:54055` 的 QUIC socket 冲突直到该 socket 关闭（整个 admin 会话），故永久/长时间失败。WSL2 探针：`127.0.0.1:P` 与 `127.77.54.1:P` 可同时绑定；`0.0.0.0:P` 被占用时 `bind 127.0.0.1:P` / `127.77.54.1:P` 均 `address already in use`；`net.DialUDP(nil,...)` 本地为 `127.0.0.1:<临时>`，而 QUIC 监听 socket 为 wildcard。Windows 探针：TCP/UDP 的 `0.0.0.0:P` 与 `127.0.0.1:P`/`127.77.54.1:P` 可同时绑定（Windows 不强制该 wildcard 互斥），**故该 bind 失败在 Windows 未复现、主要风险在 Linux**；Windows TCP/UDP 临时范围实测亦不含 20000–29999。
+5. **决策与最终验证**：QA 立即上报 captain；captain 判定 **LN-R023-02 为低风险产品边界/已知限制、非 v0.2.4 阻断**，授权方案 A（仅 tests 分配器改为非临时范围，保持产品运行逻辑不变，不在本版做运行时避让）。实施后 WSL2 最终副本（无 `.git`，270 文件，当前 0.2.4 产品 + 最终 tests）qa04 单进程顺序 3×`-count=500`：**131.481s / 136.753s / 133.169s 全 PASS，0 FAIL、0 PORT_CONFLICT、0 bind 错误、0 8s 超时**；全量 `-count=2 -shuffle=on`、全量 `-race`、定向 `-race -count=10` 全 PASS（§12.4）。Windows 最终 `-count=300/500` 全 PASS。**结论：LN-R023-01 夹具端口重名已消除；LN-R023-02 的测试侧 bind 失败已消除；产品侧已知限制仅记录与文档引导，不外推为运行时已修复。**
+6. **产品侧建议（docs-v024/使用文档）**：`external_port` 避开 OS 临时端口范围（Linux 默认 32768–60999、Windows 默认 49152–65535；建议使用 8443/443 等固定低位端口或 20000–29999 等非临时范围）；如遇所有者重连后某 UDP/TCP 隧道映射持续 unavailable，可重启请求者客户端释放冲突 socket 或更换 `external_port`。未来版本可评估运行时避让（如监听冲突重试/端口选择策略），不属 v0.2.4 范围。
+
+### 12.3 版本/部署断言同步与运行时核对
+
+- `tests/qa_repo_review_test.go`：QA10 子测试 `version_metadata_v023 → version_metadata_v024`：`desktop/wails.json productVersion=0.2.4`；`desktop/build/windows/info.json` 固定 `0.2.4.0`、0804/0409 `FileVersion/ProductVersion=0.2.4`；`desktop/backend.go appVersion="0.2.4"`；`desktop/frontend/package.json=0.2.4`；`package-lock.json` 顶层与根包 `0.2.4/0.2.4`；`client.ClientVersion="2.0.4"`；`cmd/gamelink-server/main.go defaultVersion="0.2.4"`；`cmd/gamelink-client/main.go` 版本/帮助横幅 `Game Link（鸽链）v0.2.4 客户端核心命令行（gamelink/2）`；`deploy/Dockerfile` `ARG VERSION=0.2.4`（含 `mustContain` 列表）；CI `--build-arg VERSION=0.2.4`。协议常量仍断言 `ProtocolVersion=2/ALPN gamelink/2/DatagramVersion=2`。
+- `qaScannerSelfFiles` 新增 `tests/QA-REPORT-v0.2.3.md`（历史归档不参与文本扫描）；`allowedSpecialIPs` 新增 `0.2.4.0` 并保留 `0.1.0.0–0.2.3.0/2.0.0.0/6.0.0.0/1.2.3.4` 历史版本/占位符（仅版本号，不放宽真实公网 IPv4、本机路径、真实格式密钥/邀请码检查）。
+- `tests/qa_general_test.go` `ClientVersion=2.0.4`；`tests/qa_harness_test.go` raw HELLO 自报 `ClientVersion="2.0.4"` 与注释；`tests/qa_ln002_invite_sync_test.go` 真实 CLI 文本/JSON 期望 `gamelink-client 2.0.4 (gamelink/2, ALPN gamelink/2)`、`version=2.0.4/alpn=gamelink/2/protocol=2` 及注释/日志；`tests/doc.go` 升 v0.2.4 测试地图、归档与 QA10 说明。`GLFILE2`/`GLDPAPI2` 静态同步与 Windows DPAPI 严格运行时断言未改。
+- **运行时实测**（临时构建 `.tools/tmp/qa-024-bin/gamelink-server.exe`、`gamelink-client.exe`，只运行 version/help/`--json version`，不触碰真实用户数据目录，临时二进制不进入版本库）：`gamelink-server version` → `gamelink-server 0.2.4 (protocol v2)`；`gamelink-client version` → `gamelink-client 2.0.4 (gamelink/2, ALPN gamelink/2)`；`gamelink-client --json version` → `{"alpn":"gamelink/2","name":"gamelink-client","protocol":2,"version":"2.0.4"}`；`gamelink-client --help` 首行 → `gamelink-client 2.0.4 — Game Link（鸽链）v0.2.4 客户端核心命令行（gamelink/2）`。
+- **发布产物只读核对**：`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 均为 **15,796,736 字节 / 15.06 MB**、mtime **2026-12-25 19:57:47 +08:00**、SHA-256 **`F182AE3069C13BE3D8B3E0EDEBEE3C404069C6458F391BA274BED411E00BF3CA`**；PE `FileVersion=ProductVersion=0.2.4`、Raw `0.2.4.0`、`ProductName=Game Link（鸽链）`、`FileDescription=Game Link（鸽链）桌面客户端`；`desktop/README.md` 版本/大小/哈希/PE 与实测一致（旧 v0.2.3 `d08f2316…` 仅历史）。**QA 未启动该 exe**。根 `README.md` 与 `docs/release*.md` 在 QA 复验时仍为 v0.2.3 文本（QA 范围不改 docs，由 docs-v024/captain 冻结前更新）。
+
+### 12.4 回归矩阵实跑记录
+
+环境：Windows 11 家庭中文版 10.0.22631，Go 1.27.5 windows/amd64（`.tools/go`，`scripts/go.ps1`）；WSL2 Ubuntu 24.04.5 LTS，Linux 6.18.40.1-microsoft-standard-WSL2 x86_64，20 vCPU，Go 1.27.5 linux/amd64，gcc 可用。WSL 最终副本 `/root/qa-v024/final` 为当前工作树（0.2.4 产品/部署/desktop 元数据 + 最终 tests）无 `.git` 归档解包，共 **270 个文件**（不含 `.tools/.git/node_modules/dist/build/bin`），所有 WSL 运行均在该副本、单进程顺序执行（避免多进程共享 `127.77` 回环命名空间的串扰）。
+
+| 项目 | 命令 / 范围 | 结果与证据 |
+|---|---|---|
+| 版本/部署静态与运行期断言 | `pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09_RepositoryHygieneAndSecretScan\|TestQA09_RuntimeArtifactsContainNoKeys\|TestQA09_SecretStoreMagicSync\|TestQA09_OldVersionIncompatible\|TestQA10_DeployStaticReview\|TestQA02_LN002' -count=1 -v` | **PASS**（exit 0，4.618s）：`TestQA10_DeployStaticReview` 全部子测试（dockerfile/compose/systemd_unit/server_example_config_v2/**version_metadata_v024**）PASS，`docker_runtime_availability` 记录 `DOCKER-UNAVAILABLE`（仅静态审查）；`TestQA09_OldVersionIncompatible` PASS（`ClientVersion=2.0.4`）；`TestQA09_SecretStoreMagicSync` PASS（`GLFILE2`/`GLDPAPI2` 未放宽）；`TestQA09_RepositoryHygieneAndSecretScan` PASS：`candidates=267 textScanned=252 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 distinctIPv4Seen=37 (all loopback/RFC1918/RFC5737/doc-example/version-placeholder)`；`RuntimeArtifactsContainNoKeys` PASS（server debug 日志 756 字节无密钥/载荷/PEM/DPAPI；host/guest DPAPI `secrets.dat`）；LN-002 进程内 32 轮与真实一次性 CLI 子进程 PASS（CLI version 2.0.4）。 |
+| 分配器回归（Windows） | `scripts/go.ps1 test ./tests/ -run '^TestPortAllocator' -count=1 -v`；`-count=50` | **PASS**：7 顶层/9 子测试（`ProbeSkipsBusyCandidates` 在 Windows 记录“内核允许 wildcard 与特定地址共存，跳过 wildcard 子断言”，其余全跑）；`-count=50` `ok ... 13.049s`（0 FAIL）。 |
+| 分配器回归（WSL2 Linux） | final 副本 `go test ./tests/ -run '^TestPortAllocator' -count=1 -v`；`-race -count=3`；`-race -run '^TestPortAllocator\|^TestQA04_ClientHostOfflineRestartAndDelete$' -count=10` | **PASS**：`ok ... 0.033s`（Linux 上 `ProbeSkipsBusyCandidates` wildcard 子断言实际执行通过，无 skip 日志）；`-race` count3 PASS（0 DATA RACE）；定向 `-race` count10 PASS（7.002s）。 |
+| QA04 压力（Windows 非 `-race`） | `scripts/go.ps1 test ./tests/ -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=300` / `-count=500`（最终范围与屏障） | **PASS**：`-count=300` `ok ... 114.508s`；`-count=500` `ok ... 199.691s`；0 FAIL / 0 PORT_CONFLICT。 |
+| **QA04 长压（WSL2 Linux 最终代码）** | `/root/qa-v024/final` 单进程顺序 3 次 `-run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=500`（日志 `/root/qa-v024/qa04v2_500_{a,b,c}.log`） | **3/3 PASS**：`a` `ok ... 131.481s`、`b` `ok ... 136.753s`、`c` `ok ... 133.169s`；全部 0 FAIL、0 PORT_CONFLICT、0 bind 错误、0 8s 超时；新屏障（四端全部 5 隧道/no ListenErrors、admin StartNetwork 后两隧道/no ListenErrors）与行 537 严格 `ok` 断言均通过。 |
+| 对照实验（修复前/旧范围，仅用于诊断，不作为最终代码失败） | 旧分配序列回放 500,000 次；旧临时范围 `syncfix_a/b/c`（更新后 tests，WSL2 各 `-count=500`）；pristine v0.2.3 基线 `-count=300/500` | 旧序列回放：TCP 重名 232、UDP 重名 14；旧临时范围 `syncfix_a` **FAIL line549**（guest `admin-udp` listener `127.77.54.1:54055 bind: address already in use`，`rev=19`、两隧道 online、`relay_errors=[]`；LN-R023-02 根因证据），`syncfix_b/c` PASS（126.297s/127.074s）；pristine 基线 `-count=300` PASS、`-count=500` 2 次中 1 次 FAIL line510 `udp echo ... timed out`（payload31，PORT_CONFLICT=0，LN-R022 类测试同步窗口的既有历史现象；最终屏障/范围下不再出现）。 |
+| 端口密集多轮（Windows） | `scripts/go.ps1 test ./tests/ -run 'TestQA04\|TestPort\|TestQA05\|TestQA06\|TestQA07\|TestQA08\|TestQA01\|TestQA03' -count=10` | **PASS**：`ok ... 191.826s`，exit 0，0 FAIL（覆盖 TCP/UDP 多所有者、锁定配额、托盘、持久化/重启、权限、分配器；最终版本/范围/屏障）。 |
+| 全量乱序（Windows） | `scripts/go.ps1 test ./tests/ -count=2 -shuffle=on` | **PASS**：`ok ... 128.423s`，exit 0，0 FAIL（44 个顶层测试×2，含 QA09 无 `.git` 源码副本、QA10、LN-002 真实 CLI、7 个分配器用例；seed 未在非 `-v` 摘要中记录）。 |
+| 全量乱序（WSL2 Linux） | final 副本 `go test ./tests/ -count=2 -shuffle=on` | **PASS**：`ok ... 57.226s`，exit 0，FAIL=0，PORT_CONFLICT=0。 |
+| 全量 `-race`（WSL2 Linux） | final 副本 `go test -race ./tests/ -count=1` | **PASS**：`ok ... 37.738s`，exit 0，FAIL=0，0 DATA RACE/panic（含 QA09 扫描/无 `.git` 副本/QA10、全量 QA 与分配器）。 |
+| 根质量门 | `pwsh -NoProfile -File scripts/check.ps1` | **exit 0**（72.4s）：gofmt、go vet、go test `./...`（client 4.440s、cmd/gamelink-client 0.553s、cmd/gamelink-server 0.629s、pkg/config 0.074s、pkg/invite/protocol/transport/zbase32 cached、server 23.906s、tests 67.378s）、go build 全过。 |
+| 桌面质量门 | `pwsh -NoProfile -File desktop/scripts/check.ps1` | **exit 0**：tsc --noEmit；vitest **7 文件 67/67**；vite 生产构建 `index-ChNllan4.js 361.58 kB / gzip 112.13 kB`；Go gofmt/vet/test（cached）ok。 |
+| 桌面无缓存 Go 集成 | `desktop/` 下 `.tools/go/bin/go.exe test ./... -count=1 -v`（GOROOT/GOPATH/GOCACHE/GOTMPDIR 指向工作区 `.tools`） | **exit 0**：**22 个顶层 PASS / 0 FAIL** + 3 个子测试 PASS（desktop 9 + shell 13；含 `TestDesktopIntegrationV2FullFlow` 1.67s、`TestDesktopIntegrationV2CloseReleaseAndRestart` 0.26s、`TestDesktopIntegrationV2MemberInviteHistoryAtOnline` 0.27s 三个真实 server 0.2.4 子进程 + client.Manager 2.0.4 集成）。 |
+| 无 `.git` 副本完整 tests（Windows 与 WSL2 Linux） | Windows `.tools/tmp/qa-024-nogit`（最终工作树 tar 解包，**270 文件、无 `.git`、无 `.tools`**）`go test ./tests/ -count=1 -v`；WSL2 `/root/qa-v024/final`（同一最终树，270 文件、无 `.git`）上表全部运行 | **Windows 副本 exit 0**：`ok ... 34.204s`，**43 顶层 PASS + 1 SKIP / 0 FAIL**，子测试 70 PASS；唯一 SKIP 为副本内 `TestQA09_SourceCopyWithoutGit`（副本无 `.tools` 工具链/PATH，不递归复制，属设计边界；非跳过产品断言）；其余含 QA09 卫生扫描 PASS（`candidates=267 textScanned=252 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 distinctIPv4Seen=37`）、QA10、7 个分配器用例、QA04 全 PASS。**WSL2 副本**无 `.git` 下 `-count=2 -shuffle=on`、`-race -count=1`、QA04 3×500 等全部通过（PATH 含 Linux Go，`TestQA09_SourceCopyWithoutGit` 在全量中 PASS）。 |
+| Linux 交叉（仅编译/静态，Windows Go） | `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`：`go build ./...`、`go vet ./...`；`go test -c -o .tools/tmp/qa-024-cross/<pkg>.test` 覆盖 `client cmd/gamelink-client cmd/gamelink-server pkg/config pkg/invite pkg/protocol pkg/transport pkg/zbase32 server tests` 10 包；`GOARCH=arm64 go build ./...` | **全部 exit 0**：amd64 build/vet 0；10 个测试二进制均生成（client 15,206,632B、tests 15,908,766B 等，见 `.tools/tmp/qa-024-linux-cross.log`）；arm64 build 0。交叉编译只证明可构建，不等于运行；Linux 运行证据为上表 WSL2 实跑。 |
+| 发布产物只读核对 | `Get-Item` / `Get-FileHash` / `VersionInfo` 比对 `dist/GameLink.exe`、`desktop/build/bin/GameLink.exe` 与 `desktop/README.md` | 两文件字节/SHA-256/mtime/PE 完全一致且与 desktop README 相符（数值见 §12.3）；**未启动 exe**。根 README/docs release 仍是 v0.2.3（待 docs-v024，不属于 QA 范围）。 |
+
+证据日志（忽略目录，不进入版本库）：Windows `.tools/tmp/qa-024-*.log`（`root-check`、`desktop-check`、`desktop-nocache`、`win-qa04-300/500`、`win-full-shuffle2`、`win-portdense-10`、`win-qa0910`、`win-alloc-final`、`nogit-full-tests`、`linux-cross`）、临时二进制 `.tools/tmp/qa-024-bin/`、交叉测试二进制 `.tools/tmp/qa-024-cross/`、无 `.git` 副本 `.tools/tmp/qa-024-nogit/`；WSL `/root/qa-v024/*.log`（`qa04v2_500_a/b/c`、`final_full_shuffle2`、`final_race_full`、`final_race_target`、`final_alloc_race3`、`final_alloc_v`、`syncfix_a/b/c`、`alloc_linux_v`、`baseline_seq500_a/b`、`baseline_seq500_a` 等）与脚本 `.tools/tmp/wsl_*.sh`。
+
+### 12.5 未实跑边界（如实声明，不得写成已通过）
+
+- **v0.2.4 外部独立主机 A5 压力/完整 `-race` 未执行**：本轮压力与真实 `-race` 均在**同一开发机 WSL2**（虚拟化 Linux，20 vCPU）与 Windows 原生（无 `-race`）完成；WSL2 不能替代外部独立 Linux/高配云主机的多轮 A5、完整 `-race`、UDP 长稳与公网/NAT 复测。v0.2.4 发布候选仍需按更新后的外部复测任务书执行 A5 等项并交回结果；**不得写成 v0.2.4 已由外部 Linux 实测通过**。v0.2.3 外部 `-race` 8/8、LN-R022-01 closed、B4/C-upgrade PASS 是历史版本关闭证据（captain 同步），不是 v0.2.4 的外部运行证据。
+- **LN-R023-02 仅测试侧规避 + 已知产品限制记录**：Linux 上 wildcard QUIC socket 抢占 OS 临时范围外部端口导致 `127.77.x.y:<port>` 回环监听 bind 失败的根因已由探针与失败诊断证实；测试夹具已移出临时范围并长压通过；**产品运行时避让不在 v0.2.4 范围、未修复**。Windows 探针显示 wildcard 与特定地址可同时绑定，该 bind 失败在 Windows 未复现；真实外部 Linux 内核/网络命名空间差异与生产环境固定 external_port 位于临时范围时的实际发生率未实测。真实用户应避开临时端口范围（§12.7）。
+- **Docker/systemd 实机未执行**：本机 Docker CLI 不可用（QA10 `docker_runtime_availability` 记录 `DOCKER-UNAVAILABLE`）；Dockerfile/compose/systemd/示例配置仅静态审查 + `server/deploy_test.go` 等产品测试通过；v0.2.4 Docker 8443/udp 构建/启动/健康/只读/重启、systemd 443/udp 非 root/SIGTERM/持久化未在本轮执行。
+- **B4/C-upgrade v0.2.4 未执行**：v0.2.4 仅版本元数据变化（协议/存储格式/GLFILE2/DPAPI 不变），历史 B4/C-upgrade PASS 为 v0.2.3 外部证据；v0.2.4 保数据升级需按外部任务书验证或由不受影响的代码审计说明，不写成 v0.2.4 已实跑。
+- **公网/WAN/NAT/弱网、真实 GUI/WebView2/托盘人工、OS 关机弹窗、SmartScreen/代码签名、真实硬件指纹、安装器未执行**；QA **未启动 `dist/GameLink.exe`**，仅只读核对 PE/哈希/大小与 README；桌面真实集成由 `desktop` 无缓存 Go 测试覆盖，不等同人工 GUI 复核。
+- **Windows 原生 `-race` 未执行**（Windows 工具链 `CGO_ENABLED=0`/未用 mingw 强跑）；真实 `-race` 证据仅 WSL2 Linux。Linux 交叉编译/`go test -c` 仅是静态构建证据。
+- **根 README/`docs/release*.md`/`dist/SHA256SUMS`/v0.2.4 源码归档/复测交接说明尚未由 docs/release 阶段更新**（QA 复验时根 README 与 release 仍为 v0.2.3 文本；QA 未改 docs/dist）；doc-v024 需写入 LN-R023-02 external_port 建议与外部 A5 复测任务书；冻结前由 docs-v024/captain/release 处理并重新生成校验文件。
+- **外部 v0.2.3 关闭证据的引用边界**：`-race 8/8 / LN-R022-01 closed / B4/C-upgrade PASS` 来自 captain 同步的外部复测结论，QA 未取得/未独立重跑外部原始报告与日志；引用仅作为 v0.2.3 历史关闭记录，详见 v0.2.4 发布/复测文档。
+
+### 12.6 聚焦复现命令
+
+```powershell
+# 1) 版本/部署/QA09/QA10/SecretStoreMagicSync/OldVersionIncompatible/LN-002
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA09_RepositoryHygieneAndSecretScan|TestQA09_RuntimeArtifactsContainNoKeys|TestQA09_SecretStoreMagicSync|TestQA09_OldVersionIncompatible|TestQA10_DeployStaticReview|TestQA02_LN002' -count=1 -v
+# 2) 端口分配器回归（Windows 无 -race；Linux 加 -race）
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestPortAllocator' -count=1 -v
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestPortAllocator' -count=50
+# 3) QA04 压力（Windows 非 -race）
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=300
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run '^TestQA04_ClientHostOfflineRestartAndDelete$' -count=500
+# 4) 端口密集/全量乱序/质量门
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA04|TestPort|TestQA05|TestQA06|TestQA07|TestQA08|TestQA01|TestQA03' -count=10
+pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -count=2 -shuffle=on
+pwsh -NoProfile -File scripts/check.ps1
+pwsh -NoProfile -File desktop/scripts/check.ps1
+# 5) WSL2 Linux 最终无 .git 副本（示例；本轮实际脚本 .tools/tmp/wsl_run024.sh、wsl_stress024.sh、wsl_final_runs.sh）
+wsl -d gamelink-diag -- bash -lc 'export PATH=/usr/local/go/bin:$PATH GOPATH=/root/gopath GOCACHE=/root/.cache/go-build-qa024 GOTOOLCHAIN=local; cd /root/qa-v024/final && go test ./tests/ -run "^TestPortAllocator" -count=1 -v && go test ./tests/ -run "^TestQA04_ClientHostOfflineRestartAndDelete$" -count=500 && go test ./tests/ -count=2 -shuffle=on && go test -race ./tests/ -count=1'
+# 6) Linux 交叉（Windows）：GOOS=linux GOARCH=amd64 CGO_ENABLED=0 下 go build ./...、go vet ./...、逐包 go test -c；GOARCH=arm64 go build ./...
+```
+
+### 12.7 对后续发布（captain / docs-v024 / release-v0.2.4）的输入
+
+1. **可发布证据**：LN-R023-01 经外部 1/200 复现依据 + 本机 Linux 旧序列回放 232/14 次重名 + 确定性恶劣内核对照 + 分配器 7 回归 + Windows QA04 300/500 + WSL2 3×500 + 全量/乱序/`-race` 验证；LN-R023-02 经真实失败诊断与探针定位，已按 captain 决策完成测试侧规避且长压 3×500 全绿；版本/部署/产物核对一致；无阻断发布的新增产品实现缺陷（LN-R023-02 为低风险产品边界/已知限制，非 v0.2.4 阻断）。**外部独立主机的 v0.2.4 A5/完整 `-race` 等仍是最终外部签署依据，发布说明须保留 §12.5 全部未实跑边界。**
+2. **docs-v024 必须写入的 LN-R023-02 指引**：部署/使用/FAQ 说明 `external_port` 建议避开 OS 临时端口范围（Linux 默认 32768–60999、Windows 默认 49152–65535；可选固定低位端口如 8443/443 或 20000–29999 等非临时范围）；若所有者重连/重启后请求者映射持续不可用，检查客户端 `ListenErrors`/`listen_errors` 是否含 `address already in use`，可重启请求者客户端释放被 QUIC wildcard socket 占用的端口或更换 `external_port`；说明这是 Linux 内核 wildcard 与特定地址绑定互斥下的已知低风险边界，v0.2.4 运行时未改、后续版本可评估避让；Windows 探针允许共存，但建议跨平台统一避开临时范围。
+3. **复测任务书 v0.2.4（外部）**：在 v0.2.3 A3/A5 基础上，A5 明确要求 QA04 `-count=300/500`（Linux 单进程顺序、避免多进程共享 127.77 命名空间并行）、`tests -count=2 -shuffle=on`、完整 `-race` 多轮、`TestPortAllocator -race` 与 `qa_persistence_test.go:549` 类 ListenErrors 诊断零出现；保留 `PORT_CONFLICT` 断言观察；Docker/systemd/B4/C-upgrade 可按本版仅元数据/测试改动做聚焦冒烟，但不得以历史 PASS 代替 v0.2.4 实机记录。
+4. **发布冻结前**：docs-v024 更新根 README/docs release（当前仍 v0.2.3）、写入 LN-R023-02 指引、本报告 §12 与 v0.2.4 版本/产物；release/captain 生成新版 `dist/SHA256SUMS`（至少覆盖 `GameLink.exe` `f182ae30…f3ca` 与 v0.2.4 源码归档）、`RETEST-HANDOFF-v0.2.4.md`、必要时兼容输入与校验；QA 未改动这些文件。
+
+### 12.8 v0.2.4 本次变更文件（QA 仅改 `tests/`）
+
+| 文件 | 变更 |
+|---|---|
+| `tests/QA-REPORT-v0.2.3.md` | **新增**：v0.2.3 QA 报告逐字节归档（修改前 `tests/QA-REPORT.md`，184,423 字节，SHA-256 `71B8995F6F34C94A654647CD6A82A93B0B95B8BED6C25612906F012C81316980`） |
+| `tests/QA-REPORT.md` | 标题/阅读指引升 v0.2.4（§0–§11 保留历史原文）；追加 §12 v0.2.4 独立复验、LN-R023-01/LN-R023-02、同步屏障、实跑矩阵、边界、复现命令与发布输入 |
+| `tests/qa_port_allocator_test.go` | **新增**（约 31 KB）：按测试作用域分配器 `qaTestPorts/qaPortAllocator/qaPortScope`；非临时范围 `qaNonEphemeralProbe`（20000–29999、随机起点顺序探测、真实 bind 验证）；`freeTCPPort/freeUDPPort/freeUDPPortNotIn/reserveUDPAddr` 包装；7 个 `TestPortAllocator*` 回归（真实 1028 端口、忙候选/wildcard 探测、恶劣内核/IP 复用、排除/清理、父子作用域、并发、relay 监听预留） |
+| `tests/qa_harness_test.go` | 原 `freeTCPPort/freeUDPPort/freeUDPPortNotIn` 手写 bind-close 与 `reserveUDPAddr` 改为经 `qaTestPorts`（保留签名）；新增 `qaWaitTunnelsReady/qaTunnelStatusText/qaTunnelDiag`；`udpEchoVia` 8s/350ms/60ms 不变，新增 attempts 与可选失败诊断；raw HELLO `ClientVersion=2.0.4` |
+| `tests/qa_persistence_test.go` | QA04 增加基线/房主离线/服务端重启（四端全部 5 隧道 online 且无 ListenErrors）/admin Stop→Start（admin+guest 的 TCP+UDP 两项 online 且无 ListenErrors）数据面同步屏障与四端诊断；`udpRoundTripVia` 结果改为 `err != nil \|\| !ok` 严格判定；未放宽 8s/350ms/60ms |
+| `tests/qa_relay_test.go` | `TestQA05_MultiOwnerUDP` 为 guest/admin/player/host 增加全部 3 条 UDP 隧道 online+无 ListenErrors 屏障；admin 重启用/离线/重开、第二网络加入等回显点补齐同址同步与请求者诊断；未改回显超时与负向断言 |
+| `tests/qa_repo_review_test.go` | QA10 `version_metadata_v024`（wails/info/backend/package/lock/server/client/CLI banner/Dockerfile/CI 0.2.4/2.0.4/0.2.4.0）；`allowedSpecialIPs += 0.2.4.0`（保留历史）；`ARG VERSION=0.2.4`；`qaScannerSelfFiles += QA-REPORT-v0.2.3.md`；协议 v2 断言未动 |
+| `tests/qa_general_test.go`、`tests/qa_ln002_invite_sync_test.go`、`tests/doc.go` | 版本期望/注释/日志同步 `2.0.4`（CLI 文本/JSON 与 banner `v0.2.4`）；`doc.go` v0.2.4 测试地图、归档与分配器/LN-R023-02 说明 |
+
+（QA 未改动 t2/t3/t4 及 docs 的产品/桌面/部署/文档变更：`client/client.go`、`cmd/gamelink-client/*`、`docs/client-v2-api.md`、`cmd/gamelink-server/*`、`deploy/Dockerfile`、`.github/workflows/ci.yml`、`server/deploy_test.go`、`desktop/*`、`dist/GameLink.exe` 等；QA 在忽略目录 `.tools/tmp/` 与 WSL `/root/qa-v024` 的脚本、日志、临时二进制、交叉测试文件、无 `.git` 副本均不进入版本库。）
+
+---
+
+*报告结束。§0–§8 与 `tests/QA-REPORT-v0.2.0.md` 为 t6（qa-v2）v0.2.0 基线产出；§9 为 t4（qa-fix-verify-021）v0.2.1 独立 QA 产出；§10 为 t4（qa-verify-022）v0.2.2 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.2.md`）；§11 为 t4（qa-verify-023）v0.2.3 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.3.md`）；§12 与本轮 `tests/` 端口分配器、数据面同步屏障、版本断言同步与新增回归为 qa 的 t1（qa-port-allocator-fix）/ t5（qa-verify-024）v0.2.4 独立 QA 产出；LN-R023-02 已按 captain 决策记录为低风险产品边界/已知限制并完成测试侧规避，观察与边界已同步 captain。*

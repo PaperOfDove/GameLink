@@ -7,7 +7,7 @@
 //	gamelink-server healthcheck 以配置中的证书指纹固定 TLS 连接本机服务，HELLO+PING 探测健康
 //	gamelink-server version     输出版本
 //
-// v0.2.0（gamelink/2；v0.2.1–v0.2.3 为补丁版本，协议版本仍为 gamelink/2、部署语义不变）：持久化网络（state_file v2，重启恢复；房主断线不关闭网络，仅显式删除）、
+// v0.2.0（gamelink/2；v0.2.1–v0.2.4 为补丁版本，协议版本仍为 gamelink/2、部署语义不变）：持久化网络（state_file v2，重启恢复；房主断线不关闭网络，仅显式删除）、
 // 四级角色、每成员独立邀请码、设备指纹绑定与永久拉黑、多所有者 TCP/UDP 中继。
 // 旧 v0.1.x 的 version=1 配置/状态文件不兼容，加载时会明确报错并拒绝启动，不迁移旧数据。
 package main
@@ -37,7 +37,7 @@ import (
 )
 
 // version 可在构建时用 -ldflags "-X main.version=..." 覆盖。
-const defaultVersion = "0.2.3"
+const defaultVersion = "0.2.4"
 
 var version = defaultVersion
 

@@ -395,16 +395,24 @@ func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	playerUDPSID := mustCreateTunnel(t, player.mgr, c.nid, client.TunnelInput{Name: "player-udp", Protocol: "udp", LocalPort: playerUDPEcho.port, ExternalPort: extPlayerUDP})
 	guest, _ := c.joinAs(t, "GuestPC", newQAFP("qa/dev", "guest"), protocol.RoleGuest)
 
-	for _, sid := range []string{hostSID, adminSID, adminUDPSID, playerSID, playerUDPSID} {
-		qaWaitTunnelOnline(t, guest.mgr, c.nid, sid, 8*time.Second)
+	allTunnelIDs := []string{hostSID, adminSID, adminUDPSID, playerSID, playerUDPSID}
+	// diagUDP 仅在 UDP 回显最终失败时采样四端公开状态（在线/快照/ListenErrors/各隧道标志），成功路径不调用。
+	diagUDP := func() string {
+		hostDiag := qaTunnelDiag(c.host.mgr, c.nid, allTunnelIDs...)
+		adminDiag := qaTunnelDiag(admin.mgr, c.nid, allTunnelIDs...)
+		playerDiag := qaTunnelDiag(player.mgr, c.nid, allTunnelIDs...)
+		guestDiag := qaTunnelDiag(guest.mgr, c.nid, allTunnelIDs...)
+		return "host{" + hostDiag() + "} admin{" + adminDiag() + "} player{" + playerDiag() + "} guest{" + guestDiag() + "}"
 	}
+	// 基线数据面同步屏障：访客公开快照同时看到全部 5 条隧道（含 admin-udp/player-udp）Enabled&&Online 且无 ListenErrors。
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 8*time.Second, "guest snapshot sees all 5 tunnels online/no ListenErrors before baseline", allTunnelIDs...)
 	// 基线：访客 TCP 到三位所有者 + UDP 到管理员/玩家；房主作为请求者访问成员隧道。
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extHost), "HOST", []byte("hello-host"))
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdmin), "ADMIN", []byte("hello-admin"))
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayer), "PLAYER", []byte("hello-player"))
 	tcpEchoTaggedVia(t, loopbackAddr(t, c.host.mgr, c.nid, extAdmin), "ADMIN", []byte("host-requests-admin"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("ping-admin-udp"), []byte("ADMINUDP:ping-admin-udp"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayerUDP), []byte("ping-player-udp"), []byte("PLAYERUDP:ping-player-udp"))
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("ping-admin-udp"), []byte("ADMINUDP:ping-admin-udp"), diagUDP)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayerUDP), []byte("ping-player-udp"), []byte("PLAYERUDP:ping-player-udp"), diagUDP)
 
 	// ---- 房主真实退出（Manager.Close）：不发送 NETWORK_DELETE；成员保持在线；成员隧道 TCP/UDP 仍可用 ----
 	hostVisAddr := loopbackAddr(t, guest.mgr, c.nid, extHost)
@@ -426,11 +434,13 @@ func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	if hostEcho.hits.Load() != hitsBefore {
 		t.Fatal("failed dial to offline host tunnel reached host backend")
 	}
+	// 成员隧道就绪屏障：房主离线后访客快照仍须同时看到成员 TCP/UDP 隧道在线且无 ListenErrors，再发回显。
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 6*time.Second, "guest snapshot sees member TCP/UDP tunnels online/no ListenErrors while host offline", adminSID, adminUDPSID, playerSID, playerUDPSID)
 	// 成员隧道仍可用（TCP + UDP）。
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdmin), "ADMIN", []byte("after-host-exit-admin"))
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayer), "PLAYER", []byte("after-host-exit-player"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("after-host-exit-admin-udp"), []byte("ADMINUDP:after-host-exit-admin-udp"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayerUDP), []byte("after-host-exit-player-udp"), []byte("PLAYERUDP:after-host-exit-player-udp"))
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("after-host-exit-admin-udp"), []byte("ADMINUDP:after-host-exit-admin-udp"), diagUDP)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayerUDP), []byte("after-host-exit-player-udp"), []byte("PLAYERUDP:after-host-exit-player-udp"), diagUDP)
 	// 成员快照：房主离线、房主隧道离线、成员隧道与成员在线。
 	st := qaStatus(t, guest.mgr, c.nid)
 	if st.Snapshot.Host.Online || mustTunnel(t, st, hostSID).Online || !mustTunnel(t, st, adminSID).Online || !mustTunnel(t, st, playerSID).Online || !mustTunnel(t, st, adminUDPSID).Online || !mustTunnel(t, st, playerUDPSID).Online {
@@ -500,14 +510,17 @@ func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	if qaStatus(t, admin.mgr, c.nid).MyRole != protocol.RoleAdmin || qaStatus(t, player.mgr, c.nid).MyRole != protocol.RolePlayer || qaStatus(t, guest.mgr, c.nid).MyRole != protocol.RoleGuest {
 		t.Fatalf("roles not restored after server restart: admin=%v player=%v guest=%v", qaStatus(t, admin.mgr, c.nid).MyRole, qaStatus(t, player.mgr, c.nid).MyRole, qaStatus(t, guest.mgr, c.nid).MyRole)
 	}
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, hostSID, 10*time.Second)
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, adminSID, 10*time.Second)
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, playerSID, 10*time.Second)
+	// 数据面同步屏障（v0.2.4）：服务端重启后只等某几条（或仅 TCP）隧道 online 不足以保证 UDP 回显就绪。
+	// 先等四端公开快照都看到全部 5 条隧道（含 admin-udp/player-udp）Enabled&&Online 且无 ListenErrors，
+	// 再发回显；回显超时预算仍为 8s/350ms/60ms，任何隧道离线/监听失败都会让本屏障明确失败并输出诊断。
+	for _, tgt := range restartTargets {
+		qaWaitTunnelsReady(t, tgt.mgr, c.nid, 12*time.Second, "after server restart "+tgt.name+" snapshot sees all 5 tunnels online/no ListenErrors", allTunnelIDs...)
+	}
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extHost), "HOST", []byte("after-server-restart-host"))
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdmin), "ADMIN", []byte("after-server-restart-admin"))
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayer), "PLAYER", []byte("after-server-restart-player"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("after-server-restart-admin-udp"), []byte("ADMINUDP:after-server-restart-admin-udp"))
-	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayerUDP), []byte("after-server-restart-player-udp"), []byte("PLAYERUDP:after-server-restart-player-udp"))
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("after-server-restart-admin-udp"), []byte("ADMINUDP:after-server-restart-admin-udp"), diagUDP)
+	udpEchoVia(t, loopbackAddr(t, guest.mgr, c.nid, extPlayerUDP), []byte("after-server-restart-player-udp"), []byte("PLAYERUDP:after-server-restart-player-udp"), diagUDP)
 	// 房主重新 NETWORK_OPEN 对账本地隧道登记：管理员/玩家隧道仍在，未被误删或重复创建。
 	rst := qaWaitStatus(t, c.host.mgr, c.nid, 8*time.Second, "host reconciled snapshot after restart", func(s client.NetworkStatus) bool {
 		return s.State == client.StateOnline && s.HasSnapshot && len(s.Snapshot.Tunnels) == 5
@@ -532,10 +545,11 @@ func TestQA04_ClientHostOfflineRestartAndDelete(t *testing.T) {
 	qaWaitStatus(t, admin.mgr, c.nid, 10*time.Second, "admin online again after StartNetwork", func(s client.NetworkStatus) bool {
 		return s.State == client.StateOnline && s.Connected && s.MyMemberID == adminMID
 	})
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, adminSID, 8*time.Second)
+	qaWaitTunnelsReady(t, admin.mgr, c.nid, 10*time.Second, "admin snapshot sees own TCP+UDP tunnels online/no ListenErrors after StartNetwork", adminSID, adminUDPSID)
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 10*time.Second, "guest snapshot sees admin TCP+UDP tunnels online/no ListenErrors after admin StartNetwork", adminSID, adminUDPSID)
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdmin), "ADMIN", []byte("after-admin-restart"))
-	if _, _, err := udpRoundTripVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("after-admin-restart-udp"), []byte("ADMINUDP:after-admin-restart-udp"), 8*time.Second); err != nil {
-		t.Fatalf("admin UDP tunnel after StartNetwork: %v", err)
+	if last, ok, err := udpRoundTripVia(t, loopbackAddr(t, guest.mgr, c.nid, extAdminUDP), []byte("after-admin-restart-udp"), []byte("ADMINUDP:after-admin-restart-udp"), 8*time.Second); err != nil || !ok {
+		t.Fatalf("admin UDP tunnel after StartNetwork: ok=%v err=%v last=%q; diagnostics: %s", ok, err, last, diagUDP())
 	}
 
 	// ---- RemoveNetwork 仅本机：远端成员记录保留（离线），不删除网络/隧道 ----
