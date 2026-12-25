@@ -7,6 +7,8 @@
 > **历史版本**：v0.2.1 的最终验收原文归档于 [`final-acceptance-v0.2.1.md`](final-acceptance-v0.2.1.md)（顶部已加历史注记，仅作基线）；v0.2.0 及更早的发布/验收/复测文档保持历史存档（[`final-acceptance-v0.2.0.md`](final-acceptance-v0.2.0.md)、[`final-acceptance-v0.1.1.md`](final-acceptance-v0.1.1.md)、[`final-acceptance.md`](final-acceptance.md) 等）。历史文档中的版本号、哈希、结论与流程**均不适用于 v0.2.2**。
 >
 > **脱敏声明**：本报告仅使用仓库相对路径、占位符、回环地址与合成测试数据，不包含真实服务器、域名、密钥、邀请码、证书、个人数据或本机绝对路径。文中的 `0.2.2.0`、`0.2.1.0` 等点分数字是 Windows 版本资源固定版本号，不是 IPv4 地址。命令日志位于被忽略目录 `.tools/tmp/release-v022/`，不进入源码归档或发布包。
+>
+> **发布冻结注记（captain，2026-12-25）**：captain 已在本报告所在的最终发布提交上创建 annotated `v0.2.2` 标签，生成并冻结 v0.2.2 源码归档（`game-link-v0.2.2-source.tar.gz`/`.zip`，258 个受控文件）、新版 `dist/SHA256SUMS`（exe 与两份归档三行实际 SHA-256）与交付说明 `RETEST-HANDOFF-v0.2.2.md`；并按任务书在 `dist/compat/` 附带由不可变 `v0.2.0` 标签生成的 `game-link-v0.2.0-source.tar.gz` 与 `COMPAT-SHA256SUMS`（仅作 B4/C-upgrade 兼容测试输入，不进入 v0.2.2 发布校验清单）。本报告正文中关于“t6 交付时 / 待 captain 冻结 / v0.2.2 归档与兼容输入尚未生成 / dist 仅 exe”等表述为 **t6 交付时的历史快照**，不适用于冻结后的交付状态；当前状态以 git 标签 `v0.2.2`、[`docs/release.md`](release.md) 与 `dist/` 随附校验文件为准。仓库未配置远端，推送与 GitHub Release 上传由维护者执行。真实 Linux 多轮 `-race`、Docker/systemd 0.2.2 实机、v0.2.0→v0.2.2 保数据升级、真实 Windows 桌面人工复核仍未完成，本报告不宣称这些项目已通过。
 
 **最终集成结论：PASS（仅限本 Windows 开发机可执行范围）；v0.2.2 发布候选就绪，可交 captain 冻结（annotated 标签、v0.2.2 源码归档、新版 `SHA256SUMS`、复测交接说明、v0.2.0 兼容测试输入）并交外部 Linux 测试机与 Windows 人工复测。**
 

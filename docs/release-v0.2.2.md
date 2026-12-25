@@ -6,7 +6,7 @@
 >
 > 文中所有地址、域名、密钥、指纹、邀请码均为占位符或合成示例；**不要在真实部署中照抄任何示例密钥/邀请码**。
 >
-> **发布状态（候选就绪，待 captain 冻结）**：`t1`–`t4` 的测试修复/版本升级/桌面重建/独立 QA、`t5/docs-v022` 的文档更新/v0.2.1 归档/复测任务书与 `t6/release-v022` 的最终集成验收/候选复跑/`dist/` 旧文件清理/提交均已完成；`t6` 结论 **PASS（Windows 可执行范围）**，见 [`final-acceptance-v0.2.2.md`](final-acceptance-v0.2.2.md)。captain 负责在最终提交上打 annotated 标签、生成并冻结 v0.2.2 源码归档、新版 `dist/SHA256SUMS`、复测交接说明与 `dist/compat/` 兼容测试输入。**截至本文更新，`t6` 已清理旧 v0.2.1 归档/旧 `SHA256SUMS`/旧 `RETEST-HANDOFF-v0.2.1.md`，`dist/` 仅保留 v0.2.2 `GameLink.exe` 候选；v0.2.2 源码归档/新版 `SHA256SUMS`/交接说明/兼容输入尚未生成**；最终交付物与校验值以 captain 冻结后随附的 `SHA256SUMS` 与实际文件为准。真实 Linux 多轮 `-race`、Docker/systemd 实机与 v0.2.0→v0.2.2 保数据升级仍未执行，本文不宣称这些项目已通过。
+> **发布状态（冻结后）**：`t1`–`t4` 测试修复/版本升级/桌面重建/独立 QA、`t5` 文档更新/归档/任务书与 `t6` 最终集成/候选复跑/清理/提交均已完成，`t6` 结论 **PASS（Windows 可执行范围）**，见 [`final-acceptance-v0.2.2.md`](final-acceptance-v0.2.2.md)。captain 已在最终发布提交上创建 annotated `v0.2.2` 标签，并生成、冻结 v0.2.2 源码归档、新版 `dist/SHA256SUMS`、复测交接说明与 `dist/compat/` 的 v0.2.0 兼容测试输入/`COMPAT-SHA256SUMS`。旧 v0.2.1 归档/旧 `SHA256SUMS`/旧交接已由 `t6` 清理；兼容输入仅用于 B4/C-upgrade，不进入 v0.2.2 发布校验清单。最终校验值以随附 `SHA256SUMS`/`COMPAT-SHA256SUMS` 与实际文件为准。真实 Linux 多轮 `-race`、Docker/systemd 0.2.2 实机与 v0.2.0→v0.2.2 保数据升级仍未执行，本文不宣称这些项目已通过。仓库未配置远端，推送/Release 由维护者执行。
 
 ## 1. 本版要点
 
@@ -59,7 +59,7 @@ v0.2.2 是 **v0.2.1 的测试稳定性补丁**，不是协议/功能版本：`Pr
 | `GameLink.exe`（Windows x64 单文件，未签名） | 发布附件；仓库构建输出 `dist/GameLink.exe`（= `desktop/build/bin/GameLink.exe`），由 `pwsh -NoProfile -File desktop/scripts/build.ps1` 重建（`t3/desktop-v022`，版本元数据 `0.2.2`，经本地 `replace ../` 编入 client 2.0.2） | **v0.2.2 发布候选（`t3` 实测、`t4` 与 `t6` 只读复核）**：**15,794,176 字节 / 约 15.06 MB**；SHA-256 **`c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`**；mtime **2026-12-25 11:39:37 +08:00**；PE `FileVersion`/`ProductVersion=0.2.2`（固定 `0.2.2.0`）、`ProductName=Game Link（鸽链）`、`FileDescription=Game Link（鸽链）桌面客户端`、`OriginalFilename=GameLink.exe`；未签名（`NotSigned`）。`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 同哈希、同大小、同 mtime；独立 QA 与 `t6` 只读复核一致（未重建/未启动 exe；`t6` 另核对 `go version -m` 为 Go 1.27.5、经本地 `replace ../` 编入根模块，exe 内嵌前端版本提示与 `desktop/scripts/check.ps1` 重建产物一致）；最终以随附 `SHA256SUMS` 为准。若维护者之后重建得到不同哈希，以新实际产物与随附 `SHA256SUMS` 为准，并同步更新文档 |
 | 历史 `GameLink.exe`（v0.2.1） | 仅历史归档记录 | 15,794,176 字节 / SHA-256 `e2ba25a36b740e3d4f4bbfac99ca8c0887b5bb18cf3f3e6b771cc6d660bd7434` / PE `0.2.1`（固定 `0.2.1.0`）。**字节数与 v0.2.2 相同但哈希不同，不是 v0.2.2 的校验值**，不要混用 |
 | 历史 `GameLink.exe`（v0.2.0） | 仅历史归档记录 | 15,782,400 字节 / SHA-256 `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2` / PE `0.2.0`（固定 `0.2.0.0`）。不是 v0.2.2 校验值 |
-| v0.2.2 源码归档 `game-link-v0.2.2-source.tar.gz` / `.zip` | **待 captain 在最终发布提交上生成并冻结**（拟名，以实际交付为准）；预期仅含受控源码/文档/测试，不含 `.git/`、`.tools/`、`.agent-teams/`、`node_modules/`、构建产物/缓存、真实配置/证书/密钥/状态/日志 | SHA-256 **见冻结后随附的 `dist/SHA256SUMS`**（不内嵌自引用哈希）；Linux 测试方按 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md) §2 校验。旧 v0.2.1 归档/`SHA256SUMS`/`RETEST-HANDOFF-v0.2.1.md` 已由 `t6` 清理（仅作历史记录）；`t6` 清理后 `dist/` 仅含 `GameLink.exe` 候选；v0.2.2 归档/新版校验/交接由 captain 在最终提交上生成并冻结 |
+| v0.2.2 源码归档 `game-link-v0.2.2-source.tar.gz` / `.zip` | captain 已在最终发布提交上 `git archive` 生成并冻结；顶层 `game-link-0.2.2/`，仅含 258 个受控文件，不含 `.git/`、`.tools/`、`.agent-teams/`、`node_modules/`、构建产物/缓存、真实配置/证书/密钥/状态/日志 | SHA-256 **见随附 `dist/SHA256SUMS`**（不内嵌自引用哈希）；Linux 测试方按 [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md) 第 2 节校验。`dist/` 还含 `SHA256SUMS`、`RETEST-HANDOFF-v0.2.2.md` 与 `compat/`（v0.2.0 兼容测试输入与 `COMPAT-SHA256SUMS`）；旧 v0.2.1 归档已清理 |
 | **兼容升级测试输入** `game-link-v0.2.0-source.tar.gz` | **仅随复测包附带、由不可变 `v0.2.0` 标签生成的 v0.2.0 源码归档**（计划放在 `dist/compat/`，实际文件名/位置以交接说明为准）；**只用于任务书 B4（Docker）与 C-upgrade（systemd）构建旧版 v0.2.0 镜像/二进制**，用来生成真实的 v0.2.0 数据后补测保数据升级 | **不是 v0.2.2 发布附件，不混入 v0.2.2 的 `SHA256SUMS`/发布校验清单**；其校验值以随附 `COMPAT-SHA256SUMS`（与交接说明）为准。若缺失或校验失败，B4/C-upgrade 标 `BLOCKED`/`NOT RUN（兼容输入缺失）`，不得用伪造的旧版替代，也不得把该项写成通过 |
 | `gamelink-server`（从源码构建） | `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.2.2" -o bin/gamelink-server ./cmd/gamelink-server`；容器 `docker build --build-arg VERSION=0.2.2 -f deploy/Dockerfile -t gamelink-server:local .`（Dockerfile 默认即 `0.2.2`） | 默认 `version` → `gamelink-server 0.2.2 (protocol v2)`；`-X main.version` 覆盖保留（`t2` 实测 `9.9.9` 生效） |
 | `gamelink-client`（客户端核心/测试 CLI，从源码构建） | `go build -trimpath -ldflags "-s -w" -o bin/gamelink-client ./cmd/gamelink-client` | `gamelink-client 2.0.2 (gamelink/2, ALPN gamelink/2)`；`--json version` 的 `version=2.0.2`、`protocol=2`、`alpn=gamelink/2` |
@@ -107,7 +107,7 @@ sha256sum GameLink.exe     # 以 Release 随附 SHA256SUMS 为准
 7. **真实硬件设备指纹与 DPAPI 跨环境**：`MachineGuid`+SMBIOS UUID/卷序列号真实读取、换主板/重装后哈希变化、跨用户/跨机器密文不可解；自动化只用合成指纹，Windows 临时目录真实 DPAPI 已验证但不代表真实硬件变化。
 8. **公网/WAN、跨 NAT、真实多台设备、丢包/路径 MTU**：自动化端到端均在回环完成；任务书阶段 D 为条件项，无第二台外网主机/不可控防火墙时如实 `NOT RUN`。
 9. **GitHub Actions 实际运行、`wails build` 可复现性、代码签名、第三方依赖/供应链审计**：工作流仅本地 YAML/静态检查；重建 exe 未必逐字节复现；exe 未签名；不做供应链审计。
-10. **发布冻结动作（captain）**：annotated `v0.2.2` 标签、`game-link-v0.2.2-source.tar.gz`/`.zip`、新版 `dist/SHA256SUMS`、复测交接说明、`dist/compat/` 下的 v0.2.0 兼容输入与 `COMPAT-SHA256SUMS`、推送与 Release 附件仍是待办（`t6` 已清理 `dist/` 旧 v0.2.1 归档/旧 `SHA256SUMS`/旧交接并提交 `main`）；归档自身哈希不写入本文，以冻结后的 `SHA256SUMS` 为准。仓库未配置远端时推送与 GitHub Release 上传由维护者执行。
+10. **发布冻结动作（captain）**：已完成本地冻结——annotated `v0.2.2` 标签、`game-link-v0.2.2-source.tar.gz`/`.zip`、新版 `dist/SHA256SUMS`、`RETEST-HANDOFF-v0.2.2.md`、`dist/compat/` v0.2.0 兼容输入与 `COMPAT-SHA256SUMS` 均已生成；归档自身哈希只写入校验文件/交接说明。仓库未配置远端，推送与 GitHub Release 上传由维护者执行。
 
 ## 5. 发布后人工复核与外部复测
 
@@ -125,7 +125,7 @@ sha256sum GameLink.exe     # 以 Release 随附 SHA256SUMS 为准
 ## 7. 相关文档
 
 - [`README.md`](../README.md)：总览、功能、角色权限矩阵、从 v0.1.x 全新初始化与 v0.2.0/v0.2.1→v0.2.2 升级提示、Windows 人工复核清单、安全提示、已知限制与验证边界
-- [`release.md`](release.md)：v0.2.2 完整发布清单（交付物、校验值位置、构建/使用命令、已执行证据、未实跑边界、发布检查表；t6 已回填最终证据，最终冻结状态以 captain 冻结后为准）
+- [`release.md`](release.md)：v0.2.2 完整发布清单（交付物、校验值位置、构建/使用命令、已执行证据、未实跑边界、发布检查表；t6 已回填最终证据，captain 已完成本地冻结）
 - [`final-acceptance-v0.2.2.md`](final-acceptance-v0.2.2.md)：v0.2.2 最终集成验收报告（PASS/Windows 可执行范围；差异审查、LN-R021-01、版本/产物核对、质量门与回归证据、`dist/` 清理、未实跑边界与 captain 冻结交接清单）
 - [`server-retest-v0.2.2.md`](server-retest-v0.2.2.md)：Linux 多轮 `-race`、Docker/systemd 8443/443 冒烟与 v0.2.0→v0.2.2 保数据升级复测任务书（安全规则/交付校验/验收/报告格式自包含）
 - [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §10：v0.2.2 独立 QA 复验；[`tests/QA-REPORT-v0.2.1.md`](../tests/QA-REPORT-v0.2.1.md)：v0.2.1 QA 原文归档；[`tests/QA-REPORT-v0.2.0.md`](../tests/QA-REPORT-v0.2.0.md)：v0.2.0 QA 原文归档
@@ -136,4 +136,4 @@ sha256sum GameLink.exe     # 以 Release 随附 SHA256SUMS 为准
 
 ---
 
-*本文档为 v0.2.2 发布候选状态（`t6/release-v022` 集成完成，待 captain 冻结）：测试修复、版本升级、桌面重建、独立 QA、文档更新与最终集成验收/候选复跑/`dist/` 旧文件清理均已完成并提交 `main`；captain 冻结（标签、v0.2.2 源码归档、新版 `SHA256SUMS`、交接说明、兼容输入）尚未执行。真实 Linux 多轮 `-race`、Docker/systemd 实机、v0.2.0→v0.2.2 保数据升级与真实 Windows 桌面人工复核仍待外部完成；最终校验值以随附 `SHA256SUMS` 与实际交付文件为准。*
+*本文档已按 v0.2.2 冻结后状态更新：测试修复、版本升级、桌面重建、独立 QA、文档更新、最终集成与本地发布冻结（标签、源码归档、新版 `SHA256SUMS`、交接说明、兼容输入）均已完成；真实 Linux 多轮 `-race`、Docker/systemd 0.2.2 实机、v0.2.0→v0.2.2 保数据升级与真实 Windows 桌面人工复核仍待外部完成；最终校验值以随附 `SHA256SUMS`/`COMPAT-SHA256SUMS` 与实际交付文件为准。仓库未配置远端，推送/Release 由维护者执行。*
