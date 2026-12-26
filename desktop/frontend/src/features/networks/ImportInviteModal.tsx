@@ -31,7 +31,7 @@ export function ImportInviteModal({ onClose, onImported }: ImportInviteModalProp
     try {
       const network = await bridge.importInvite({ code: code.trim() });
       await refresh();
-      toast('success', `已加入「${network.name}」，你的身份为访客；房主或管理员可以调整你的角色`);
+      toast('success', `已加入「${network.name}」，你的身份为访客`);
       onImported(network);
       onClose();
     } catch (err) {
@@ -44,7 +44,7 @@ export function ImportInviteModal({ onClose, onImported }: ImportInviteModalProp
   return (
     <Modal
       title="导入邀请码加入网络"
-      subtitle="粘贴好友分享的 GLI2 邀请码。加入后你的身份一律为访客（可访问在线隧道，不能创建隧道或分享邀请码）。"
+      subtitle="粘贴好友分享的邀请码加入网络。"
       icon={<KeyRound size={20} />}
       tone="violet"
       size="md"
@@ -69,7 +69,7 @@ export function ImportInviteModal({ onClose, onImported }: ImportInviteModalProp
           label="邀请码（GLI2-…）"
           htmlFor="import-invite-code"
           error={error}
-          hint="邀请码包含中继服务器地址、证书指纹与一次性邀请密钥；本机核对证书指纹后才会连接。旧版 GLI1 邀请码不兼容 v0.2.4，请向房主索取新的邀请码。"
+          hint="邀请码包含服务器地址、证书指纹与一次性邀请密钥；本机核对指纹后才会连接。旧版 GLI1 邀请码不兼容 v0.2.5，请向房主索取新的邀请码。"
         >
           <textarea
             id="import-invite-code"
@@ -90,7 +90,7 @@ export function ImportInviteModal({ onClose, onImported }: ImportInviteModalProp
 
         <div className="v2-note v2-note--info">
           <span>
-            <strong>加入一律为访客：</strong>通过邀请码加入的成员初始角色是访客；需要创建隧道或分享邀请码时，请让房主或管理员把你的角色调整为玩家或管理员。
+            <strong>加入一律为访客：</strong>新成员只能访问在线隧道，不能创建隧道或分享邀请码；需要时可由房主或管理员调整角色。
           </span>
         </div>
 

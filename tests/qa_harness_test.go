@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -516,6 +517,11 @@ func (c *qaCluster) joinWith(t *testing.T, code, name string, fp *qaFP) (*qaClie
 	cl := newQAClient(t, c.env, fp, name)
 	st := cl.importInvite(code)
 	qaWaitOnline(t, c.host.mgr, c.nid, 6*time.Second)
+	// 跨客户端快照屏障：新成员由另一客户端加入；等房主自己的公开快照看到其在线后再返回。后续房主侧
+	// SetMemberRole/KickMember 等 API 会按房主本地快照预检目标成员是否存在/当前角色，不能只靠新成员自己的状态。
+	qaWaitMember(t, c.host.mgr, c.nid, st.MyMemberID, 6*time.Second, "host snapshot sees joined member online", func(m protocol.Member) bool {
+		return m.Online
+	})
 	return cl, st
 }
 
@@ -533,6 +539,12 @@ func (c *qaCluster) hostStatus() client.NetworkStatus {
 // setRole 由 actor 修改成员角色；等待目标客户端与房主快照反映新角色。
 func (c *qaCluster) setRole(t *testing.T, actor *qaClient, target *qaClient, mid string, role protocol.Role) {
 	t.Helper()
+	// 跨客户端预检屏障：SetMemberRole 按 actor 自己的快照预检目标成员存在性与当前角色（CanManageRole）。
+	// actor 尚未应用目标成员加入/上次角色变更时，会本地 MEMBER_NOT_FOUND 或按旧角色误判；先等 actor 快照看到目标成员。
+	qaWaitStatus(t, actor.mgr, c.nid, 5*time.Second, "actor snapshot sees target member before SetMemberRole", func(s client.NetworkStatus) bool {
+		_, ok := qaMember(s, mid)
+		return ok
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	if _, err := actor.mgr.SetMemberRole(ctx, c.nid, mid, role); err != nil {
@@ -637,6 +649,24 @@ func qaTunnel(st client.NetworkStatus, sid string) (protocol.Tunnel, bool) {
 	return protocol.Tunnel{}, false
 }
 
+// qaTunnelBrief 生成单条隧道的公开快照诊断（所有者、启停/在线、完整锁元数据、配额/访客保留），
+// 仅供 qaWait* 超时失败信息使用，不参与任何通过/失败判定。
+func qaTunnelBrief(tt protocol.Tunnel) string {
+	lock := "nil"
+	if tt.Lock != nil {
+		actor := tt.Lock.ActorID.String()
+		if tt.Lock.ActorID.IsZero() {
+			actor = "zero"
+		}
+		lock = fmt.Sprintf("{level=%q actor_role=%v actor_id=%s}", tt.Lock.Level, tt.Lock.ActorRole, actor)
+	}
+	owner := tt.OwnerType
+	if tt.OwnerType == protocol.OwnerTypeMember {
+		owner += "/" + qaShort(tt.OwnerID.String())
+	}
+	return fmt.Sprintf("name=%q owner=%s enabled=%v online=%v lock=%s quota_disabled=%v guest_retained=%v", tt.Name, owner, tt.Enabled, tt.Online, lock, tt.QuotaDisabled, tt.GuestRetained)
+}
+
 func qaWaitMember(t *testing.T, m *client.Manager, nid, mid string, timeout time.Duration, what string, cond func(protocol.Member) bool) protocol.Member {
 	t.Helper()
 	var last protocol.Member
@@ -673,7 +703,11 @@ func qaWaitTunnel(t *testing.T, m *client.Manager, nid, sid string, timeout time
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for tunnel %s %s (found=%v enabled=%v online=%v lock=%v quota=%v retained=%v)", qaShort(sid), what, found, last.Enabled, last.Online, last.Lock != nil, last.QuotaDisabled, last.GuestRetained)
+			detail := "not present in snapshot"
+			if found {
+				detail = qaTunnelBrief(last)
+			}
+			t.Fatalf("timed out waiting for tunnel %s %s (found=%v enabled=%v online=%v lock=%v quota=%v retained=%v; %s)", qaShort(sid), what, found, last.Enabled, last.Online, last.Lock != nil, last.QuotaDisabled, last.GuestRetained, detail)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -682,6 +716,110 @@ func qaWaitTunnel(t *testing.T, m *client.Manager, nid, sid string, timeout time
 func qaWaitTunnelOnline(t *testing.T, m *client.Manager, nid, sid string, timeout time.Duration) protocol.Tunnel {
 	t.Helper()
 	return qaWaitTunnel(t, m, nid, sid, timeout, "online", func(tt protocol.Tunnel) bool { return tt.Online })
+}
+
+// qaWaitTunnelAdminLock 等待 m 的公开快照中隧道 sid 已应用“管理员级锁”：Lock.Level=admin、ActorRole=admin、
+// ActorID=actorMID，且锁不改 enabled（Enabled=true）、强制离线（Online=false）。
+// 用作跨客户端锁断言前的同步屏障：若 actor 自己的快照尚未应用锁，SetTunnelEnabled(true) 会按旧快照
+// t.Enabled==true 幂等返回 nil，UnlockTunnel 会按旧快照 t.Lock==nil 本地返回 TUNNEL_NOT_LOCKED，均不是服务端裁决。
+func qaWaitTunnelAdminLock(t *testing.T, m *client.Manager, nid, sid string, timeout time.Duration, what, actorMID string) protocol.Tunnel {
+	t.Helper()
+	return qaWaitTunnel(t, m, nid, sid, timeout, what+" (want admin lock level=admin actor_role=admin actor_id="+qaShort(actorMID)+" enabled=true online=false)", func(tt protocol.Tunnel) bool {
+		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelAdmin && tt.Lock.ActorRole == protocol.RoleAdmin &&
+			tt.Lock.ActorID.String() == actorMID && tt.Enabled && !tt.Online
+	})
+}
+
+// qaWaitTunnelHostLock 等待 m 的公开快照中隧道 sid 已应用“房主级锁”：Lock.Level=host、ActorRole=host、
+// ActorID 为零值（房主锁不记录成员 ID），且 Enabled=true、Online=false。用作所有者/其他管理员据此断言前的同步屏障。
+func qaWaitTunnelHostLock(t *testing.T, m *client.Manager, nid, sid string, timeout time.Duration, what string) protocol.Tunnel {
+	t.Helper()
+	return qaWaitTunnel(t, m, nid, sid, timeout, what+" (want host lock level=host actor_role=host actor_id=zero enabled=true online=false)", func(tt protocol.Tunnel) bool {
+		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelHost && tt.Lock.ActorRole == protocol.RoleHost &&
+			tt.Lock.ActorID.IsZero() && tt.Enabled && !tt.Online
+	})
+}
+
+// qaWaitTunnelUnlockedDisabled 等待 m 的公开快照中隧道 sid 已应用解锁且保持停用离线：Lock=nil、Enabled=false、
+// Online=false。用于管理员/房主解锁后、所有者重新启用前的同步屏障：若快照仍是旧锁，SetTunnelEnabled(true)
+// 会被本地预检以 TUNNEL_LOCKED 拒绝而到不了服务端（解锁不自动恢复 enabled）。
+func qaWaitTunnelUnlockedDisabled(t *testing.T, m *client.Manager, nid, sid string, timeout time.Duration, what string) protocol.Tunnel {
+	t.Helper()
+	return qaWaitTunnel(t, m, nid, sid, timeout, what+" (want lock=nil enabled=false online=false)", func(tt protocol.Tunnel) bool {
+		return tt.Lock == nil && !tt.Enabled && !tt.Online
+	})
+}
+
+// qaWaitSnapshotView 等待客户端 m 自己的公开快照同时满足：在线/已连接/有快照；memberRoles 中每个成员均已出现且当前
+// 角色符合（成员 ID → 期望角色）；tunnels 中每条隧道均已出现且满足 cond（cond 为 nil 仅要求存在）。
+//
+// 用作跨客户端操作前的同步屏障：LockTunnel/UnlockTunnel/SetTunnelEnabled/DeleteTunnel/UpdateTunnel/SetMemberRole/
+// KickMember/GenerateInvite/ToggleAllTunnels 等公开 API 会按调用者自己的本地快照预检或幂等返回；其他客户端刚完成的
+// 状态（隧道出现、角色变化、锁变化）若尚未经服务端广播应用到调用者快照，调用者会本地返回 TUNNEL_NOT_FOUND/
+// MEMBER_NOT_FOUND/TUNNEL_NOT_LOCKED 等与预期不同的错误码，或把本应被拒绝的操作当作幂等 no-op。10ms 采样间隔，
+// 超时输出该客户端公开状态与成员/隧道差异诊断；不改变任何断言或产品等待上限。
+func qaWaitSnapshotView(t *testing.T, m *client.Manager, nid string, timeout time.Duration, what string, memberRoles map[string]protocol.Role, tunnels map[string]func(protocol.Tunnel) bool) client.NetworkStatus {
+	t.Helper()
+	var last client.NetworkStatus
+	sawStatus := false
+	deadline := time.Now().Add(timeout)
+	for {
+		if st, ok := m.Status(nid); ok {
+			last, sawStatus = st, true
+			if st.State == client.StateOnline && st.Connected && st.HasSnapshot {
+				ready := true
+				for mid, role := range memberRoles {
+					mm, ok := qaMember(st, mid)
+					if !ok || mm.Role != role {
+						ready = false
+					}
+				}
+				if ready {
+					for sid, cond := range tunnels {
+						tt, ok := qaTunnel(st, sid)
+						if !ok || (cond != nil && !cond(tt)) {
+							ready = false
+						}
+					}
+				}
+				if ready {
+					return st
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			parts := make([]string, 0, 2+len(memberRoles)+len(tunnels))
+			if !sawStatus {
+				parts = append(parts, "status missing")
+			} else {
+				parts = append(parts, fmt.Sprintf("state=%s connected=%v hasSnapshot=%v hostOnline=%v rev=%d", last.State, last.Connected, last.HasSnapshot, last.HostOnline, last.Revision))
+			}
+			mids := make([]string, 0, len(memberRoles))
+			for mid := range memberRoles {
+				mids = append(mids, mid)
+			}
+			sort.Strings(mids)
+			for _, mid := range mids {
+				mm, ok := qaMember(last, mid)
+				parts = append(parts, fmt.Sprintf("member[%s] found=%v role=%v want_role=%v", qaShort(mid), ok, mm.Role, memberRoles[mid]))
+			}
+			sids := make([]string, 0, len(tunnels))
+			for sid := range tunnels {
+				sids = append(sids, sid)
+			}
+			sort.Strings(sids)
+			for _, sid := range sids {
+				tt, ok := qaTunnel(last, sid)
+				if !ok {
+					parts = append(parts, fmt.Sprintf("tunnel[%s] missing", qaShort(sid)))
+					continue
+				}
+				parts = append(parts, "tunnel["+qaShort(sid)+"] "+qaTunnelBrief(tt))
+			}
+			t.Fatalf("timed out waiting for %s (nid=%s): %s", what, qaShort(nid), strings.Join(parts, "; "))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // qaWaitTunnelsReady 是 UDP/重启回显前的数据面就绪屏障（v0.2.4 与 client 包 waitTunnelsReady 同步点对齐）：
@@ -1102,8 +1240,8 @@ func callErrAPI(t *testing.T, c *rawClient, typ protocol.MessageType, req any, w
 
 func (c *rawClient) hello() protocol.ServerHelloData {
 	c.t.Helper()
-	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.4：2.0.4；协议仍 gamelink/2）。
-	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.4", Platform: "test"})
+	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.5：2.0.5；协议仍 gamelink/2）。
+	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.5", Platform: "test"})
 	if sh.Protocol != protocol.ProtocolVersion {
 		c.t.Fatalf("SERVER_HELLO.protocol = %d, want %d", sh.Protocol, protocol.ProtocolVersion)
 	}
@@ -1616,6 +1754,24 @@ func tcpEchoTaggedVia(t *testing.T, addr, wantBanner string, payload []byte) {
 	if !bytes.Equal(got, payload) {
 		t.Fatalf("tcp echo via %s mismatch", addr)
 	}
+}
+
+// qaDialTCPReady 在超时内重试拨号 addr（每次 200ms 时限、10ms 采样间隔），返回首个成功连接；失败 t.Fatalf。
+// 用于请求者公开快照显示隧道 Online 之后、relay.syncNetwork 完成回环监听绑定之前的窗口：Status 快照应用先于
+// syncNetwork 绑定（ListenErrors 此时仍为空），单次 Dial 可能撞上尚未绑定的端口而失败；测试不能把这次瞬时失败
+// 当作“无需发起请求”而跳过后续的 RelayErrors / 负向数据面断言。本 helper 只等待映射就绪，不放宽任何后续断言或期限。
+func qaDialTCPReady(t *testing.T, timeout time.Duration, addr string) net.Conn {
+	t.Helper()
+	var conn net.Conn
+	qaWaitFor(t, timeout, "tcp dial "+addr+" (requester loopback mapping ready)", func() bool {
+		c, err := net.DialTimeout("tcp4", addr, 200*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		conn = c
+		return true
+	})
+	return conn
 }
 
 // tcpExpectNoListener 断言 addr 在一段稳定观察期内不可连接（映射未建立或已撤销）。

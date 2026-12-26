@@ -1,7 +1,7 @@
 # Game Link（鸽链）安全说明
 
-> 适用范围：Game Link（鸽链）**v0.2.4**（测试可靠性补丁）、协议版本 `2`（`gamelink/2`）、`gamelink-server` `0.2.4`、客户端核心 `client`（CLI `2.0.4`）与 Windows 图形客户端 `0.2.4`。v0.1.x 与 v0.2.x（当前 v0.2.4）不兼容。
-> **v0.2.4 是 v0.2.3 的测试可靠性补丁**：协议、加密/派生规则、数据格式、角色矩阵、加固基线、部署端口、安全模型与客户端/桌面功能相对 v0.2.3 无变化，不新增功能、权限或命令；服务端与客户端仅版本字符串/注释，`server/` 产品代码零改动；桌面仅版本元数据/文案与重建 exe。**唯一缺陷修复 LN-R023-01 位于 `tests/`**：v0.2.3 外部 Linux 复测中 QA04 `-count=200` 的 1/200 次 `PORT_CONFLICT` 源于旧测试夹具 `freeTCPPort` 连续 bind-close 的端口复用（服务端按 `(协议, 外部端口)` 唯一规则正确拒绝）；v0.2.4 引入按顶层测试作用域隔离的 TCP/UDP 端口分配器（统一已用集合、真实 bind 探测、非临时范围 `20000–29999`、不长期占位、耗尽明确报错），全部 `free*` 与 `reserveUDPAddr` 经分配器，新增 7 个 `TestPortAllocator*` 回归；未弱化 `PORT_CONFLICT` 断言或任何安全断言。独立 QA 在 `tests/` 同步强化数据面同步屏障与 `udpRoundTripVia` 严格 `ok` 判定，回显超时未放宽。**继承修复**：v0.2.3 的客户端运行时修复 **LN-R022-01**（所有者重连后等待首个网络视图登记再处理提前到达的 UDP 数据报/入站 TCP 流，`syncCh` 唤醒、异常上限 2s、显式移除的网络立即丢弃；不涉及认证、加密、权限或存储变更）已由外部独立 Linux 真实 `-race` 关闭（连续 8/8 轮完整 `-race ./...`、定向压力全过），v0.2.4 未改 `client/` 运行逻辑、继承该修复；v0.2.2 的 LN-R021-01（测试同步）与 v0.2.1 的 LN-001（`GLFILE2` 回退容器魔数同步）、LN-002（一次性 `invite list` 初始同步时序）、LN-003（QA04 测试重启竞态屏障）在 v0.2.3 外部复测均 PASS。**LN-R023-02（v0.2.4 记录的已知低风险产品边界/已知限制，非安全漏洞、非阻断、运行时未改）**：Linux 上若 `external_port` 落在 OS 临时端口范围，所有者重连新建的 QUIC wildcard socket 可能抢占刚释放的端口，使请求者回环监听 `bind: address already in use`；见 §7 第 14 条与 [`release-v0.2.4.md`](release-v0.2.4.md) §6。安全模型与威胁边界未变化；独立 QA 见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12，详见 [`release-v0.2.4.md`](release-v0.2.4.md)。
+> 适用范围：Game Link（鸽链）**v0.2.5**（功能版本：官方扩展框架与扩展页、Windows 虚拟局域网扩展、服务端可选 VLAN 能力、测试同步修复 LN-R024-01、静态界面文案精简）、协议版本 `2`（`gamelink/2`）、`gamelink-server` `0.2.5`、客户端核心 `client`（CLI `2.0.5`）与 Windows 图形客户端 `0.2.5`、官方扩展 `virtual-lan 1.0.0`（仅 Windows）。v0.1.x 与 v0.2.x（当前 v0.2.5）不兼容；v0.2.0–v0.2.4→v0.2.5 兼容（保数据）。
+> **v0.2.5 安全相关变化摘要**：协议仍 `gamelink/2`（`ProtocolVersion=2`/ALPN `gamelink/2`/`DatagramVersion=2`）、`GLI2`、v2 配置/状态、`GLFILE2`/`GLDPAPI2`、既有角色/权限/邀请/锁定/配额与加密/密钥派生规则均未改变或放宽；新增的是**官方扩展供应链**（Ed25519 签名清单 + 内嵌官方公钥信任根 + SHA-256/大小/zip 白名单结构/`extension.json` 一致性校验；仅从已签名清单指定的官方 GitHub Releases 在线下载；仅用户手动点击安装/更新/启用/停用/卸载；不后台自动更新、不降级、不支持离线包/第三方源/镜像；UAC 只用于调用已验签并位于受保护目录的受管 helper `install`/`uninstall`）与**可选的虚拟局域网**（`gamelink/2` 可选能力 `"vlan"`；房间/租约持久化在 `state_file` v2 可选 `vlan` 字段，无数据时省略；服务端强制角色/全局单房间/房间隔离/入向限速/有界重组；仅 IPv4 RFC1918 私网 L3，无 IPv6/ARP/L2/DHCP/DNS/默认网关/出口/NAT/ICMP 代答/公网转发；仅同房间在线持租约者互通；广播/组播仅同房间扇出；`GameLinkVlanHelper` 为随扩展安装的自动启动 `LocalSystem` 服务，本地受保护命名管道仅允许 SYSTEM/Administrators/登记用户 SID；helper 日志/错误事件不含 IPv4 载荷/密钥/凭据）。**中继服务端仍可见 VLAN IPv4 明文中继内容**；扩展签名只证明来源与完整性，不替代代码审计；helper/扩展包/exe 未做 Authenticode 代码签名（`wintun.dll` 为官方 Wintun 0.14.1 签名 `WireGuard LLC`）。**LN-R024-01（`tests/` 测试同步修复，非产品缺陷）** 不改客户端运行时、不弱化断言。**继承 LN-R023-02（低风险产品边界，运行时未改、非安全漏洞）**：Linux 上 `external_port` 落在 OS 临时端口范围时可能被所有者重连新建的 QUIC wildcard socket 抢占导致请求者回环监听 `address already in use`，建议避开临时端口范围（见 §7 第 14 条）。**验证边界**：独立 QA（`t9/qa-v025`）在 Windows 本机可执行范围 + WSL2 Linux 真实 `-race` + 离线/本地发布物一致性上 PASS（详见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13）；**真实 Wintun 驱动/SCM 服务/UAC/防火墙实际生效/双机广播与 mDNS/SSDP/休眠恢复、真实 exe/WebView2/扩展页、真实 GitHub Actions/Release 在线签名发布与下载、外部 Linux/云主机/Docker/systemd 实机、Windows 原生 `-race` 均尚未实跑（NOT RUN）**。详见 [`release-v0.2.5.md`](release-v0.2.5.md)、[`extensions.md`](extensions.md)、[`virtual-lan.md`](virtual-lan.md) 与 [`extensions-vlan-guide.md`](extensions-vlan-guide.md)。
 > 本文如实说明「能防什么、不能防什么、误用会怎样」。线级安全要求见 [`protocol.md`](protocol.md) 相关章节，部署步骤见 [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)，架构与状态语义见 [architecture.md](architecture.md)。
 > 漏洞报告方式、支持版本与披露约定见 [`SECURITY.md`](../SECURITY.md)。
 
@@ -16,7 +16,9 @@
 - **设备指纹只是客户端自算的哈希**：Windows 读取 `MachineGuid` + SMBIOS UUID（均不可得时才用卷序列号），只在本地计算不可逆哈希并上送哈希；原始标识不落盘、不上送、不进日志。它**不是硬件证明**：修改过的客户端可以伪造/复制指纹，重装系统/换硬件会形成新身份。指纹用于设备绑定、防误入与拉黑，不是匿名或防多开。
 - **建房密钥（`glhost_...`）是房主最高权限凭证**：服务端只保存 v2 派生公钥，`init` 仅显示一次明文。请离线妥善保管；泄露即等于把该服务端上全部网络的房主能力交给对方，但不会直接泄露成员密码/游戏内容（仍可顶掉会话、改隧道、踢人、删网络）。
 - **服务端必须按最小权限加固**：非 root、只读根文件系统/程序、只开放一个 UDP 端口、仅持久化元数据（`state_file` v2，0600）、不记录负载与密钥。
-- **v0.2.x（自 v0.2.0 起，当前 v0.2.4）与 v0.1.x 不兼容**：旧配置/v1 状态/旧邀请码/旧客户端密钥密文均不迁移；必须服务端与所有客户端一起升级并全新初始化。**v0.2.0/v0.2.1/v0.2.2/v0.2.3→v0.2.4 则兼容**，保留 v2 数据与证书，一起升级到 `0.2.4`（客户端核心/CLI `2.0.4`、桌面 `0.2.4`）即可；沿用原证书则指纹不变，无需重新分发仍有效的邀请码。
+- **v0.2.x（自 v0.2.0 起，当前 v0.2.5）与 v0.1.x 不兼容**：旧配置/v1 状态/旧邀请码/旧客户端密钥密文均不迁移；必须服务端与所有客户端一起升级并全新初始化。**v0.2.0/v0.2.1/v0.2.2/v0.2.3/v0.2.4→v0.2.5 则兼容**，保留 v2 数据与证书，一起升级到 `0.2.5`（客户端核心/CLI `2.0.5`、桌面 `0.2.5`）即可；沿用原证书则指纹不变，无需重新分发仍有效的邀请码。启用虚拟局域网需服务端与桌面都为 `0.2.5`；回退旧服务端前备份并接受含 `vlan` 状态可能丢弃 VLAN 房间/租约。
+- **官方扩展只信内嵌官方公钥**：清单来自固定官方 URL 且必须 Ed25519 验签通过；扩展包只从已签名清单指定的官方 GitHub Releases 资产下载，并校验签名覆盖的 SHA-256/字节数、zip 白名单结构与 `extension.json` 一致性后才安装；未通过验证的包不解压落盘、不执行。客户端不信任清单内自带的密钥/算法/任意 URL，不接受第三方源/镜像/离线包/降级/后台自动更新。扩展日志与状态不含密钥/载荷。
+- **虚拟局域网不是出口或匿名网络**：只在同房间在线持租约者之间转发 IPv4 私网流量；没有 IPv6、默认网关、NAT、DNS 或公网转发；访客不可加入/持有租约；被降级访客、踢出、离开、删房、删网会释放租约；跨房间/跨网络严格隔离；流量仍经中继并明文可见；`GameLinkVlanHelper` 以 `LocalSystem` 运行但仅暴露受保护本地管道，不信任客户端自报身份。
 
 ## 1. 威胁模型
 
@@ -238,21 +240,21 @@
 
 - [ ] 定期备份 `state_file`（v2）、服务端配置（`version: 2`）与证书/私钥（加密保存、限制访问）；建房密钥单独离线备份。备份后可用 `healthcheck`/重启恢复演练验证。
 - [ ] 在测试环境验证恢复流程：沿用同一 `cert_file`/`key_file` 时指纹不变；`state_file` v2 恢复后网络、角色、隧道参数/锁/配额/保留标记、邀请记录与封禁指纹回到备份时刻（在线状态重置为离线，客户端重连恢复）。
-- [ ] **v0.2.x 小版本升级**（含 v0.2.0/v0.2.1/v0.2.2/v0.2.3→v0.2.4）只替换可执行文件/镜像、保留 v2 配置/证书/私钥/`state_file` 与客户端数据；升级前备份、升级后核对版本 `0.2.4 (protocol v2)`、指纹未变、状态仍在与客户端重连。v0.2.4 是测试可靠性补丁（`tests/` 端口分配器修复 LN-R023-01，产品运行逻辑/协议/权限与 v0.2.3 相同），服务端/CLI/桌面仍应一起升至 `0.2.4`/`2.0.4`。v0.2.3 外部 Linux 已实测 B4 Docker 与 C-upgrade systemd 的 v0.2.0→v0.2.3 保数据升级 PASS（原配置/证书/私钥哈希不变、网络/成员/角色/邀请/隧道保留、旧有效邀请码独立指纹导入成功、state v2 无明文）；v0.2.4 服务端产品代码与数据格式相同，继承该兼容性；v0.2.4 自身的 0.2.4 实机冒烟与可选 B4/C-upgrade v0.2.0→v0.2.4 见 [server-retest-v0.2.4.md](server-retest-v0.2.4.md)。
-- [ ] **从 v0.1.x 升级到 v0.2.4**：不是替换二进制即可。备份旧数据 → 停旧服务 → 归档并移走旧 v1 配置、证书与 `state_file` → 用 v0.2.4 **全新 `init`**（Docker `--listen 0.0.0.0:8443`；systemd `--listen 0.0.0.0:443` 与 v2 路径）→ 启动空状态 v2 服务 → 重新创建网络/分发新 `GLI2` 邀请码。回滚 v0.1.x 时二进制、旧配置/证书/v1 状态必须一起回到备份；不要混用版本（回滚后 v2 期间产生的新数据不会被 v1 理解）。详见 [release-v0.2.4.md](release-v0.2.4.md)、[deploy-docker.md](deploy-docker.md) 第 10.4 节、[deploy-systemd.md](deploy-systemd.md) 第 10.4 节。
-- [ ] v0.1.0→v0.1.1 的 Docker 端口迁移与旧复测说明仅属历史，见归档的 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.4 的 Docker 默认仍是 8443/udp、systemd 仍是 443/udp。
+- [ ] **v0.2.x 小版本升级（含 v0.2.0/v0.2.1/v0.2.2/v0.2.3/v0.2.4→v0.2.5）** 只替换可执行文件/镜像、保留 v2 配置/证书/私钥/`state_file` 与客户端数据；升级前备份、升级后核对版本 `0.2.5 (protocol v2)`、指纹未变、状态仍在与客户端重连。v0.2.5 新增可选 VLAN（服务端与客户端共同支持；旧状态无 `vlan` 正常加载；含 `vlan` 的新状态由 0.2.5 重启恢复，但旧 0.2.4 读取后可能丢弃 VLAN 数据，回退前备份并知悉）；服务端/CLI/桌面应一起升至 `0.2.5`/`2.0.5`/`0.2.5`。v0.2.5 的 0.2.5 镜像/systemd 实机冒烟与 v0.2.4→v0.2.5 升级冒烟见 [server-retest-v0.2.5.md](server-retest-v0.2.5.md)（NOT RUN，待外部）。
+- [ ] **从 v0.1.x 升级到 v0.2.5**：不是替换二进制即可。备份旧数据 → 停旧服务 → 归档并移走旧 v1 配置、证书与 `state_file` → 用 v0.2.5 **全新 `init`**（Docker `--listen 0.0.0.0:8443`；systemd `--listen 0.0.0.0:443` 与 v2 路径）→ 启动空状态 v2 服务 → 重新创建网络/分发新 `GLI2` 邀请码。回滚 v0.1.x 时二进制、旧配置/证书/v1 状态必须一起回到备份；不要混用版本。详见 [release-v0.2.5.md](release-v0.2.5.md)、[deploy-docker.md](deploy-docker.md) 第 10.4 节、[deploy-systemd.md](deploy-systemd.md) 第 10.4 节。
+- [ ] v0.1.0→v0.1.1 的 Docker 端口迁移与旧复测说明仅属历史，见归档的 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.5 的 Docker 默认仍是 8443/udp、systemd 仍是 443/udp，不新增端口。
 
 ### 5.5 服务端被入侵后的应急顺序
 
 1. 隔离主机（停止服务或断网），保留现场与日志用于取证；通知成员暂停使用。
 2. 备份后归档旧配置/状态；轮换建房密钥并重新生成服务端证书/私钥（**指纹改变**）；准备全新空状态（不信任被入侵后的 `state_file`，其内容可能被篡改，且状态里保存了成员指纹哈希/邀请哈希/封禁记录）。
-3. 用新指纹与新建房密钥启动 v0.2.4 服务端；为各网络重新创建并分发新的 `GLI2` 邀请码；旧邀请码、旧封禁、旧成员全部作废。
+3. 用新指纹与新建房密钥启动 v0.2.5 服务端；为各网络重新创建并分发新的 `GLI2` 邀请码；旧邀请码、旧封禁、旧成员全部作废，并清除不再可信的扩展/旧 VLAN 状态。
 4. 成员端清空旧数据目录并重新导入新邀请码（旧设备种子/旧成员身份不应再被视为可信）；房主端更新服务器指纹与新建房密钥。若房主电脑也可能被入侵，另换一台受信设备管理房主身份。
 5. 复盘入口（弱 SSH、未更新组件、混布服务、泄露的证书私钥、`secrets.dat`/建房密钥备份、过宽的备份访问权限等）。
 
 ## 6. Docker 与 UFW / 宿主防火墙的风险
 
-Docker 与宿主防火墙（UFW、firewalld、直接写 nftables/iptables）的交互是自建服务最常见的「以为关了、其实开着」来源，部署时务必了解（v0.2.4 的模板与 v0.1.1 相同，默认 8443/udp + host 网络 + 无 capability）：
+Docker 与宿主防火墙（UFW、firewalld、直接写 nftables/iptables）的交互是自建服务最常见的「以为关了、其实开着」来源，部署时务必了解（v0.2.5 的模板与 v0.1.1 相同，默认 8443/udp + host 网络 + 无 capability；VLAN 不新增服务端端口）：
 
 1. **`-p`/`ports:` 发布的端口会绕过 UFW。** Docker 把发布端口写成 `DOCKER`/`DNAT` 规则，在 UFW 的 `INPUT` 规则之前被处理。即使 `ufw status` 显示 `8443/udp DENY`，`ports: ["8443:8443/udp"]` 仍会把端口发布到所有网卡。不要在发布端口的同时依赖 UFW 拦截它；Docker 默认模板使用 host 网络且不发布 `ports:`。
 2. **`docker-proxy`（userland proxy）可能抹掉真实客户端 IP。** 桥接网络 + 端口发布下，连接可能经 `docker-proxy` 转发，服务端看到的源 IP 变成 Docker 网桥网关地址（如 `172.17.0.1`）。后果：按 IP 的连接数/认证失败/加入限速把**所有成员算成同一个 IP**，一个滥用者就能拖累所有人；日志里的客户端 IP 也失去意义。
@@ -289,10 +291,11 @@ sudo ss -lunp | grep ':8443'     # 仅应看到 gamelink-server 的 UDP 监听�
 8. **同机多网络依赖 `127.77.0.0/16` 回环网段**；非 Windows 测试回退的文件密钥存储（0600）与合成设备指纹不提供 DPAPI/硬件保护，仅限自动化测试。
 9. **成员加入无人工审核**：任何持有有效邀请码的设备都能作为访客加入，直到成员上限（默认 32，含离线成员）；离线成员仍占名额与配额。
 10. **状态依赖磁盘与服务端**：`state_file` 丢失/纯内存模式重启会丢失全部网络/角色/邀请/封禁；客户端 `secrets.dat` 丢失会丢失建房密钥/设备身份/自己的邀请明文（成员需新邀请码；房主可轮换）。
-11. **客户端形态限制**：Windows 图形客户端 + Go 客户端核心/测试 CLI；无移动端、无系统级常驻服务、无企业集中管理/审计、无自动更新器；图形客户端未签名。
-12. **v0.2.x（当前 v0.2.4）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1、v0.2.2、v0.2.3 与 v0.2.4 沿用；旧配置/状态/邀请码/密钥容器不迁移；详见 [release-v0.2.4.md](release-v0.2.4.md)（升级步骤）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
+11. **客户端形态限制**：Windows 图形客户端 + Go 客户端核心/测试 CLI；无移动端、无企业集中管理/审计、无自动更新器；图形客户端未签名。v0.2.5 新增的 `GameLinkVlanHelper` 仅为官方 Windows 虚拟局域网扩展按需安装的 `LocalSystem` 服务（不是通用后台服务），`gamelink-vlan-helper.exe`/扩展包/exe 未做 Authenticode 代码签名（`wintun.dll` 为官方 Wintun 0.14.1 签名 `WireGuard LLC`）。官方扩展仅 Windows，仅 `virtual-lan 1.0.0`，不存在离线/第三方源/自动更新通道。
+12. **v0.2.x（当前 v0.2.5）不兼容 v0.1.x**：该边界自 v0.2.0 引入，v0.2.1–v0.2.5 沿用；旧配置/状态/邀请码/密钥容器不迁移；详见 [release-v0.2.5.md](release-v0.2.5.md)（升级步骤）与 [release-v0.2.0.md](release-v0.2.0.md)（历史兼容矩阵）。
 13. **无抗 DDoS 承诺、无匿名性承诺**；运营者需自行负责所在司法辖区内的合规使用，只在自己拥有或获授权的服务器上部署，只中继你有权共享的游戏流量。
 14. **LN-R023-02（v0.2.4 记录的低风险产品边界/已知限制，非安全漏洞、非阻断、运行时未改）**：Linux 上请求者回环监听绑定 `127.77.x.y:P` 时，若外部端口 `P` 落在 OS 临时端口范围，所有者重连/`StartNetwork` 新建的 QUIC 客户端 UDP socket（内核分配 wildcard `0.0.0.0:<临时端口>`）可能恰好选中刚释放的同一 `P`；Linux 上 wildcard `0.0.0.0:P` 与特定地址 `127.77.x.y:P` 绑定互斥，请求者重新监听会持续 `bind: address already in use` 直到该 socket 关闭（实测 >10s 不恢复；`127.0.0.1:P` 与 `127.77.x.y:P` 可共存）。Windows 探针允许 wildcard 与 `127.0.0.1`/`127.77.54.1` 共存，该失败在 Windows 未复现。该边界不影响认证、加密、权限或数据持久性；v0.2.4 仅在 `tests/` 侧把夹具候选端口移出临时范围（`20000–29999`）并强化数据面同步屏障/严格 `ok` 判定，**产品运行时未修复**。**规避建议**：`external_port` 避开 Linux 默认临时范围 `32768–60999` 与 Windows 默认临时范围 `49152–65535`，优先使用 `8443`/`443` 等固定低位端口或 `20000–29999` 等非临时范围；若所有者重连/重启后映射持续不可用且客户端 `ListenErrors` 含 `address already in use`，可重启请求者客户端释放冲突 socket 或更换 `external_port`。后续版本可评估运行时避让（如监听冲突重试/端口选择策略）。
+15. **v0.2.5 扩展与虚拟局域网安全边界（如实披露）**：① 官方扩展签名只保证清单/包来自持有官方 Ed25519 私钥的发布者且未被篡改，不证明代码无缺陷/无恶意；安装后 helper 以 `LocalSystem` 运行并由 UAC 安装，用户应只使用官方来源并保持客户端/扩展更新。② 真实 GitHub Actions 签名发布、`EXT_VLAN_SIGNING_KEY` Secret 治理、在线下载/重定向与分支保护尚未在 GitHub 侧核验（NOT RUN）；生产私钥若泄露等同于可签发任意官方扩展，必须立即轮换信任根并重建客户端。③ 虚拟局域网仅房间内 IPv4 私网 L3 覆盖：无 IPv6/ARP/L2/DHCP/DNS/默认网关/出口/NAT/ICMP 代答/公网转发；中继服务端可见 VLAN IPv4 明文与流量元数据；同房间其他持租约成员可见房间内单播/广播/组播；房间内没有按成员/按服务的 ACL。④ 访客只读房间列表、不能加入或持有租约；被移出/降级/离开/删房/删网即清理租约，但租约无过期、离线成员保留并占用地址/容量（每房间 ≤64），管理员需主动回收。⑤ QUIC DATAGRAM 不可靠、无重传/保序；服务端与客户端默认入向限速（每连接 1000 包/s、4 MiB/s；每房间 5000 包/s、32 MiB/s）与有界重组，超限/违规静默丢弃，不能替代抗 DDoS 或可靠传输。⑥ `GameLinkVlanHelper` 管道 ACL、服务上下文隔离、Wintun 驱动加载、防火墙/网络位置实际生效、休眠恢复、真实双机发现与真实桌面 exe 交互尚未在真实环境验证（NOT RUN），自动化 fake/命令生成/进程内测试不构成已通过；在人工按清单复核前不得视为生产已验证。
 
 ## 8. 报告安全问题
 
@@ -303,5 +306,5 @@ sudo ss -lunp | grep ':8443'     # 仅应看到 gamelink-server 的 UDP 监听�
 - [protocol.md](protocol.md)：安全强制检查清单、错误码、角色权限辅助、邀请码/指纹格式、`state_file` v2、配置默认值。
 - [architecture.md](architecture.md)：组件、持久化网络、角色/邀请/指纹/配额/锁定、多所有者数据平面、寻址约束。
 - [client-v2-api.md](client-v2-api.md)：客户端核心的错误/终态/托盘/关闭行为。
-- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：加固后的部署示例、备份、轮换、v0.1.x→v0.2.4 全新初始化与 v0.2.0/v0.2.1/v0.2.2/v0.2.3→v0.2.4 保数据升级（含 `external_port` 避开系统临时端口范围的建议）。
-- [`SECURITY.md`](../SECURITY.md)：漏洞报告方式、支持版本与范围；[`LICENSE`](../LICENSE)：MIT 许可证；[release.md](release.md)、[release-v0.2.4.md](release-v0.2.4.md)：发布清单、升级与验证边界（v0.2.4 候选）；[server-retest-v0.2.4.md](server-retest-v0.2.4.md)：v0.2.4 Linux 聚焦复测任务书（A5 长压最高优先、A3 多轮 `-race` 回归、0.2.4 冒烟）；历史 [release-v0.2.3.md](release-v0.2.3.md)、[release-v0.2.2.md](release-v0.2.2.md)、[release-v0.2.1.md](release-v0.2.1.md)、[server-retest-v0.2.3.md](server-retest-v0.2.3.md)、[server-retest-v0.2.2.md](server-retest-v0.2.2.md)、[server-retest-v0.2.1.md](server-retest-v0.2.1.md)。
+- [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)：加固后的部署示例、备份、轮换、v0.1.x→v0.2.5 全新初始化与 v0.2.0–v0.2.4→v0.2.5 保数据升级（含 `external_port` 避开系统临时端口范围的建议与 VLAN 状态降级警告）。
+- [`SECURITY.md`](../SECURITY.md)：漏洞报告方式、支持版本与范围；[`LICENSE`](../LICENSE)：MIT 许可证；[extensions.md](extensions.md)、[virtual-lan.md](virtual-lan.md)、[extensions-vlan-guide.md](extensions-vlan-guide.md)：官方扩展/虚拟局域网契约与用户手册；[release.md](release.md)、[release-v0.2.5.md](release-v0.2.5.md)：发布清单、升级与验证边界（v0.2.5 候选）；[server-retest-v0.2.5.md](server-retest-v0.2.5.md)：v0.2.5 Linux 聚焦复测任务书；历史 [release-v0.2.4.md](release-v0.2.4.md)、[server-retest-v0.2.4.md](server-retest-v0.2.4.md)、[release-v0.2.3.md](release-v0.2.3.md)、[release-v0.2.2.md](release-v0.2.2.md)、[release-v0.2.1.md](release-v0.2.1.md)。

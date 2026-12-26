@@ -32,7 +32,7 @@ describe('TS Mock 适配器：v0.2 角色 / 邀请 / 隧道 / 托盘语义', () 
     const { bridge } = setup();
     const boot = await bridge.getBootstrap();
     expect(boot.mode).toBe('mock');
-    expect(boot.about.version).toBe('0.2.4');
+  expect(boot.about.version).toBe('0.2.5');
     expect(boot.preferences).toEqual({ nickname: '小明', deviceName: 'DESKTOP-7K3Q9M2', autoConnect: true, closeBehavior: 'ask' });
     expect(boot.limits).toMatchObject({ maxTunnelsPerNetwork: 32, playerTunnelQuota: 2, maxNicknameWidth: 16, maxInviteRecordsPerNetwork: 128 });
     expect(boot.networks.map((n) => [n.name, n.role])).toEqual([

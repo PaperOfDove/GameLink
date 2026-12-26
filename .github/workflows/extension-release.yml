@@ -1,0 +1,256 @@
+name: Extension Release
+
+# 手动触发的官方扩展发布流水线（v0.2.5）。
+# 只发布官方 virtual-lan 扩展：windows-latest 构建/自测扩展包 → 最小权限发布 job 使用
+# GitHub Actions Secret EXT_VLAN_SIGNING_KEY 签名清单（私钥从不打印/入库）→ 用内嵌生产公钥验签
+# 清单与 zip（大小/SHA-256/结构/extension.json）→ 创建/更新独立 Release（ext-vlan-v<version>）并上传
+# zip 与签名清单副本 → 最后把已签名 extensions/manifest.json 提交到 main。
+# 契约见 docs/extensions.md、extensions/README.md、extensions/schema/*.json。
+
+"on":
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Extension version (MAJOR.MINOR.PATCH)"
+        required: true
+        default: "1.0.0"
+        type: string
+      release_tag:
+        description: "Independent GitHub Release tag (must be ext-vlan-v<version>)"
+        required: true
+        default: "ext-vlan-v1.0.0"
+        type: string
+      min_client_version:
+        description: "Minimum desktop client application version"
+        required: true
+        default: "0.2.5"
+        type: string
+      min_server_version:
+        description: "Minimum server version"
+        required: true
+        default: "0.2.5"
+        type: string
+      dry_run:
+        description: "Build, sign and verify only in the runner; do not create a Release or commit the manifest"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+env:
+  EXT_ID: virtual-lan
+  EXT_VERSION: ${{ inputs.version }}
+  EXT_RELEASE_TAG: ${{ inputs.release_tag }}
+  EXT_ASSET_NAME: gamelink-ext-virtual-lan-${{ inputs.version }}.zip
+  EXT_MIN_CLIENT: ${{ inputs.min_client_version }}
+  EXT_MIN_SERVER: ${{ inputs.min_server_version }}
+  EXT_ARTIFACT_DIR: dist/extensions
+
+jobs:
+  build:
+    name: Build and test extension package (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate workflow inputs
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $semver = '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+          if ($env:EXT_VERSION -notmatch $semver) { throw "invalid version input: $env:EXT_VERSION" }
+          if ($env:EXT_MIN_CLIENT -notmatch $semver) { throw 'invalid min_client_version input (expected MAJOR.MINOR.PATCH)' }
+          if ($env:EXT_MIN_SERVER -notmatch $semver) { throw 'invalid min_server_version input (expected MAJOR.MINOR.PATCH)' }
+          if ($env:EXT_RELEASE_TAG -ne "ext-vlan-v$env:EXT_VERSION") { throw "release_tag must equal ext-vlan-v<version> (got: $env:EXT_RELEASE_TAG)" }
+          Write-Host "Extension: $env:EXT_ID $env:EXT_VERSION | release tag: $env:EXT_RELEASE_TAG | asset: $env:EXT_ASSET_NAME"
+          Write-Host "Minimum versions: client $env:EXT_MIN_CLIENT / server $env:EXT_MIN_SERVER"
+
+      - name: Bootstrap workspace Go toolchain (.tools/go, used by packaging script)
+        run: pwsh -NoProfile -File scripts/bootstrap-go.ps1
+
+      - name: Extension manifest and signing tool tests
+        env:
+          GOSUMDB: sum.golang.org
+        run: pwsh -NoProfile -File scripts/go.ps1 test -count=1 ./pkg/extmanifest/... ./cmd/gamelink-extsign/...
+
+      - name: Build extension package
+        env:
+          GOSUMDB: sum.golang.org
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifactDir = Join-Path (Get-Location).Path $env:EXT_ARTIFACT_DIR
+          $outFile = Join-Path $artifactDir $env:EXT_ASSET_NAME
+          New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+          $script = Join-Path 'extensions\virtual-lan\scripts' 'build-package.ps1'
+          if (-not (Test-Path $script)) { throw "missing packaging script: $script" }
+          # 以子进程调用（脚本内部可能 exit），不污染本步骤退出码。
+          pwsh -NoProfile -File $script -Version $env:EXT_VERSION -OutFile $outFile
+          if ($LASTEXITCODE -ne 0) { throw "build-package.ps1 failed (exit $LASTEXITCODE)" }
+          if (-not (Test-Path $outFile)) { throw "extension package was not produced: $outFile" }
+          $item = Get-Item $outFile
+          $sha = (Get-FileHash -Algorithm SHA256 -Path $outFile).Hash.ToLowerInvariant()
+          Write-Host "Built extension package: $($item.FullName)"
+          Write-Host "size=$($item.Length)"
+          Write-Host "sha256=$sha"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Extension package built`n- asset: ``$env:EXT_ASSET_NAME```n- size: $($item.Length) bytes`n- sha256: ``$sha``"
+
+      - name: Upload extension package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-package
+          path: dist/extensions/${{ env.EXT_ASSET_NAME }}
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: Sign, verify, publish Release and commit manifest
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # 仅本 job 需要 contents: write（创建/更新 Release + 推送 manifest 提交）；build job 只读。
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout main (for manifest commit)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download extension package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: extension-package
+          path: dist/extensions
+
+      - name: Build signing tool
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go build -trimpath -o dist/extensions/gamelink-extsign.exe ./cmd/gamelink-extsign
+          if ($LASTEXITCODE -ne 0) { throw 'go build gamelink-extsign failed' }
+
+      - name: Sign official manifest
+        # Secret 只在本步骤作为环境变量注入；绝不通过命令行参数传递、绝不打印/上传/写入 artifact。
+        env:
+          EXT_VLAN_SIGNING_KEY: ${{ secrets.EXT_VLAN_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:EXT_VLAN_SIGNING_KEY)) { throw 'EXT_VLAN_SIGNING_KEY secret is not configured in this repository' }
+          $asset = Join-Path $env:EXT_ARTIFACT_DIR $env:EXT_ASSET_NAME
+          if (-not (Test-Path $asset)) { throw "missing downloaded extension package: $asset" }
+          $signArgs = @(
+            'sign', '-in', 'extensions/manifest.json', '-out', 'extensions/manifest.json', '-create',
+            '-asset', $asset, '-id', $env:EXT_ID, '-version', $env:EXT_VERSION,
+            '-release-tag', $env:EXT_RELEASE_TAG, '-asset-name', $env:EXT_ASSET_NAME,
+            '-min-client-version', $env:EXT_MIN_CLIENT, '-min-server-version', $env:EXT_MIN_SERVER,
+            '-platforms', 'windows', '-json'
+          )
+          $signOut = & 'dist/extensions/gamelink-extsign.exe' @signArgs
+          if ($LASTEXITCODE -ne 0) { throw "manifest signing failed (exit $LASTEXITCODE)" }
+          $signOut | Write-Host
+
+      - name: Verify signed manifest and extension package with embedded official key
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asset = Join-Path $env:EXT_ARTIFACT_DIR $env:EXT_ASSET_NAME
+          $verifyOut = & 'dist/extensions/gamelink-extsign.exe' verify -in 'extensions/manifest.json' -asset $asset -id $env:EXT_ID -json
+          if ($LASTEXITCODE -ne 0) { throw "manifest/package verification failed (exit $LASTEXITCODE)" }
+          $verifyOut | Write-Host
+          $result = ($verifyOut -join "`n") | ConvertFrom-Json
+          if (-not $result.manifest_ok -or -not $result.asset_verified -or -not $result.package_layout_checked) {
+            throw 'verification result is missing required true flags'
+          }
+          if ($result.extension_id -ne $env:EXT_ID -or $result.extension_version -ne $env:EXT_VERSION -or $result.asset_name -ne $env:EXT_ASSET_NAME) {
+            throw 'verified manifest entry does not match workflow inputs'
+          }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Signed manifest verified`n- extension: ``$($result.extension_id) $($result.extension_version)```n- asset: ``$($result.asset_name)```n- size: $($result.size) bytes`n- sha256: ``$($result.sha256)```n- min client/server: $($result.min_client_version) / $($result.min_server_version)"
+
+      - name: Run manifest/signing contract tests against refreshed manifest
+        run: go test -count=1 ./pkg/extmanifest/... ./cmd/gamelink-extsign/...
+
+      - name: Publish independent Release and upload assets
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Probe `gh release view` may exit non-zero when the Release does not exist yet; inspect $LASTEXITCODE explicitly.
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ($env:EXT_RELEASE_TAG -ne "ext-vlan-v$env:EXT_VERSION") { throw "release_tag must equal ext-vlan-v<version> (got: $env:EXT_RELEASE_TAG)" }
+          $asset = Join-Path $env:EXT_ARTIFACT_DIR $env:EXT_ASSET_NAME
+          $manifestAsset = Join-Path $env:EXT_ARTIFACT_DIR 'extensions-manifest.json'
+          Copy-Item -Force 'extensions/manifest.json' $manifestAsset
+          $title = "Game Link Virtual LAN Extension v$env:EXT_VERSION"
+          $notes = "Official Game Link extension virtual-lan $env:EXT_VERSION. Asset: $env:EXT_ASSET_NAME (size/SHA-256 pinned in extensions/manifest.json). Signed manifest copy: extensions-manifest.json."
+          & gh release view $env:EXT_RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:EXT_RELEASE_TAG exists; updating title/notes and uploading assets (--clobber)."
+            & gh release edit $env:EXT_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
+            & gh release upload $env:EXT_RELEASE_TAG $asset $manifestAsset --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          } else {
+            Write-Host "Creating Release $env:EXT_RELEASE_TAG."
+            & gh release create $env:EXT_RELEASE_TAG $asset $manifestAsset --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          }
+          Write-Host "Release assets published for $env:EXT_RELEASE_TAG."
+
+      - name: Commit signed manifest to main
+        if: ${{ !inputs.dry_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add extensions/manifest.json
+          if (git diff --cached --quiet) {
+            Write-Host 'Signed manifest unchanged; nothing to commit.'
+            exit 0
+          }
+          git commit -m "chore(extensions): publish signed manifest for gamelink-ext-virtual-lan-$env:EXT_VERSION [skip ci]"
+          if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
+          $pushed = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            git fetch origin main
+            if ($LASTEXITCODE -ne 0) { throw 'git fetch origin main failed' }
+            git rebase origin/main
+            if ($LASTEXITCODE -ne 0) { throw 'git rebase origin/main failed (manifest conflict or rewritten history?)' }
+            git push origin HEAD:main
+            if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
+            Write-Host "git push attempt $attempt failed; retrying after refetch..."
+            Start-Sleep -Seconds 5
+          }
+          if (-not $pushed) { throw 'git push to main failed after 3 attempts (check branch protection rules)' }
+          Write-Host 'Signed manifest committed and pushed to main.'
+
+      - name: Dry-run notice
+        if: ${{ inputs.dry_run }}
+        run: |
+          Write-Host 'dry_run=true: signed manifest was generated and verified in the runner only; no Release was created/updated and no commit was pushed.'

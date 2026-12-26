@@ -40,6 +40,9 @@ import (
 const (
 	DatagramVersion uint8 = 2
 	DatagramKindUDP uint8 = 1
+	// DatagramKindVLAN 是 VLAN 覆盖层数据报（复用 QUIC DATAGRAM，见 vlan_datagram.go）。
+	// 同一连接上以第 1 字节（kind）区分：1=UDP 中继，2=VLAN 覆盖层；旧服务端/旧客户端会把 kind=2 当非法数据报丢弃。
+	DatagramKindVLAN uint8 = 2
 
 	// DatagramHeaderSize 是中继数据报固定头长度。
 	DatagramHeaderSize = 40
@@ -50,6 +53,15 @@ const (
 	// MaxUDPPayloadSize 是单个 UDP 载荷最大字节数（IPv4 UDP 实际上限）。
 	MaxUDPPayloadSize = 65507
 )
+
+// PeekDatagramKind 返回 QUIC DATAGRAM 应用层载荷的第 1 字节（kind）；载荷不足 2 字节返回 0。
+// 服务端/客户端据此在同一连接上分用 UDP 中继（DatagramKindUDP=1）与 VLAN 覆盖层（DatagramKindVLAN=2）。
+func PeekDatagramKind(pkt []byte) uint8 {
+	if len(pkt) < 2 {
+		return 0
+	}
+	return pkt[1]
+}
 
 // ErrInvalidDatagram 表示中继数据报头或分片非法。
 var ErrInvalidDatagram = errors.New("protocol: invalid relay datagram")

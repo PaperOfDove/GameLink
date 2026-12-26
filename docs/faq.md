@@ -1,8 +1,8 @@
 # Game Link（鸽链）常见问题（FAQ）
 
-> 适用于 **v0.2.4（协议 `gamelink/2`）**。文档中的地址、域名、密钥、ID 均为占位或合成示例：`<YOUR_SERVER_IP>`、`relay.example.com`、`127.77.0.1` 等；请替换为你自己的值。旧版 v0.1.x 的问答与行为见归档的 [`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.x（当前 v0.2.4）与它们**不兼容**。
-> **v0.2.4 是 v0.2.3 的测试可靠性补丁**：协议、邀请码/配置/状态格式、端口方案、权限语义、安全模型与桌面/客户端功能均与 v0.2.3 相同，不新增功能、命令或权限；服务端与客户端仅版本字符串/注释，桌面仅版本元数据/文案/测试期望并重建 exe。**唯一缺陷修复 LN-R023-01 在 `tests/`**（详见 A7）：v0.2.3 外部 Linux 复测中 QA04 `-count=200` 的 1/200 次 `PORT_CONFLICT` 来自旧测试夹具 `freeTCPPort` 连续 bind-close 的端口复用（服务端按 `(协议, 外部端口)` 唯一规则正确拒绝）；v0.2.4 新增按顶层测试作用域隔离的 TCP/UDP 端口分配器（统一已用集合、真实 bind 探测、非临时范围 `20000–29999`、不长期占位、耗尽明确报错），全部 `free*` 调用点与 `reserveUDPAddr` 自动覆盖，新增 7 个 `TestPortAllocator*` 回归；独立 QA 在 `tests/` 同步强化数据面同步屏障与严格 `ok` 判定，超时未放宽。**v0.2.4 记录了低风险产品边界/已知限制 LN-R023-02**：Linux 上 `external_port` 若落在 OS 临时端口范围，可能被所有者重连新建的 QUIC wildcard socket 抢占而导致请求者回环监听 `address already in use`；使用时请避开临时端口范围（见 G4 与 A7）。**v0.2.3 的 LN-R022-01（客户端 UDP/TCP 重连恢复，真实运行时修复）已由外部独立 Linux 真实 `-race` 关闭**（8/8 完整 `-race ./...`、定向压力全过）；v0.2.2 的 LN-R021-01（测试同步）保持关闭；v0.2.1 的 LN-001/002/003 在 v0.2.3 外部复测均 PASS；v0.2.4 继承全部修复。**v0.2.4 自身的 tests 改动尚需外部按 `server-retest-v0.2.4.md` 聚焦复验**（A5 QA04 `-count=200/300/500`、A3 多轮完整 `-race` 回归）。从 v0.2.0、v0.2.1、v0.2.2 或 v0.2.3 升级只需服务端与所有客户端一起换成 `0.2.4` / CLI `2.0.4` / 桌面 `0.2.4` 并保留 v2 数据；从 v0.1.x 升级仍是全新初始化（见 A6/A7）。
-> 想了解原理请看 [architecture.md](architecture.md)，安全与权限边界请看 [security.md](security.md)，部署请看 [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)。
+> 适用于 **v0.2.5（协议 `gamelink/2`；功能版本：官方扩展框架与扩展页、Windows 虚拟局域网扩展、服务端可选 VLAN 能力、测试同步修复 LN-R024-01、静态界面文案精简）**。文档中的地址、域名、密钥、ID 均为占位或合成示例：`<YOUR_SERVER_IP>`、`relay.example.com`、`127.77.0.1` 等；请替换为你自己的值。旧版 v0.1.x 的问答与行为见归档的 [`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)；v0.2.x（当前 v0.2.5）与它们**不兼容**。扩展与虚拟局域网的上手步骤见 [扩展与虚拟局域网用户手册](extensions-vlan-guide.md)，技术契约见 [extensions.md](extensions.md) 与 [virtual-lan.md](virtual-lan.md)。
+> **v0.2.5 是 v0.2.4 之后的功能版本**：协议仍为 `gamelink/2`（`GLI2` 邀请码、v2 配置/状态、`GLFILE2`/`GLDPAPI2`、既有角色/邀请/隧道/锁/配额、Docker 8443/udp 与 systemd 443/udp 均保持），新增官方扩展框架与扩展页（Ed25519 签名清单 + SHA-256/大小/zip 结构校验；仅从官方 GitHub Releases 在线下载；仅用户手动点击安装/更新/启用/停用/卸载）、Windows 虚拟局域网扩展 `virtual-lan 1.0.0`（Wintun L3 TUN、房间/子网、自动/静态 IPv4 租约、同房间单播/广播/组播转发，仅 IPv4 私网、无出口网关）与服务端 `gamelink/2` 可选 VLAN 能力；修复 **LN-R024-01**（`tests/` 跨客户端快照同步，不改产品运行时）；精简界面静态文案（日志/错误/诊断保持原样）。从 v0.2.0–v0.2.4 升级只需服务端与所有客户端一起换成 `0.2.5`/CLI `2.0.5`/桌面 `0.2.5` 并保留 v2 数据；启用虚拟局域网需服务端与桌面都为 `0.2.5`（旧服务端下扩展页提示「需要升级服务端」）。回退旧服务端前备份并知悉含 `vlan` 的状态可能丢失 VLAN 房间/租约；从 v0.1.x 升级仍是全新初始化（见 A6/A7/D16）。**验证边界**：独立 QA（`t9/qa-v025`）在 Windows 本机 + WSL2 Linux 真实 `-race` + 离线/本地发布物一致性上 PASS（[tests/QA-REPORT.md](../tests/QA-REPORT.md) §13）；真实 Wintun/SCM/UAC/防火墙/双机发现/休眠、真实 exe/WebView2、真实 GitHub Actions/Release 在线发布/下载、外部 Linux/云主机/Docker/systemd 实机均 **NOT RUN**，外部复测按 [server-retest-v0.2.5.md](server-retest-v0.2.5.md)，Windows 真实行为按 [人工验证清单](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md)。
+> 想了解原理请看 [architecture.md](architecture.md)，安全与权限边界请看 [security.md](security.md)，部署请看 [deploy-docker.md](deploy-docker.md) / [deploy-systemd.md](deploy-systemd.md)，扩展/虚拟局域网请看 [extensions-vlan-guide.md](extensions-vlan-guide.md)。
 
 ## A. 定位与概念
 
@@ -10,7 +10,7 @@
 
 传统的端口映射（路由器上的 port-forward、或者把某个公网端口直接转发到一台主机的通用端口转发工具）本质上是**把一台主机的端口暴露到公网**：要么房主有公网 IP 并配置入站规则，要么把端口暴露在公网服务器上让任何人来连。
 
-Game Link v0.2.4 的做法相反：
+Game Link v0.2.5 的做法相反（以下指核心的端口映射能力；可选的虚拟局域网扩展见 H 节）：
 
 - **房主不开放任何入站端口**。房主客户端只主动向外连中继；房主的游戏服务继续待在 `127.0.0.1:local_port`（仅本机可达）。
 - **成员不直连房主或彼此**。每个成员在自己电脑的 `127.77.x.y:external_port` 回环地址上得到他人隧道的映射，游戏把那里当成本机端口来连；映射只在本机回环可达，不对局域网或公网开放。
@@ -20,7 +20,7 @@ Game Link v0.2.4 的做法相反：
 
 ### A2. 它和 VPN / 组网工具（WireGuard、Tailscale、ZeroTier 等）有什么不同？
 
-Game Link 不是 VPN，不创建虚拟网卡，不改路由表，不让你访问所有者局域网里的其他设备。它只做一件事：把网络成员显式声明的 `127.0.0.1` 端口，按网络和凭据映射到成员本机的回环端口。成员只能访问已声明且在线的隧道，不能访问他人的其他内网资源；也没有端到端加密或点对点打洞。即使隧道由管理员或玩家拥有，流量仍经同一个中继服务端，服务端可见明文。
+**核心端口映射不是 VPN**：默认不创建虚拟网卡、不改路由表、不让你访问所有者局域网里的其他设备。它把网络成员显式声明的 `127.0.0.1` 端口，按网络和凭据映射到成员本机的回环端口；没有端到端加密或点对点打洞，流量仍经同一个中继服务端，服务端可见明文。**v0.2.5 起可选安装官方 Windows 虚拟局域网扩展**：它会在本机创建 Wintun L3 TUN 适配器 `GameLink VLAN`，只在**同一房间**的在线持租约成员之间转发 IPv4 私网流量（含房间内单播、子网广播、受限广播与 mDNS/SSDP 等组播），仍然经过同一个中继并明文可见；它**不是通用 VPN/组网工具**：仅 IPv4、无 IPv6、无出口网关/默认路由/NAT/DNS/ICMP 代答、不访问互联网或对方局域网的其他设备、全局单房间、仅 Windows 桌面扩展、无端到端加密。详见 [extensions-vlan-guide.md](extensions-vlan-guide.md)。
 
 ### A3. 需要域名、公网 CA 证书或备案吗？
 
@@ -32,24 +32,24 @@ Game Link 不是 VPN，不创建虚拟网卡，不改路由表，不让你访问
 
 ### A5. 房主有公网 IP，能不能不用中继服务器直接连？
 
-v0.2.4 不支持直连/打洞模式；房主与成员都要连到同一个中继服务端。房主自己有一台公网服务器时，把服务端和房主客户端跑在同一台或不同机器上都可以。
+v0.2.5 不支持直连/打洞模式；房主与成员（包括虚拟局域网覆盖层）都要连到同一个中继服务端。房主自己有一台公网服务器时，把服务端和房主客户端跑在同一台或不同机器上都可以。
 
 ### A6. v0.1.x 的数据/邀请码能继续用吗？升级要注意什么？
 
-不能。自 v0.2.0 起（当前 v0.2.4 沿用）协议、ALPN（`gamelink/2`）、签名域、邀请码格式（`GLI2`）、配置（`version: 2`）、`state_file`（`version: 2`）与客户端 DPAPI 容器（`GLDPAPI2`）全部更换；旧 `GLI1` 邀请码、v1 配置/状态与旧客户端密文会被明确拒绝且**不迁移、不覆盖**。服务端与所有客户端必须一起升级：备份旧数据 → 停旧服务、归档并移走旧配置/证书/状态 → 重新 `gamelink-server init`（新建房密钥/新证书/新指纹）→ 房主重新添加服务器并固定新指纹、重建网络/隧道/邀请 → 成员清空旧数据目录并重新导入新码。旧房主建房密钥、旧证书、旧成员/邀请/封禁记录都不保留。详见 [release-v0.2.4.md](release-v0.2.4.md) 与 [README「从 v0.1.x 升级」](../README.md#从-v01x-升级到-v023不兼容全新初始化)。
+不能。自 v0.2.0 起（当前 v0.2.5 沿用）协议、ALPN（`gamelink/2`）、签名域、邀请码格式（`GLI2`）、配置（`version: 2`）、`state_file`（`version: 2`）与客户端 DPAPI 容器（`GLDPAPI2`）全部更换；旧 `GLI1` 邀请码、v1 配置/状态与旧客户端密文会被明确拒绝且**不迁移、不覆盖**。服务端与所有客户端必须一起升级：备份旧数据 → 停旧服务、归档并移走旧配置/证书/状态 → 重新 `gamelink-server init`（新建房密钥/新证书/新指纹）→ 房主重新添加服务器并固定新指纹、重建网络/隧道/邀请 → 成员清空旧数据目录并重新导入新码。旧房主建房密钥、旧证书、旧成员/邀请/封禁记录都不保留。详见 [release-v0.2.5.md](release-v0.2.5.md) 与 [README「从 v0.1.x 升级」](../README.md#从-v01x-升级到-v025不兼容全新初始化)。
 
-### A7. v0.2.4 改了什么？需要重新初始化吗？
+### A7. v0.2.5 改了什么？需要重新初始化吗？
 
-**不需要重新初始化。** v0.2.4 是 v0.2.3 的**测试可靠性补丁**，不是协议/功能版本，也没有产品运行时改动：协议仍为 `gamelink/2`，`state_file`/`config.json` 的 v2 格式、`GLFILE2` 测试回退与 `GLDPAPI2` 生产密文、`GLI2` 邀请码、角色/权限、数据平面与端口方案（Docker 8443/udp、systemd 443/udp）均不变；服务端与客户端仅版本字符串/注释（`server/` 产品代码零改动），桌面仅版本元数据/文案/测试期望与重建 exe，其余改动集中在 `tests/` 与文档。从 v0.2.0、v0.2.1、v0.2.2 或 v0.2.3 升级时：服务端（Docker 镜像/systemd 二进制）与所有客户端（Windows `GameLink.exe`、CLI `gamelink-client`）一起升级到 `0.2.4` / CLI `2.0.4` / 桌面 `0.2.4`，保留原 v2 配置、证书/私钥、`state_file` 与客户端数据；先备份再替换，沿用原证书则指纹不变，网络/角色/隧道/邀请/封禁延续，无需重新分发仍有效的邀请码。**保数据升级已在真实 Linux 实测**：v0.2.3 外部复测完成 B4 Docker v0.2.0→v0.2.3 与 C-upgrade systemd v0.2.0→v0.2.3（真实旧版生成旧数据后不重新 `init`，原网络/成员/角色/邀请历史/隧道保留，旧有效邀请码独立指纹导入成功，state v2 无明文，全部 PASS）；v0.2.4 服务端产品代码与数据格式相同、继承该兼容性，v0.2.4 自身的 B4/C-upgrade v0.2.0→v0.2.4 为可选抽检（若随包附带 v0.2.0 兼容输入），已无必跑升级缺口。**v0.2.4 自身的 tests 改动仍须外部按 [`server-retest-v0.2.4.md`](server-retest-v0.2.4.md) 聚焦复验**（A5 最高优先、A3 多轮完整 `-race` 回归）。更新内容：
-- **LN-R023-01（v0.2.4 修复，测试夹具端口分配；外部 v0.2.3 复测唯一阻断）**：v0.2.3 外部 Linux 复测 `TestQA04_ClientHostOfflineRestartAndDelete -count=200` 中 1/200 失败 `CreateTunnel(player-tcp): PORT_CONFLICT: 外部端口 TCP/38635 已被该网络内隧道「host-tun」（房主 HostPC-QA）占用`。根因是旧夹具 `freeTCPPort`/`freeUDPPort` 每次 `bind 127.0.0.1:0` 后立即 `Close()`，未排除本测试已分配端口；`-count` 高频串行下 Linux 临时端口分配器把刚释放的同一端口再次发给同测试的后续调用，使 host 与 player 的 `external_port` 重名；服务端按 `(协议, 外部端口)` 唯一规则**正确**返回 `PORT_CONFLICT`，不是产品缺陷。v0.2.4 在 `tests/qa_port_allocator_test.go` 新增按**顶层测试作用域**隔离的 `qaTestPorts`：父/子测试共享同一集合、每个参与分配的 `*testing.T` 登记 `t.Cleanup`、引用计数归零释放；TCP/UDP/排除项与 `reserveUDPAddr` 统一已用集合，命中已用/排除即重试，耗尽（`qaPortAllocMaxAttempts=1024`）明确 `t.Fatalf`，绝不返回重复端口；**不长期占位**（真实 `bind 127.0.0.1:<port>` 探测空闲后即释放）；候选端口最终取自非系统临时范围 `[20000, 29999]`（随机起点顺序探测、跳过忙/wildcard 候选）。`freeTCPPort`/`freeUDPPort`/`freeUDPPortNotIn`/`reserveUDPAddr` 全部经分配器并保留原签名，既有 28 行调用点 / 40 次语法调用自动覆盖；新增 7 个 `TestPortAllocator*` 顶层回归（9 个子测试）。**未弱化 `PORT_CONFLICT` 断言、未删减轮次、未新增固定 sleep、未放宽回显超时。** 验证：旧分配序列在 Linux 回放 500,000 次复现 232 次 TCP 重名 + 14 次 UDP 重名；最终夹具下 WSL2 最终无 `.git` 副本单进程顺序 3×QA04 `-count=500` 全 PASS（0 FAIL / 0 PORT_CONFLICT / 0 bind 错误 / 0 8s 超时）；Windows `-count=300/500` PASS；`TestPortAllocator*` 回归 PASS。**LN-R023-01 的外部关闭以测试方按新任务书 A5 实跑 `-count=200/300/500` 全部 PASS 为准**；当前仅为候选修复证据。
-- **LN-R023-02（v0.2.4 记录的已知低风险产品边界/已知限制，非阻断，产品运行时未改）**：Linux 上若请求者映射的 `external_port` 落在 OS 临时端口范围，所有者重连/`StartNetwork` 新建的 QUIC 客户端 UDP socket（内核分配 wildcard `0.0.0.0:<临时端口>`）可能恰好选中刚释放的同一端口；wildcard `0.0.0.0:P` 与特定地址 `127.77.x.y:P` 在 Linux 上绑定互斥，请求者回环监听会持续 `bind: address already in use` 直到该 socket 关闭（QA 实测 >10s 不恢复；`127.0.0.1:P` 与 `127.77.x.y:P` 可共存）。Windows 探针允许 wildcard 与 `127.0.0.1`/`127.77.54.1` 共存，**该失败在 Windows 未复现**。v0.2.4 仅在 `tests/` 侧把夹具候选端口移出临时范围并强化数据面同步屏障（`qaWaitTunnelsReady`/`qaTunnelDiag`：QA04 四端全部 5 条隧道、`QA05_MultiOwnerUDP` 四请求者屏障）与 `udpRoundTripVia` 严格 `ok` 判定；**产品运行时未修复**。规避与排障见 G4。
-- **数据面同步屏障与严格判定强化（v0.2.4 独立 QA，仅 `tests/`）**：QA04 服务端重启后等待四端各自快照的全部 5 条隧道 `Enabled&&Online` 且无 `ListenErrors`；`admin StopNetwork→StartNetwork` 后等待 admin 自身与 guest 快照的 admin TCP+UDP 两项 online 且无 `ListenErrors`；`TestQA05_MultiOwnerUDP` 四请求者各等 3 条 UDP 隧道；`udpEchoVia` 保持 8s/350ms/60ms 仅加 attempts 与诊断；`udpRoundTripVia` 由只看 `err` 改为 `err != nil` 或 `!ok` 均 fatal（旧代码会静默放过 `ok=false`）。
-- **LN-R022-01（v0.2.3 修复；已由外部独立 Linux 真实 `-race` 关闭，v0.2.4 原样继承）**：所有者重连（成员 `MEMBER_RESUME` 或房主 `NETWORK_OPEN`）后，服务端即可广播隧道 online 并把请求者的 UDP 数据报/入站 TCP 流转发到新连接；而客户端 `relayConn` 的 `nets`/`own` 映射要等认证响应→快照应用→`syncNetwork` 才登记。旧实现在 `rn==nil` 时直接丢弃首个数据报、以 `SERVICE_NOT_FOUND` 重置首个入站流，表现为所有者重开后请求者立即发送 UDP/TCP 偶发失败。v0.2.3 在 `client/relay_session.go` 增加 `syncCh`/`signalSyncedLocked` 与 `relayOwnerSyncWait=2s` 兜底：`handleDatagram`/`handleOwnerTCPStream` 在视图未登记时短暂等待登记完成（`syncNetwork` 唤醒），显式 `dropNetwork` 的网络由 `droppedNets` 立即丢弃不等待；不改协议、API 或语义。新增确定性回归 `TestOwnerRelayDeliversDuringAuthSnapshotWindow`（测试钩子停在认证成功→快照应用之间；旧代码在 Linux `-race` 下确定性 FAIL）。测试同步：`waitTunnelsReady`/`udpEchoThroughDiag` 要求同所有者全部指定隧道 online 且无监听错误，超时保持 6s/300ms/60ms 并附诊断；独立 QA 另把 `tests/` 8 处同步用途 sleep 改为事件/流量屏障、修复共享起始 deadline 的隐性假失败。**服务端产品代码未改。** **外部关闭证据（`retest-report-v0.2.3.md`，2026-12-25）**：完整 `CGO_ENABLED=1 go test -race -count=1 ./...` 连续 **8/8 轮** exit 0、0 FAIL、0 DATA RACE（4 vCPU VMware 3.8GiB，每轮 49–88s）；`TestMultiOwnerTCPAndUDP -race -count=100` **100/100**；owner-ready `-race -count=100` **100/100**；restart `-race -count=20/50` **20/20、50/50**；同步 3 测试 `-race -count=20` **60/60**；client 全包 `-race -count=3 -shuffle=on` **81/81**；`TestQA05_V023MemberReconnectUDPRecovery -race -count=50` **50/50**（250 条 `attempts=1`）；QA04 `-race -count=20` **20/20**；全部 0 DATA RACE、无 `TUNNEL_NOT_FOUND`、无 UDP 回显超时 → **LN-R022-01 closed（外部 Linux 真实 `-race` 实测）**。v0.2.4 未改 `client/` 运行时逻辑，继承该修复；v0.2.4 自身按新任务书 A3 做多轮完整 `-race` 回归。
-- **LN-R021-01（v0.2.2 修复，仅测试同步，不影响产品行为，v0.2.3/v0.2.4 继承）**：旧版 `client/lifecycle_restart_test.go` 的 `TestServerRestartAndClientRestartRecovery` 在 Alice `CreateTunnel("AliceLocked")` 返回后立即调用 `host.mgr.LockTunnel`。`LockTunnel` 会按房主本机快照预检隧道存在性/所有者/锁级别，而服务端广播的新隧道事件在 `-race` 高负载下可能尚未应用到 host 缓存，导致本机预检直接返回 `TUNNEL_NOT_FOUND`（请求未到服务端，产品权限/预检语义正确）。v0.2.2 在 `LockTunnel` 前用 `waitForTunnelInSnapshot(host.mgr, …)` 轮询房主**公开快照**，直到包含 `AliceLocked` 且 admin-owned、enabled、unlocked、Alice admin、`MyRole=host`（5s 超时 `t.Fatalf`，10ms 仅为采样间隔，不是 sleep 替代同步，后续断言未弱化）。同类审计为 `testenv_test.go` 新增两个快照等待助手，并在 `cluster.join`/`setRole`、`roles_invites_test.go`、`tray_test.go`、`tunnels_test.go` 的跨客户端操作前补同类等待。**产品运行逻辑、协议、权限与状态格式无变化。** v0.2.3 外部 Linux 复测全部轮次与定向 restart `-race`（20/20、50/50）中未再复现 `TUNNEL_NOT_FOUND`，**LN-R021-01 保持关闭**。
-- **v0.2.1 已修复、v0.2.2/v0.2.3/v0.2.4 全部继承（v0.2.3 外部复测均 PASS）**：LN-001（测试/文档回退容器魔数 `GLFILE2` 与实现同步，新增 `TestQA09_SecretStoreMagicSync` 静态防漂移；Windows 生产仍严格 `GLDPAPI2`/`secrets.dat`；v0.2.3 外部实测 `TestQA09_SecretStoreMagicSync` 与 Linux 实际执行的 `TestQA09_RuntimeArtifactsContainNoKeys` PASS）；LN-002（v0.2.0 成员/管理员一次性 `invite list` 或桌面首屏可能在初始 `INVITE_LIST` 到达前返回空/不完整历史；v0.2.1 起在 `WaitReady`/上线可见前同步并应用邀请列表，`Status.Invites` 按当前角色二次过滤，`RefreshNetwork` 不再静默吞错，CLI `invite list` 主动同步刷新；可见范围与权限不变；v0.2.3 外部实测管理员 5/5 轮、降玩家后 6/6 轮一次性进程立即完整、房主 4 条、`invite show` 匹配、无敏感字段）；LN-003（QA04 重启测试夹具增加确定性屏障与 `Revision` 严格递增断言，修复前本机 `-count=200` 复现 35 FAIL，修复后 50/50、200/200 PASS；产品数据面未改；v0.2.3 外部 QA04 `-count=20/50` 全过，`-count=200` 的 1 次失败为 LN-R023-01 端口夹具而非本屏障）。
-- **版本元数据（v0.2.4）**：服务端 `0.2.4`（`gamelink-server 0.2.4 (protocol v2)`）、客户端核心/CLI `2.0.4`、桌面 `0.2.4`（PE 固定 `0.2.4.0`）、Dockerfile 默认 `ARG VERSION=0.2.4`、CI `--build-arg VERSION=0.2.4`；重建的 `dist/GameLink.exe` 15,796,736 字节（约 15.06 MB），SHA-256 `f182ae3069c13be3d8b3e0edebee3c404069c6458f391ba274bed411e00bf3ca`（mtime `2026-12-25 19:57:47 +08:00`；构建成功、独立 QA 只读复核、未启动 exe；最终以冻结后随附 `SHA256SUMS` 为准）。历史 v0.2.3 `d08f2316a7c91aceb722e42ccc82bf98409f750151a74d8667363e2022a5c9fc`、v0.2.2 `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b` 与 v0.2.1 `e2ba25a3…7434` 仅历史；v0.2.4 与 v0.2.3 字节数相同但哈希不同，必须用新 SHA-256 校验。
+**不需要重新初始化。** v0.2.5 是 v0.2.4 之后的**功能版本**，但协议仍为 `gamelink/2`，v2 配置/状态、`GLI2` 邀请码、`GLFILE2` 测试回退、`GLDPAPI2` 生产密文、既有角色/权限/邀请/隧道/锁定/配额语义与部署端口（Docker `8443/udp`、systemd `443/udp`）都保持；`state_file` 仅新增**可选** `vlan` 字段（没有 VLAN 数据时不写，状态形状与 v0.2.4 相同）。从 v0.2.0、v0.2.1、v0.2.2、v0.2.3 或 v0.2.4 升级：服务端（Docker 镜像/systemd 二进制）与所有客户端（Windows `GameLink.exe`、CLI `gamelink-client`）一起升级到 `0.2.5` / CLI `2.0.5` / 桌面 `0.2.5`，保留原 v2 配置、证书/私钥、`state_file` 与客户端数据；先备份再替换，沿用原证书则指纹不变，网络/角色/隧道/邀请/封禁延续，无需重新分发仍有效的邀请码。v0.2.0→v0.2.3 的保数据升级仅为历史外部实测；**v0.2.5 自身的 v0.2.4→v0.2.5 实机升级冒烟与外部复测尚未执行**（按 [`server-retest-v0.2.5.md`](server-retest-v0.2.5.md)）。v0.2.5 的新增与修复：
 
-从 v0.2.0、v0.2.1、v0.2.2 或 v0.2.3 升级的可选核对：服务端 `version` 输出 `gamelink-server 0.2.4 (protocol v2)`，CLI `--version` 输出 `gamelink-client 2.0.4 (gamelink/2, ALPN gamelink/2)`，桌面「关于」显示 `0.2.4`；邀请记录与之前的码（仍有效的）应继续可用。完整说明见 [`release-v0.2.4.md`](release-v0.2.4.md)。
+- **官方扩展框架与扩展页**：侧边栏新增「扩展」。官方清单 `extensions/manifest.json`（仓库 `main`）用 **Ed25519** 签名，客户端只信任内嵌官方公钥；扩展包只从已签名清单里的 `download_url`（官方 GitHub Releases 资产，当前为 `ext-vlan-v1.0.0` 的 `gamelink-ext-virtual-lan-1.0.0.zip`）在线下载，校验 **SHA-256、字节数、zip 白名单结构、`extension.json` 与签名条目一致**后才安全解压安装。只支持官方 `virtual-lan 1.0.0`（仅 Windows）；**仅用户手动点击**安装/更新/启用/停用/卸载，不后台自动更新、不降级、不支持离线包/第三方源/镜像/本地清单；失败保留旧版本并原样报错，扩展日志保留最近 300 条原文。**真实 GitHub Actions/Release 在线发布/下载目前 NOT RUN**。
+- **Windows 虚拟局域网扩展 `virtual-lan 1.0.0`**：`gamelink-vlan-helper.exe` 由 UAC 安装为自动启动的 `GameLinkVlanHelper`（`LocalSystem`）服务；Wintun **L3 TUN** 适配器 `GameLink VLAN`，仅 IPv4 RFC1918 私网 `/16`–`/29`；房间/租约（每网络 ≤4 房间、每房间 ≤64 含离线保留租约）；自动 = 最小空闲 IP，静态 = 允许范围内未占用 IP；全局单房间（同一参与者含房主跨全部网络只能在一个房间）；房主/管理员可建改删房间，房主/管理员/玩家可加入与变更租约，**访客只读不可加入**；同房间单播/子网广播/受限广播/组播（mDNS 5353、SSDP 1900 等）仅在房间内在线持租约者间转发，跨房间/跨网络/访客隔离；**无 IPv6、ARP、DHCP、DNS、默认网关/出口、NAT、ICMP 代答或公网转发**；租约无过期，断线/重启保留，离开/降级访客/踢出/删房/删网清理。首次启用/更新服务/卸载走 UAC，**停用不弹 UAC**、保留服务与用户文件。**真实 Wintun/SCM/UAC/防火墙/双机/休眠均 NOT RUN**，见 H 节与人工清单。
+- **服务端 `gamelink/2` 可选 VLAN 能力**：默认启用、不新增监听端口或配置字段；新客户端 HELLO 带 `capabilities:["vlan"]`，服务端 `SERVER_HELLO`/`CAPABILITY_QUERY` 通告；旧客户端不受影响；v0.2.5 桌面连接旧服务端时扩展页提示「需要升级服务端」，不启用虚拟局域网、既有端口映射继续可用。要启用 VLAN 请把服务端与桌面都升级到 `0.2.5`。**降级警告**：v0.2.4 及更旧服务端读取含 `vlan` 的新状态文件会在下次保存时丢弃 VLAN 房间/租约（先备份并接受该丢失）。
+- **LN-R024-01（`tests/` 测试同步修复，非产品缺陷）**：交叉客户端测试在房主/管理员改变锁或启停后、加入/改角色/预检/踢出前改为等待 actor 自己的公开快照满足完整条件再断言，并修复 QA05 TCP 监听就绪窗口；未改产品/客户端运行时，未弱化断言。本机 QA06 `-count=200` 200/200、QA04 `-count=300/500` PASS与 WSL2 `-race` 全过；外部独立主机复测仍是最终关闭依据。
+- **静态界面文案精简**：16 个既有 UI 源文件的说明性文案与非错误 toast 收紧；**日志行/日志原文/复制格式/错误/诊断与全部安全/不可逆确认保持不变**。
+- **继承**：v0.2.4 的端口分配器修复 LN-R023-01、低风险边界 LN-R023-02（运行时未改，见 G4）、v0.2.3 的 LN-R022-01 重连修复等均保留；版本：服务端 `0.2.5`、客户端核心/CLI `2.0.5`、桌面 `0.2.5`（PE `0.2.5`/`0.2.5.0`），官方扩展 `virtual-lan 1.0.0`。
+
+从 v0.2.0–v0.2.4 升级后的核对：`gamelink-server version` 输出 `gamelink-server 0.2.5 (protocol v2)`，`gamelink-client --version` 输出 `gamelink-client 2.0.5 (gamelink/2, ALPN gamelink/2)`，桌面「关于」显示 `0.2.5`；原有网络/邀请/有效码/映射应继续可用。完整说明见 [`release-v0.2.5.md`](release-v0.2.5.md)，扩展与虚拟局域网见 [`extensions-vlan-guide.md`](extensions-vlan-guide.md)。
 
 ## B. 连接与游戏
 
@@ -259,42 +259,41 @@ v0.1.0 的 Docker 模板曾用非 root `65532` + host 网络 + `cap_add: [NET_BI
 
 ### D15. 从旧版升级后启动失败了，提示 version/state 不兼容？
 
-这是 v0.2.4 的预期保护：旧的 `version: 1` 配置、`version: 1` `state_file`、损坏的 v2 状态都会被明确拒绝，服务端**拒绝启动且不覆盖旧文件**。请不要手工把 `version` 改成 2（字段/语义完全不同，校验会失败）。按 A6/D16 备份并归档旧文件，全新 `init` 并使用空状态；如果只想恢复到能启动的旧版，请把旧二进制、旧配置/证书/v1 状态一起从备份回滚。
+这是 v0.2.5 的预期保护（与 v0.2.4 相同）：旧的 `version: 1` 配置、`version: 1` `state_file`、损坏的 v2 状态都会被明确拒绝，服务端**拒绝启动且不覆盖旧文件**。请不要手工把 `version` 改成 2（字段/语义完全不同，校验会失败）。按 A6/D16 备份并归档旧文件，全新 `init` 并使用空状态；如果只想恢复到能启动的旧版，请把旧二进制、旧配置/证书/v1 状态一起从备份回滚。
 
-### D16. 从 v0.1.x 升级到 v0.2.4，Docker 和 systemd 各怎么做？
+### D16. 从 v0.1.x 升级到 v0.2.5，Docker 和 systemd 各怎么做？
 
-**共同原则**：先备份并停旧服务 → 把旧 `server.json`、`certs/`、旧 v1 `state_file` 移出运行目录（归档，不回放）→ 用 v0.2.4 全新 `init` 生成新密钥/证书/配置（新指纹）→ 启动全新空状态 → 房主重新固定新指纹、创建网络/隧道、生成 `GLI2` 邀请码 → 成员清空旧数据目录后导入新码。
+- **Docker（保持 8443/udp）**：`cd deploy && docker compose build`（`ARG VERSION=0.2.5`）→ `docker compose run --rm gamelink-server init --listen 0.0.0.0:8443`（不能在已存在旧文件上直接 init；若保留旧卷，先按文档备份并移走旧文件/卷，使 `deploy/data` 为空且属主 `65532`）→ `docker compose up -d`。旧数据若留在卷里，v0.2.5 会因 v1 配置/状态拒绝启动。建议使用全新空卷或清空后重新 `chown -R 65532:65532 deploy/data && chmod 700 deploy/data`。详见 [deploy-docker.md](deploy-docker.md) 第 10.4 节。
+- **systemd（保持 443/udp）**：停旧服务并备份 `/etc/gamelink`、`/var/lib/gamelink/state.json` → 移走旧配置/证书/旧状态 → root 执行 v0.2.5 `gamelink-server init --config /etc/gamelink/server.json --cert /etc/gamelink/certs/server.crt.pem --key /etc/gamelink/certs/server.key.pem --state /var/lib/gamelink/state.json --listen 0.0.0.0:443 --server-name "Game Link Relay"` → 做一次权限收尾（私钥归 `gamelink:gamelink` 0600；配置 `root:gamelink` 0640；证书 `root:gamelink` 0644）→ `systemctl start`。详见 [deploy-systemd.md](deploy-systemd.md) 第 10.4 节。
+- 完整升级说明：[release-v0.2.5.md](release-v0.2.5.md)；v0.2.5 Linux 聚焦复测步骤（A1 离线扩展校验、A3 多轮完整 `-race`、A4 VLAN/旧映射冒烟、A5 QA06/QA04 长压、B/C Docker/systemd 0.2.5 冒烟）：[server-retest-v0.2.5.md](server-retest-v0.2.5.md)；v0.1.x 完整角色/邀请/拉黑/持久化语义脚本见历史 [server-retest-v0.2.0.md](server-retest-v0.2.0.md)。
 
-- **Docker（保持 8443/udp）**：`cd deploy && docker compose build`（`ARG VERSION=0.2.4`）→ `docker compose run --rm gamelink-server init --listen 0.0.0.0:8443`（不能在已存在旧文件上直接 init；若保留旧卷，先按文档备份并移走旧文件/卷，使 `deploy/data` 为空且属主 `65532`）→ `docker compose up -d`。旧数据若留在卷里，v0.2.4 会因 v1 配置/状态拒绝启动。建议使用全新空卷或清空后重新 `chown -R 65532:65532 deploy/data && chmod 700 deploy/data`。详见 [deploy-docker.md](deploy-docker.md) 第 10.4 节。
-- **systemd（保持 443/udp）**：停旧服务并备份 `/etc/gamelink`、`/var/lib/gamelink/state.json` → 移走旧配置/证书/旧状态 → root 执行 v0.2.4 `gamelink-server init --config /etc/gamelink/server.json --cert /etc/gamelink/certs/server.crt.pem --key /etc/gamelink/certs/server.key.pem --state /var/lib/gamelink/state.json --listen 0.0.0.0:443 --server-name "Game Link Relay"` → 做一次权限收尾（私钥归 `gamelink:gamelink` 0600；配置 `root:gamelink` 0640；证书 `root:gamelink` 0644）→ `systemctl start`。详见 [deploy-systemd.md](deploy-systemd.md) 第 10.4 节。
-- 完整升级说明：[release-v0.2.4.md](release-v0.2.4.md)；v0.2.4 Linux 聚焦复测步骤（A5 长压、A3 多轮完整 `-race` 回归、0.2.4 Docker/systemd 冒烟；可选 B4/C-upgrade v0.2.0→v0.2.4 仅附带 compat 时）：[server-retest-v0.2.4.md](server-retest-v0.2.4.md)；v0.1.x 完整角色/邀请/拉黑/持久化语义脚本见历史 [server-retest-v0.2.0.md](server-retest-v0.2.0.md)。
-
-### D17. v0.2.4 的 Docker/systemd 路径布局有什么不同？备份要备哪些？
+### D17. v0.2.5 的 Docker/systemd 路径布局有什么不同？备份要备哪些？
 
 - **Docker**：唯一卷 `deploy/data → /var/lib/gamelink`；容器内配置 `/var/lib/gamelink/server.json`、证书 `/var/lib/gamelink/certs/server.crt.pem`、私钥 `/var/lib/gamelink/certs/server.key.pem`、默认状态 `/var/lib/gamelink/data/state.json`（相对 `data/state.json`）。房主备份 `deploy/data/`（含 `data/state.json`）；`init --force`/`--rotate-host-key` 不触碰状态文件；1 次 `init` 不写状态文件，首次状态变更后才生成。
 - **systemd**：配置 `/etc/gamelink/server.json`、证书 `/etc/gamelink/certs/server.crt.pem`、私钥 `/etc/gamelink/certs/server.key.pem`、状态 `/var/lib/gamelink/state.json`。备份 `/etc/gamelink` 与 `/var/lib/gamelink/state.json`。
-- **两者**：`state_file` v2 是持久化网络/角色/隧道/邀请/封禁的唯一来源（证书/配置仍在文件里），必须与应用配置一起备份；**建房密钥明文只离线保存，不在这两份备份里**。恢复时保持原路径/挂载点与属主权限，沿用原证书则指纹不变。两套布局不要混用（把 Docker 的 `data/state.json` 当 systemd 的 `/var/lib/gamelink/state.json` 路径或反之都会找不到/拒绝）。
+- **两者**：`state_file` v2 是持久化网络/角色/隧道/邀请/封禁（v0.2.5 起还有可选 VLAN 房间/租约）的唯一来源（证书/配置仍在文件里），必须与应用配置一起备份；**建房密钥明文只离线保存，不在这两份备份里**。恢复时保持原路径/挂载点与属主权限，沿用原证书则指纹不变。两套布局不要混用。**降级提醒**：若备份/状态中含 `vlan` 字段，回退到 v0.2.4 或更旧服务端时旧版会在下次保存时丢弃 VLAN 房间/租约；先备份并接受，或继续使用 0.2.5。
 
 ## E. 客户端使用
 
 ### E1. 支持哪些系统？需要管理员权限或装虚拟网卡吗？
 
-v0.2.4 的图形客户端是 Windows 单 exe `GameLink.exe`：Windows 10 2004 (19041) 及以上或 Windows 11 x64，需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带）。exe 未做代码签名，首次运行可能出现 SmartScreen「未知发布者」提示，请核对来源与 SHA-256 后自行决定是否运行。Go 客户端核心与测试 CLI（`2.0.4`）可在 Go 支持的平台上构建运行，但非 Windows 的文件密钥存储只是测试回退、设备指纹是合成回退，没有正式图形界面。不需要管理员权限、不装虚拟网卡或驱动：客户端只使用普通 UDP 出站套接字、`127.77.0.0/16` 回环监听以及本机 `127.0.0.1` 连接/监听游戏端口。
+v0.2.5 的图形客户端是 Windows 单 exe `GameLink.exe`（`0.2.5`）：Windows 10 2004 (19041) 及以上或 Windows 11 x64，需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带）。exe 未做代码签名，首次运行可能出现 SmartScreen「未知发布者」提示，请核对来源与 SHA-256 后自行决定是否运行。Go 客户端核心与测试 CLI（`2.0.5`）可在 Go 支持的平台上构建运行，但非 Windows 的文件密钥存储只是测试回退、设备指纹是合成回退，没有正式图形界面。**核心端口映射**不需要管理员权限、不装虚拟网卡或驱动（只用普通 UDP 出站、`127.77.0.0/16` 回环监听与本机 `127.0.0.1` 连接/监听）。**v0.2.5 可选的虚拟局域网扩展仅 Windows**：需要你在扩展页手动启用并同意 UAC，安装 `GameLinkVlanHelper` 服务与 Wintun L3 TUN 适配器 `GameLink VLAN`；不启用扩展时不会安装服务/驱动。Linux/macOS 没有桌面扩展与真实 Wintun（`helper` 在非 Windows 仅为拒绝特权操作的编译 stub）。
 
 ### E2. 客户端把数据存在哪里？卸载/重装会怎样？
 
-图形客户端与命令行核心共用同一套客户端核心存储。默认数据目录为 `%APPDATA%\GameLink`（当前用户 Roaming 配置目录下的 `GameLink`，即 `client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（仅用于隔离测试/便携运行；指向不受信任目录时请自行确保权限，核心以 `0700` 创建）。目录内文件（v0.2.4）：
+图形客户端与命令行核心共用同一套客户端核心存储。默认数据目录为 `%APPDATA%\GameLink`（当前用户 Roaming 配置目录下的 `GameLink`，即 `client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（仅用于隔离测试/便携运行；指向不受信任目录时请自行确保权限，核心以 `0700` 创建）。目录内文件（v0.2.5）：
 
 - `secrets.dat`：建房密钥、自己的当前邀请密钥明文、各网络设备种子。Windows 下为 `GLDPAPI2` 前缀 + DPAPI（`CryptProtectData`，当前用户作用域 + v2 应用固定 entropy）密文，没有明文；绑定当前 Windows 用户，复制到其他电脑或用户无法解密。v1 的 `GLDPAPI1` 密文不被读取/迁移。
 - `config.json`（`version: 2`）：非敏感档案（全局昵称、服务器地址、已固定证书指纹、备注、网络档案：成员 ID/当前角色/指纹**哈希**/只读设备名/回环地址/隧道登记/自己的邀请摘要 `own_invite`）。
 - `state.json`（`version: 2`）：客户端私有终态标记（`KICKED`/`FINGERPRINT_CHANGED`/`NETWORK_DELETED`/`REPLACED` 等）与回退设备名；损坏时容忍为空默认（不影响服务端状态）。
 - `desktop.json`：桌面壳层偏好（`closeBehavior`：ask/tray/quit；`autoConnect`）；原子写入，不含密钥。
+- **v0.2.5 扩展新增**：`extensions\virtual-lan\<version>\`（经客户端验签校验并解压的官方扩展文件）与 `extensions-state.json`（启用偏好/安装版本/文件摘要）；另经 UAC 安装 `%ProgramFiles%\GameLink\Extensions\virtual-lan\<version>\`、`GameLinkVlanHelper` 服务与 `HKLM\SOFTWARE\GameLink\VlanHelper`；启用期间还有适配器 `GameLink VLAN` 与 `GameLink-VLAN-*` 防火墙规则（停用/断开/卸载时清理）。扩展日志保留最近 300 条原始消息（内存/状态由桌面管理），helper 原始日志事件进入其中；日志不记录密钥/IPv4 载荷。
 
 桌面日志仅保存在内存（最多 500 条，重启清空，不落盘、不上传）。清除数据目录或重装会丢失设备种子与本地档案（见 C7/C8）；卸载前可请房主/管理员移出旧成员记录。不要手工复制或分享 `secrets.dat`、也不要在多台电脑上共享同一份数据目录。浏览器 `npm run dev` 回退前端 TS Mock（带演示模式字样），只用于界面设计预览与前端测试，不代表真实 exe 的行为；生产构建的 exe 不含 Mock。
 
 ### E3. 会被防火墙或杀毒软件拦截吗？
 
-客户端只需要向服务器 UDP 端口发起出站连接，并监听本机回环地址 `127.77.x.y`（以及所有者路径拨号 `127.0.0.1:<local_port>`），不需要任何入站公网/局域网规则。若安全软件弹窗询问是否允许 `GameLink.exe` 联网，请允许其出站 UDP；不需要「允许局域网访问」。若某些安全软件拦截回环上的非 `127.0.0.1` 地址，需要把客户端加入例外。
+客户端只需要向服务器 UDP 端口发起出站连接，并监听本机回环地址 `127.77.x.y`（以及所有者路径拨号 `127.0.0.1:<local_port>`），不需要任何入站公网/局域网规则。若安全软件弹窗询问是否允许 `GameLink.exe` 联网，请允许其出站 UDP；不需要「允许局域网访问」。若某些安全软件拦截回环上的非 `127.0.0.1` 地址，需要把客户端加入例外。 **v0.2.5 虚拟局域网扩展**：启用时 helper 会把 `GameLink VLAN` 适配器的网络位置设为专用（Private），并只针对该适配器、Private 配置档、房间子网添加入站 Allow 规则（`GameLink-VLAN-TCP-In`、`GameLink-VLAN-UDP-In`，默认另含 mDNS UDP 5353 与 SSDP UDP 1900 两条发现规则，共 4 条；关闭发现规则时 2 条）；停用/断开/卸载时只删除 `GameLink-VLAN-*` 规则。不会为公网/域配置档或其他适配器开放规则。若安全软件拦截 Wintun/helper 或防火墙命令，启用会失败并原样报错（`ADAPTER_ERROR`/`FIREWALL_ERROR` 等）；真实防火墙/netfilter 生效尚未实跑（NOT RUN），需按人工清单复核。
 
 ### E4. 客户端断线后会自动重连吗？被踢/网络被删/指纹变化后会怎样？
 
@@ -335,9 +334,9 @@ Windows 原生通知区图标：左键单击/双击恢复或显示主窗口；�
 - **设备名**由客户端自动采集（Windows 计算机名，清洗失败回退 `Windows-PC-xxxx`），只读、不可编辑，清空昵称也不会改变它。
 - **双层显示**：有昵称时主显示昵称、下方小字显示设备名；没有昵称或清空后主显示设备名（无第二行）。所有成员/房主、隧道所有者、邀请创建者都按此规则。同名是允许的，身份区分还看设备名/角色/成员 ID；请不要用易冒充的昵称混合使用设备名。
 
-### E9. 命令行（`gamelink-client` 2.0.4）能做什么？和旧版命令有什么不同？
+### E9. 命令行（`gamelink-client` 2.0.5）能做什么？和旧版命令有什么不同？
 
-测试/自动化 CLI 与图形客户端共用 `client.Manager`。主要命令（完整输出以 `gamelink-client --help` 为准）：
+测试/自动化 CLI（`2.0.5`）与图形客户端共用 `client.Manager`。**v0.2.5 的 CLI 命令表与 v0.2.4 相同，没有新增 VLAN/扩展子命令**；VLAN 与扩展管理由桌面的扩展页及 `client.Manager` 新增的 VLAN/扩展 API（[client-v2-api.md](client-v2-api.md) §20）提供。主要命令（完整输出以 `gamelink-client --help` 为准）：
 
 - `profile show` / `profile nickname <昵称|--clear>`：查看全局昵称、只读设备名、本机指纹哈希（仅哈希）；设置/清空昵称并同步。
 - `host add --server ADDR --host-key <建房密钥>`（仅加密保存、显示掩码；**不含**旧文档里的 `--fingerprint` 参数）→ `host trust --server ADDR [--fingerprint <64hex>] [--yes]`（TOFU；无 `--yes` 时打印指纹并退出码 3；带 `--yes` 且与 `--fingerprint` 或探测值一致时固定）→ `host create --server ADDR --name NAME` → `host networks --server ADDR`；`host list/rename/rm`。
@@ -400,3 +399,58 @@ v0.2.4 提供四级角色与服务端强制权限、每成员独立可撤销邀�
 - **怎么选 `external_port`**：避开 Linux 默认临时端口范围 `32768–60999` 与 Windows 默认临时端口范围 `49152–65535`；优先使用 `8443`/`443` 等固定低位端口，或 `20000–29999` 等非临时范围（同一网络内 `(协议, external_port)` 须唯一）。添加/编辑隧道时即按此选择。
 - **已经遇到了怎么办**：查看请求者客户端日志/状态里的 `ListenErrors`/`listen_errors` 是否含 `address already in use`（诊断中的 `udp … 127.77.x.y:<port> … bind: address already in use`）；**重启请求者客户端**可释放被其可见状态占用的冲突 socket，或由隧道所有者把 `external_port` 改为非临时范围端口（修改隧道参数后请求者重新映射）。随后在请求者客户端确认该隧道恢复 `online` 且无 `ListenErrors`；若仍失败，记录诊断并按 bug 反馈。
 - **这是否会在 v0.2.4 修复？** 不会：v0.2.4 是测试可靠性补丁，产品运行时不在本版修改；后续版本可评估运行时避让（如监听冲突重试/端口选择策略）。相关背景、QA 证据与边界见 [`release-v0.2.4.md`](release-v0.2.4.md) §6、[`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12.2/§12.5 与 [`security.md`](security.md) §7 第 14 条。
+
+## H. v0.2.5 官方扩展与虚拟局域网
+
+### H1. 什么是官方扩展？在哪里管理？
+
+官方扩展是独立于 `GameLink.exe` 主程序、由 Game Link 官方签名发布的可选组件。v0.2.5 的官方目录只有 `virtual-lan 1.0.0`（Windows）。打开 `GameLink.exe` → 左侧「**扩展**」：可查看扩展状态/版本/大小、刷新清单、手动安装/更新/启用/停用/卸载，查看 `GameLinkVlanHelper` 服务/helper 连接/适配器/规则/计数/最近错误与扩展日志。完整操作与状态说明见 [extensions-vlan-guide.md](extensions-vlan-guide.md) §2。
+
+### H2. 扩展从哪里下载？会不会自动更新或从镜像装？
+
+只从官方来源在线获取：清单只从仓库 `main` 的固定地址 `https://raw.githubusercontent.com/PaperOfDove/GameLink/main/extensions/manifest.json` 拉取；扩展包只从该清单签名指定的 GitHub Releases 资产下载（当前 `ext-vlan-v1.0.0` / `gamelink-ext-virtual-lan-1.0.0.zip`）。客户端用内嵌官方 Ed25519 公钥验签清单，再校验包的 SHA-256、字节数、zip 白名单结构与 `extension.json` 一致性。**不后台自动更新、不降级、不支持离线安装包、第三方源、镜像或自定义清单 URL**；下载/校验/安装失败只报错并保留旧版本，不回退其他来源。真实 GitHub 在线发布/下载尚未实跑（NOT RUN），由 captain 发布阶段验证。
+
+### H3. 为什么安装/启用/更新/卸载会弹 UAC？可以取消吗？
+
+安装扩展本身只写入你的用户目录（`%APPDATA%\GameLink\extensions\virtual-lan\<version>\`），不弹 UAC。**启用**且服务未安装/版本不一致时，桌面会用 UAC 调起已验签并位于受保护目录的 `gamelink-vlan-helper.exe install --user-sid <你的用户SID>`，注册/更新 `GameLinkVlanHelper`（自动启动、`LocalSystem`）；**更新**时若服务已安装同样需要 UAC 用新 helper 更新服务；**卸载**需 UAC 调用 `uninstall` 清理服务/规则/适配器/受保护目录。可以在 UAC 选择「否」：视为失败并保留原状态（不清除已验证用户版本、不谎报成功）。**停用不需要 UAC**：只经 IPC `disable` 停用适配器/规则并断开会话，保留服务与用户文件；下次启用无需重装。
+
+### H4. 退出客户端、重启电脑或休眠后会发生什么？
+
+退出 `GameLink.exe` 时桌面发送 `disable`（最多等 8 秒）并关闭 IPC，helper 立即停用转发并清理适配器 IPv4 配置/规则；**不卸载服务、不删除扩展文件**。`GameLinkVlanHelper` 为自动启动服务，开机后等你打开客户端并启用/加入房间（需先同意 UAC 安装服务）后恢复。已启用且服务版本匹配时，重连/租约恢复/角色变化后桌面自动重新连接并下发 `enable`/`update_lease`；helper 管道意外断开/服务重启时自动重连并重发配置，自动恢复不额外弹 UAC；服务未安装或版本不符时只报错，需你到扩展页点击启用/重试。休眠/唤醒与网络变化时 helper 尝试重建适配器/IPv4/规则并上报状态（失败进入可再次启用的错误态）——**真实休眠恢复/驱动/服务/防火墙生效均 NOT RUN**，见人工清单 M3/M4/M6/M7。
+
+### H5. 谁能创建房间、谁能加入？访客能加入虚拟局域网吗？
+
+- **房主/管理员**：新建/编辑/删除房间（每网络最多 4 个；RFC1918 `/16`–`/29`；自动池与可选静态范围；同网络名称唯一/子网不重叠），也可作为参与者加入房间/申请租约。
+- **房主/管理员/玩家**：可自动或静态加入一个房间、变更自己的租约、离开房间。
+- **访客**：只能只读查看房间与租约列表，**不能加入或持有租约**（界面不显示入口，服务端也以 `FORBIDDEN` 强制）；被降级为访客时既有租约立即清理。
+- **全局单房间**：同一参与者（含房主）同一时刻在全部网络只能持有一个房间的租约；已在其他房间再加入得到 `VLAN_ALREADY_JOINED`，先离开再加入。管理员↔玩家变更不影响租约；踢出/删房/删网/降级按规则清理。
+
+### H6. 房间怎么填？自动和静态 IP 怎么分配？
+
+房间名称合法且同网络唯一；子网必须写规范网络地址（如 `10.42.0.0/24`，不能写 `10.42.0.1/24`）、前缀 `/16`–`/29`、整段位于 RFC1918 私网；自动池是必填闭区间（在可用主机范围内、不含网络/广播地址、起止顺序正确）；静态范围可选，填写时必须两端同时给出、在可用主机范围内且不与自动池重叠；留空静态范围时允许的静态地址 = 全部可用主机地址减去自动池。自动租约 = 自动池中**最小空闲 IPv4**（跳过含离线保留的全部现存租约）；静态租约 = 请求地址在允许集合内且未被他人占用（`VLAN_IP_NOT_ALLOWED`/`VLAN_IP_CONFLICT`）。每房间租约上限默认/硬上限 64（含离线保留），自动池耗尽 `VLAN_POOL_EXHAUSTED`，租约满 `VLAN_LEASE_LIMIT`。编辑房间全量替换配置并校正现有租约（不合法的自动/静态租约被删除，合法的保留）；删除房间清除全部租约。数字示例见用户手册 §4。
+
+### H7. 虚拟局域网能访问互联网或对方电脑上的其他服务吗？支持 IPv6 吗？
+
+**都不能；也不支持 IPv6。** 虚拟局域网是仅 IPv4 私网的 L3 覆盖层：没有 IPv6、ARP/L2 桥接、DHCP、DNS、默认网关/出口路由、NAT、ICMP 代答或公网转发；目的地址在房间子网外的单播（公网、其他私网/房间、`240.0.0.0/4`、回环等）一律丢弃。访问互联网用你正常上网的网卡；要共享某个本机服务，继续用 Game Link 的端口映射隧道（`127.77.x.y:external_port`）或使用该房间 IPv4 地址上的应用服务。覆盖层只承载 IPv4 包（≤1500，默认 MTU 1400）；大包/丢包链路上的分片丢失整包丢弃（QUIC DATAGRAM 不重传）；默认入向限速每连接 1000 包/s、4 MiB/s，每房间 5000 包/s、32 MiB/s，超限静默丢弃。
+
+### H8. 广播、组播和局域网游戏发现（mDNS/SSDP）能用吗？
+
+服务端与 helper 支持同房间的 IPv4 单播（到某租约 IP）、**子网定向广播**（房间子网广播地址）、**受限广播 `255.255.255.255`**、**组播 `224.0.0.0/4`**（含 mDNS `224.0.0.251` / SSDP `239.255.255.250`），广播/组播只扇出给同房间**其他**在线持租约参与者（不回发送者），跨房间/跨网络/访客隔离。协议与进程内真实 server+client 测试已覆盖；**真实两台 Windows 的广播/mDNS/SSDP/游戏发现尚未实跑（NOT RUN）**，取决于真实 Wintun/防火墙/网络位置生效与对端应用行为，请按人工清单 M5 验证并如实记录；部分应用需在应用内选择正确网卡地址或只接受特定接口。默认发现防火墙规则为 mDNS UDP 5353 / SSDP UDP 1900，均仅对 `GameLink VLAN` 适配器、Private 配置档、房间子网开放。
+
+### H9. 为什么加入后适配器没有 IP、或者断线后 IP 还在？离线成员会占地址吗？
+
+只有同时满足「你在扩展页已启用 + 当前持有活动租约 + 房间/网络支持并已同步 + helper 正常连接」时桌面才会向 helper 下发 `enable`/`update_lease` 并配置适配器；仅启用偏好但未加入房间时服务可保持连接而适配器停用。租约**没有过期时间**：正常断线/离线、客户端退出、服务端或客户端重启都**保留**租约与 IP（离线不转发；重连取回原租约后恢复）。代价是离线成员仍占用其地址与每房间 64 的容量；要回收地址需本人离开、被踢出、被降级访客、房间被编辑使租约不合法、房间被删除或网络被删除。若你换了角色/房间被编辑导致租约被清理，覆盖层立即停用，需重新加入。
+
+### H10. 如何停用、卸载或手工清理虚拟局域网扩展？
+
+- **停用**：扩展页点「停用」——不发 UAC、只 `disable` 并断开会话（保留 `GameLinkVlanHelper` 服务与用户扩展文件）；已配置的适配器 IPv4/规则被清理。之后可随时再启用。
+- **卸载**：扩展页点「卸载」（二次确认，不可逆）——先停用/断开，经 UAC 调起受管 helper `uninstall` 停止并删除服务、清理规则/适配器、删除 `%ProgramFiles%\GameLink\Extensions\virtual-lan\` 与 `HKLM\SOFTWARE\GameLink\VlanHelper`，成功后删除 `%APPDATA%\GameLink\extensions\virtual-lan\` 与安装状态。失败会列出未完成项并保留文件供重试，不谎报卸载。
+- **手工清理（仅界面不可用/卸载失败时）**：仅处理本扩展受管对象（服务 `GameLinkVlanHelper`、适配器 `GameLink VLAN`、`GameLink-VLAN-*` 规则、上述两个 `virtual-lan` 目录与 `extensions-state.json`/登记值）；可只读运行 `extensions/virtual-lan/scripts/manual-verify.ps1` 收集状态，受管目录内 `gamelink-vlan-helper.exe uninstall`（UAC）幂等清理；不要删除无关服务/规则/用户文件。详见用户手册 §6.4。
+
+### H11. 虚拟局域网安全吗？服务端能看到我的 VLAN 流量吗？
+
+**能。** 覆盖层复用现有 QUIC 连接并经中继服务端转发，服务端在内存中可见 VLAN IPv4 明文、客户端 IP、房间/租约/流量大小与时间元数据；Game Link 没有端到端加密，VLAN 也不提供匿名性。请只在信任的自建/可信服务端上使用。同房间其他持租约成员可以看到房间内单播（发给你）与广播/组播；房间内没有按成员/按服务的 ACL。扩展签名只说明清单/包来自持有官方 Ed25519 私钥的发布者且未被篡改，不证明代码无缺陷，也不能替代杀毒/沙箱；helper 以 `LocalSystem` 运行并由 UAC 安装，应只从扩展页官方来源安装并保持更新。helper/桌面日志/错误事件不记录 IPv4 载荷、密钥或凭据；详见 [security.md](security.md) §7 与 [virtual-lan.md](virtual-lan.md) §13。
+
+### H12. 已知未实跑项（不要当成已通过）
+
+真实 Wintun 0.14.1 驱动加载/适配器/IPv4/MTU/IPv6 绑定禁用、`GameLinkVlanHelper` 真实 SCM 服务、UAC 弹窗/取消、防火墙规则与 Private 网络位置实际生效/清理、服务上下文管道 ACL 跨用户隔离、真实双机单播/广播/mDNS/SSDP 与游戏发现、休眠/唤醒恢复；真实 `GameLink.exe` 启动/WebView2/扩展页人工 UI/托盘/SmartScreen（exe 未签名）；真实 GitHub Actions 工作流/Secret/Release `ext-vlan-v1.0.0` 在线下载/签名清单推送；外部独立 Linux 多轮完整 `-race`/公网/WAN；Docker/systemd 0.2.5 实机。以上均为 **NOT RUN**，请按 [人工验证清单](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md) 与 [server-retest-v0.2.5.md](server-retest-v0.2.5.md) 在真实环境复核并保留证据；结果交回前不得写成已通过。

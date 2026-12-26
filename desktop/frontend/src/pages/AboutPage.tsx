@@ -21,19 +21,19 @@ const STEPS = [
     no: '01',
     icon: Plus,
     title: '创建网络',
-    desc: '在设置中保存服务器地址与建房密钥，然后创建一个网络并选择邀请码有效期。',
+    desc: '在设置中添加中继服务器，然后创建网络并选择邀请码有效期。',
   },
   {
     no: '02',
     icon: Share2,
     title: '邀请好友',
-    desc: '复制邀请码发给朋友，对方导入后会自动获得回环连接地址，无需手动配置服务器。',
+    desc: '把邀请码发给好友，对方导入后即可获得回环连接地址。',
   },
   {
     no: '03',
     icon: Gamepad2,
     title: '开始联机',
-    desc: '好友把游戏连接到 127.77.x.y:对外端口，流量经 QUIC 中继到达你的本机服务。',
+    desc: '好友连接回环地址与对外端口，流量经中继到达你的本机服务。',
   },
 ];
 
@@ -41,12 +41,12 @@ const SECURITY_ITEMS = [
   {
     icon: LockKeyhole,
     title: '加密传输通道',
-    desc: '房主与成员分别通过 QUIC + TLS 1.3 加密连接接入中继，控制消息与 TCP / UDP 中继流量都在加密通道内传输。',
+    desc: '所有控制消息与 TCP / UDP 中继流量都经过 QUIC + TLS 1.3 加密通道传输。',
   },
   {
     icon: ShieldCheck,
     title: '服务器身份固定',
-    desc: '首次连接中继服务器时展示证书 SHA-256 指纹供你确认并固定（TOFU），之后指纹变化会被拒绝。',
+    desc: '首次连接中继服务器时展示 SHA-256 证书指纹供你核对并固定，之后指纹变化会被拒绝。',
   },
   {
     icon: Ticket,
@@ -56,7 +56,7 @@ const SECURITY_ITEMS = [
   {
     icon: Sparkles,
     title: '凭据只留本机',
-    desc: '建房密钥、邀请密钥与设备种子保存在这台电脑上，Windows 下由 DPAPI 加密，绝不会写入普通配置文件。',
+    desc: '建房密钥、邀请密钥与设备种子只保存在本机，由 Windows DPAPI 加密，不写入普通配置文件。',
   },
 ];
 
@@ -104,7 +104,7 @@ export function AboutPage() {
       <header className="page-header">
         <div className="page-header__text">
           <h1 className="page-header__title">关于</h1>
-          <p className="page-header__subtitle">Game Link（鸽链）—— 让好友跨越网络，直接连进你的游戏房间。</p>
+          <p className="page-header__subtitle">Game Link（鸽链）—— 让好友跨越网络，直连你的游戏房间。</p>
         </div>
       </header>
 
@@ -123,7 +123,7 @@ export function AboutPage() {
               <span className="channel-badge">{about.channel}</span>
             </div>
             <p className="about-hero__tagline">
-              基于 QUIC 的游戏联机中继客户端。房主把本机的游戏服务映射到中继，好友导入邀请码后，用自己电脑上的回环地址就能直接连进来——不需要公网 IP，也不用把端口暴露给整个互联网。
+              基于 QUIC 的游戏联机中继客户端。房主把本机游戏服务映射到中继，好友导入邀请码后，用回环地址就能直接连进来——无需公网 IP，也不必将端口暴露给整个互联网。
             </p>
             <div className="about-hero__chips">
               <span className="feature-chip">
@@ -146,7 +146,7 @@ export function AboutPage() {
       <section aria-labelledby="about-how-title">
         <div className="section-heading">
           <h3 id="about-how-title">它是如何工作的</h3>
-          <p>三步完成一次跨网络联机。</p>
+          <p>三步完成跨网络联机。</p>
         </div>
         <div className="steps-grid">
           {STEPS.map((step) => {

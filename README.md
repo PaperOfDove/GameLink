@@ -1,13 +1,17 @@
 # Game Link（鸽链）
 
-> 给朋友开联机房间的小工具：**房主把游戏服务留在自己电脑上，朋友在本机填一个回环地址就能连进来。** 不需要公网 IP，不用改路由器，也不用装虚拟网卡。
+> 给朋友开联机房间的小工具：**房主把游戏服务留在自己电脑上，朋友在本机填一个回环地址就能连进来。** 不需要公网 IP，不用改路由器，也不用装虚拟网卡（v0.2.5 可选的虚拟局域网扩展会按需安装 Wintun 虚拟网卡，仅用于房间内 IPv4 私网联机）。
 
 Game Link 是一套面向小圈子自建的游戏联机端口映射工具。房主的电脑通常在路由器 NAT 后面，不想也不应该把游戏端口直接暴露到公网；Game Link 让房主只需**主动连接**一台有公网 UDP 端口的中继服务器，朋友就能通过中继访问房主（或管理员/玩家）在自己电脑上声明的端口。
 
 - **中继服务端** `gamelink-server`：单个 UDP 端口，支持 Docker（默认 `8443/udp`）或 systemd（默认 `443/udp`）部署。
 - **Windows 客户端** `GameLink.exe`：单文件图形界面（Wails/WebView2），带原生托盘；另有供自动化与开发使用的 CLI `gamelink-client`。
 
-> 当前版本 **v0.2.4**，协议 `gamelink/2`。Game Link 不是 VPN，也没有端到端加密：中继服务端能看到中转流量，请只在自己或可信的人部署的服务端上使用。详见[安全说明](docs/security.md)。
+> 当前版本 **v0.2.5**，协议 `gamelink/2`（服务端 `0.2.5`、桌面 `0.2.5`、客户端核心/CLI `2.0.5`）。
+>
+> **v0.2.5 新增**：官方扩展框架与「扩展」页（Ed25519 签名清单 + SHA-256 包校验，仅从官方 GitHub Releases 在线下载，手动点击后静默安装/更新/卸载）；Windows 虚拟局域网扩展 `virtual-lan 1.0.0`（Wintun L3 TUN、房间/子网、自动或静态 IPv4 租约、同房间单播/广播/组播转发；**仅 IPv4 私网、无出口网关**）；服务端 `gamelink/2` 可选 VLAN 能力（房间/租约持久化、权限、隔离、限速）；并修复 LN-R024-01 测试同步、精简界面静态文案。详见 [v0.2.5 发布说明](docs/release-v0.2.5.md) 与 [扩展与虚拟局域网用户手册](docs/extensions-vlan-guide.md)。
+>
+> Game Link 核心仍不是 VPN，也没有端到端加密：中继服务端能看到中转流量（含可选的虚拟局域网 IPv4 流量），请只在自己或可信的人部署的服务端上使用。详见[安全说明](docs/security.md)。
 
 ## 它是怎么工作的
 
@@ -58,7 +62,7 @@ sudo systemctl enable --now gamelink-server
 
 初始化后按 [systemd 部署文档](docs/deploy-systemd.md) 做一次文件属主/权限收尾，并放行 `443/udp`。该文档还包含创建用户/目录、加固说明、备份恢复与升级步骤。
 
-> **升级提示**：v0.2.0–v0.2.3 升级到 v0.2.4 兼容，请保留原 v2 配置、证书/私钥与 `state_file`，服务端、桌面与 CLI 一起升级即可。**v0.1.x 与 v0.2.x 不兼容**，需要按[v0.2.4 发布说明](docs/release-v0.2.4.md)全新初始化。
+> **升级提示**：v0.2.0–v0.2.4 升级到 v0.2.5 兼容，请保留原 v2 配置、证书/私钥与 `state_file`，服务端、桌面与 CLI 一起升级到 `0.2.5`/`2.0.5` 即可。启用虚拟局域网需**服务端与桌面都为 0.2.5**（旧服务端下扩展页会提示「需要升级服务端」）；回退旧服务端前注意含 `vlan` 的状态可能被旧版丢弃（先备份）。**v0.1.x 与 v0.2.x 不兼容**，需要按[v0.2.5 发布说明](docs/release-v0.2.5.md)全新初始化。
 
 ## 客户端介绍
 
@@ -83,20 +87,30 @@ sudo systemctl enable --now gamelink-server
 
 更多界面说明与人工复核见 [桌面端说明](desktop/README.md)，客户端核心 API 见 [client-v2-api.md](docs/client-v2-api.md)。
 
+## 官方扩展与虚拟局域网（可选，仅 Windows）
+
+v0.2.5 起，侧边栏新增「**扩展**」页。官方扩展只从仓库 `main` 的已签名清单（Ed25519）与清单指定的官方 GitHub Releases 资产在线获取；安装/更新/启用/停用/卸载都由你手动点击，不后台自动更新，也不支持离线包或第三方源。完整步骤、UAC/服务说明、故障排查与真实 Windows 人工验证清单见 [扩展与虚拟局域网用户手册](docs/extensions-vlan-guide.md)；技术契约见 [扩展框架](docs/extensions.md) 与 [虚拟局域网](docs/virtual-lan.md)。
+
+- **首次使用**：升级中继服务端到 `0.2.5` → 打开扩展页「刷新清单」→「安装」→「启用」（会弹 UAC 安装 `GameLinkVlanHelper` 服务）→ 房主/管理员在扩展页的「虚拟局域网」区新建房间（如子网 `10.42.0.0/24`、自动池 `.10–.99`、可选静态范围 `.100–.200`）→ 房主/管理员/玩家选择「自动」或「静态 IP」加入。
+- **角色**：房主/管理员可建/改/删房间；房主/管理员/玩家可加入与变更自己的租约；**访客只读、不可加入**；同一参与者全局同一时刻只能在一个房间。
+- **边界**：仅承载 IPv4 RFC1918 私网 L3（`/16`–`/29`），**没有 IPv6、ARP、DHCP、DNS、默认网关/出口、NAT 或公网转发**；广播/组播（含 mDNS/SSDP）只在同房间其他在线持租约成员间转发。真实 Wintun/驱动、SCM 服务、UAC、防火墙生效、双机发现与休眠恢复需在真实 Windows 环境按[人工验证清单](extensions/virtual-lan/docs/MANUAL_VERIFICATION.md)复核（当前 **NOT RUN**）。
+
 ## 注意事项
 
-- **只适合信任的小圈子**：中继服务端可见中转流量、客户端 IP 与网络/成员/隧道元数据；不是端到端加密，也不是 VPN。
+- **只适合信任的小圈子**：中继服务端可见中转流量、客户端 IP 与网络/成员/隧道元数据；不是端到端加密，核心也不是 VPN。可选的虚拟局域网扩展只是同房间 IPv4 私网 L3 覆盖，中继服务端同样可见其 IPv4 明文流量。
 - **邀请码是持有即凭证**：拿到有效邀请码的设备可以以访客身份加入并访问网络内他人拥有的在线隧道；请私聊发送，泄露后撤销或更换自己的邀请码。
 - **建房密钥最高权限**：`glhost_...` 只显示一次，丢失不可找回，泄露后请按部署文档轮换。
-- **已知限制**：服务端可见明文；单房主主体，无 2FA / 多房主 / 加入审批 / 按成员 ACL；设备指纹可被伪造，不是硬件认证；UDP 超过约 1160 字节会分片，丢一片整条丢弃；映射地址仅为 IPv4 回环 `127.77.0.0/16`；图形客户端仅 Windows；真实 Windows 桌面交互与公网可达性仍需按文档人工/实机复核。完整清单与取舍见 [常见问题](docs/faq.md)、[安全说明](docs/security.md) 与 [架构说明](docs/architecture.md)。
+- **已知限制**：服务端可见明文；单房主主体，无 2FA / 多房主 / 加入审批 / 按成员 ACL；设备指纹可被伪造，不是硬件认证；UDP 超过约 1160 字节会分片，丢一片整条丢弃；映射地址仅为 IPv4 回环 `127.77.0.0/16`；图形客户端仅 Windows；真实 Windows 桌面交互与公网可达性仍需按文档人工/实机复核。虚拟局域网仅 Windows 官方扩展、仅 IPv4 私网、仅同房间在线持租约者、全局单房间、无出口网关；扩展在线发布/下载与真实 Wintun/双机/UAC/防火墙/休眠尚未实跑（NOT RUN）。完整清单与取舍见 [常见问题](docs/faq.md)、[安全说明](docs/security.md) 与 [架构说明](docs/architecture.md)。
 
 ## 更多文档
 
-- [架构说明](docs/architecture.md)：组件、数据流、角色与邀请、设备指纹、锁定/配额、多所有者 TCP/UDP 中继。
-- [协议规范](docs/protocol.md)：`gamelink/2` 完整契约。
+- [最终验收报告 v0.2.5](docs/final-acceptance-v0.2.5.md)：最终差异/安全审查、最终快照实跑证据、产物候选值与未实跑边界（本机可执行范围 + 继承 WSL2/QA 证据 PASS；真实 GitHub Actions/Release、真实 Wintun/UAC/防火墙/双机/休眠等外部项 **NOT RUN**）。
+- [扩展与虚拟局域网用户手册](docs/extensions-vlan-guide.md)：扩展页安装/更新/卸载、UAC 与服务、房间/租约、排障与人工验证清单。
+- [架构说明](docs/architecture.md)：组件、数据流、角色与邀请、设备指纹、锁定/配额、多所有者 TCP/UDP 中继、官方扩展与 VLAN 数据面。
+- [协议规范](docs/protocol.md)：`gamelink/2` 完整契约；扩展/虚拟局域网契约见 [extensions.md](docs/extensions.md) 与 [virtual-lan.md](docs/virtual-lan.md)。
 - [Docker 部署](docs/deploy-docker.md) · [systemd 部署](docs/deploy-systemd.md)
 - [常见问题](docs/faq.md) · [安全说明](docs/security.md) · [开发与测试](docs/development.md)
-- [发布说明 v0.2.4](docs/release-v0.2.4.md) · [发布清单](docs/release.md) · [客户端核心 API](docs/client-v2-api.md) · [桌面端说明](desktop/README.md)
+- [发布说明 v0.2.5](docs/release-v0.2.5.md) · [发布清单](docs/release.md) · [Linux 复测任务书](docs/server-retest-v0.2.5.md) · [客户端核心 API](docs/client-v2-api.md) · [桌面端说明](desktop/README.md) · [QA 报告 §13](tests/QA-REPORT.md)
 
 ## 许可证
 
@@ -107,3 +121,4 @@ sudo systemctl enable --now gamelink-server
 <a name="从-v01x-升级到-v022不兼容全新初始化"></a>
 <a name="从-v01x-升级到-v023不兼容全新初始化"></a>
 <a name="从-v01x-升级到-v024不兼容全新初始化"></a>
+<a name="从-v01x-升级到-v025不兼容全新初始化"></a>

@@ -138,19 +138,20 @@ func TestQA05_MultiOwnerTCP(t *testing.T) {
 	missingLocal := freeTCPPort(t) // 没有监听
 	extMissing := freeTCPPort(t)
 	missingSID := mustCreateTunnel(t, admin.mgr, c.nid, client.TunnelInput{Name: "admin-missing-local", Protocol: "tcp", LocalPort: missingLocal, ExternalPort: extMissing})
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, missingSID, 6*time.Second)
-	missConn, err := net.DialTimeout("tcp4", loopbackAddr(t, guest.mgr, c.nid, extMissing), 3*time.Second)
-	if err == nil {
-		_ = missConn.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, werr := missConn.Write([]byte("into-the-void")); werr == nil {
-			buf := make([]byte, 16)
-			_, rerr := missConn.Read(buf)
-			if rerr == nil {
-				t.Fatal("tunnel with missing local target unexpectedly echoed data")
-			}
+	// 数据面同步屏障（v0.2.5 / LN-R024-01 同类）：先等访客公开快照看到 missingSID Online 且无 ListenErrors，
+	// 再等其回环映射真正可拨号。快照 Online 先于 relay.syncNetwork 绑定监听可见；若单次 Dial 撞上尚未绑定的
+	// 端口而失败，旧代码会静默跳过整个“写入/读取不得回显”检查，随后永远等不到从未发起的 LOCAL_CONNECT_FAILED。
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 6*time.Second, "guest snapshot sees missing-local tunnel online/no ListenErrors", missingSID)
+	missConn := qaDialTCPReady(t, 6*time.Second, loopbackAddr(t, guest.mgr, c.nid, extMissing))
+	_ = missConn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, werr := missConn.Write([]byte("into-the-void")); werr == nil {
+		buf := make([]byte, 16)
+		_, rerr := missConn.Read(buf)
+		if rerr == nil {
+			t.Fatal("tunnel with missing local target unexpectedly echoed data")
 		}
-		_ = missConn.Close()
 	}
+	_ = missConn.Close()
 	qaWaitStatus(t, guest.mgr, c.nid, 6*time.Second, "guest records LOCAL_CONNECT_FAILED relay error", func(s client.NetworkStatus) bool {
 		for _, re := range s.RelayErrors {
 			if re.ServiceID == missingSID && re.Protocol == "tcp" && re.Code == uint64(protocol.RelayErrLocalConnectFailed) {
@@ -791,19 +792,19 @@ func TestQA05_LocalTargetOnlyLoopback(t *testing.T) {
 	ext := freeTCPPort(t)
 	sid := mustCreateTunnel(t, admin.mgr, c.nid, client.TunnelInput{Name: "canary-tunnel", Protocol: "tcp", LocalPort: canaryPort, ExternalPort: ext})
 	guest, _ := c.joinAs(t, "GuestTargetPC", newQAFP("qa/dev", "guest-target"), protocol.RoleGuest)
-	qaWaitTunnelOnline(t, guest.mgr, c.nid, sid, 8*time.Second)
+	// 同 TestQA05_MultiOwnerTCP：快照 Online 不足以证明访客回环映射已绑定；等 data-plane 就绪并重试拨号直到映射可连接，
+	// 不把瞬时连接失败当作“canary 未被触达”的通过依据，也不跳过本应发起的请求/RelayErrors 断言。
+	qaWaitTunnelsReady(t, guest.mgr, c.nid, 8*time.Second, "guest snapshot sees canary tunnel online/no ListenErrors", sid)
 	addr := loopbackAddr(t, guest.mgr, c.nid, ext)
-	cx, derr := net.DialTimeout("tcp4", addr, 3*time.Second)
-	if derr == nil {
-		_ = cx.SetDeadline(time.Now().Add(4 * time.Second))
-		_, _ = cx.Write([]byte("should-not-reach-127.0.0.2"))
-		buf := make([]byte, 8)
-		_, rerr := cx.Read(buf)
-		if rerr == nil {
-			t.Fatal("relay unexpectedly reached a service bound only to 127.0.0.2")
-		}
-		_ = cx.Close()
+	cx := qaDialTCPReady(t, 6*time.Second, addr)
+	_ = cx.SetDeadline(time.Now().Add(4 * time.Second))
+	_, _ = cx.Write([]byte("should-not-reach-127.0.0.2"))
+	buf := make([]byte, 8)
+	_, rerr := cx.Read(buf)
+	if rerr == nil {
+		t.Fatal("relay unexpectedly reached a service bound only to 127.0.0.2")
 	}
+	_ = cx.Close()
 	qaWaitStatus(t, guest.mgr, c.nid, 6*time.Second, "relay error LOCAL_CONNECT_FAILED for 127.0.0.2-only target", func(s client.NetworkStatus) bool {
 		for _, re := range s.RelayErrors {
 			if re.ServiceID == sid && re.Code == uint64(protocol.RelayErrLocalConnectFailed) {

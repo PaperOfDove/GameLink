@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PaperOfDove/GameLink/main/extensions/schema/payload.schema.json",
+  "title": "Game Link official extension manifest payload (decoded from envelope.payload)",
+  "description": "Decoded payload of extensions/manifest.json. The authoritative validator is pkg/extmanifest (Manifest.Validate / Extension.Validate): byte limits, duplicate extension ids, canonical byte order and cross-field download_url equality are enforced there and may be stricter than this structural schema. The signed payload string must be byte-for-byte canonical JSON of this object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "extensions"],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Unix seconds when this manifest was generated/signed."
+    },
+    "extensions": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/extension"
+      }
+    }
+  },
+  "$defs": {
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+    },
+    "extensionId": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "releaseTag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "not": {
+        "pattern": "\\.\\."
+      }
+    },
+    "assetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,91}\\.zip$",
+      "not": {
+        "pattern": "\\.\\."
+      }
+    },
+    "extension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "version",
+        "release_tag",
+        "asset_name",
+        "download_url",
+        "size",
+        "sha256",
+        "min_client_version",
+        "min_server_version",
+        "platforms"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/extensionId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Display name; trimmed, no control characters. Byte limit 128 is enforced by pkg/extmanifest."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Short description; trimmed, no control characters. Byte limit 512 is enforced by pkg/extmanifest."
+        },
+        "version": {
+          "$ref": "#/$defs/semver"
+        },
+        "release_tag": {
+          "$ref": "#/$defs/releaseTag"
+        },
+        "asset_name": {
+          "$ref": "#/$defs/assetName"
+        },
+        "download_url": {
+          "type": "string",
+          "pattern": "^https://github\\.com/PaperOfDove/GameLink/releases/download/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,91}\\.zip$",
+          "description": "Must be exactly https://github.com/PaperOfDove/GameLink/releases/download/<release_tag>/<asset_name> (extmanifest.DownloadURLFor). No other host, repo, scheme, query or fragment is accepted."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 67108864,
+          "description": "Zip asset size in bytes (1..64 MiB)."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the zip asset, lowercase hex."
+        },
+        "min_client_version": {
+          "$ref": "#/$defs/semver",
+          "description": "Minimum desktop client application version (v0.2.5 = 0.2.5)."
+        },
+        "min_server_version": {
+          "$ref": "#/$defs/semver",
+          "description": "Minimum Game Link server version (v0.2.5 = 0.2.5)."
+        },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "const": "windows"
+          }
+        }
+      }
+    }
+  }
+}

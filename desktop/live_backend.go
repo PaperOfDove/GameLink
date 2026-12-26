@@ -55,6 +55,8 @@ type LiveOptions struct {
 	ListenerRetryInterval time.Duration
 	EventBuffer           int
 	Now                   func() time.Time
+	// Ext 仅测试/集成注入扩展管理与 helper 运行时（生产零值：真实官方 HTTP、内嵌公钥与 Windows 运行时）。
+	Ext *ExtServiceOptions
 }
 
 // LiveBackend 是 Backend 的真实实现（client.Manager v2）。
@@ -76,6 +78,7 @@ type LiveBackend struct {
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	closeErr  error
+	ext       *extensionService
 }
 
 var _ Backend = (*LiveBackend)(nil)
@@ -132,6 +135,7 @@ func NewLiveBackend(opts LiveOptions) (*LiveBackend, error) {
 		Message:     fmt.Sprintf("Game Link v%s 已启动（协议 %s）；自动只读设备名：%s", appVersion, protocolVersionLabel, mgr.DeviceName()),
 	}}
 	events := mgr.Subscribe()
+	b.initExtensions(opts.Ext)
 	b.wg.Add(1)
 	go b.eventLoop(events)
 	return b, nil
@@ -168,6 +172,9 @@ func (b *LiveBackend) StartAutoConnect() {
 		return
 	}
 	b.mgr.StartEnabled()
+	if b.ext != nil {
+		b.ext.orch.TriggerReconcile()
+	}
 }
 
 // Close 真实退出：停止事件循环并调用 Manager.Close（幂等；释放连接、回环监听、本地 TCP/UDP 与 goroutine；
@@ -178,13 +185,17 @@ func (b *LiveBackend) Close() error {
 	}
 	b.closeOnce.Do(func() {
 		close(b.stopCh)
+		b.mu.Lock()
+		b.closed = true
+		b.mu.Unlock()
+		if b.ext != nil {
+			b.ext.mgr.markClosed()
+			b.ext.orch.Shutdown()
+		}
 		if b.mgr != nil {
 			b.closeErr = b.mgr.Close()
 		}
 		b.wg.Wait()
-		b.mu.Lock()
-		b.closed = true
-		b.mu.Unlock()
 	})
 	return b.closeErr
 }
@@ -406,6 +417,7 @@ func networkDTO(st client.NetworkStatus) Network {
 		LatencyMs:     nil,
 		ErrorCode:     st.ErrorCode,
 		ListenErrors:  listenErrors,
+		VLAN:          vlanStatusDTO(st.VLAN),
 	}
 }
 
@@ -548,6 +560,7 @@ func (b *LiveBackend) snapshotLocked() Bootstrap {
 		Networks:    networks,
 		Logs:        logs,
 		Demo:        nil, // 真实模式永不含演示数据
+		Extensions:  b.extCenter(),
 	}
 }
 
@@ -745,6 +758,9 @@ func (b *LiveBackend) handleClientEvent(ev client.Event) {
 	sink := b.sink
 	b.mu.Unlock()
 
+	if b.ext != nil {
+		b.ext.orch.TriggerReconcile()
+	}
 	if sink == nil {
 		return
 	}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "virtual-lan",
+  "version": "1.0.0",
+  "name": "虚拟局域网",
+  "description": "通过 Game Link 组起 IPv4 虚拟局域网",
+  "platforms": ["windows"],
+  "min_client_version": "0.2.5",
+  "min_server_version": "0.2.5",
+  "helper_executable": "gamelink-vlan-helper.exe",
+  "service_name": "GameLinkVlanHelper",
+  "wintun_dll": "wintun.dll"
+}

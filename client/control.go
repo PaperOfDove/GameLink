@@ -27,7 +27,12 @@ type controlHandlers struct {
 	onNetworkDeleted func(from *controlConn, ev protocol.NetworkDeletedEvent)
 	onGoingAway      func(from *controlConn, ev protocol.GoingAwayEvent)
 	onHostPresence   func(from *controlConn, ev protocol.HostPresenceEvent)
-	onClosed         func(from *controlConn, err error)
+	// onVLANState 处理 EVENT_VLAN_STATE（0x48，全量房间/租约快照）；仅通告了 "vlan" 能力的服务端会推送。
+	onVLANState func(from *controlConn, ev protocol.VLANStateEvent)
+	// onVLANResponse 在读循环收到成功的 VLAN 快照响应（ROOM_LIST/CREATE/UPDATE/DELETE/JOIN/LEAVE/LEASE_REQUEST）
+	// 时、交付给请求协程之前同步调用：按控制流到达顺序应用全量快照，避免响应协程唤醒乱序导致旧响应覆盖新事件。
+	onVLANResponse func(from *controlConn, reqType protocol.MessageType, resp *protocol.Response)
+	onClosed       func(from *controlConn, err error)
 }
 
 type controlCallResult struct {
@@ -57,6 +62,8 @@ type controlConn struct {
 	queuedEvents []protocol.Frame // 尚未设置回调时暂存的事件帧（有界）
 	eventMu      sync.Mutex       // 串行化事件分发，保证同一连接上的事件按到达顺序应用
 	limits       protocol.Limits
+	// caps 是 HELLO 中解析出的服务端可选能力（VLAN）；连接建立时写入，之后只读。
+	caps atomic.Pointer[serverCapabilities]
 }
 
 func newControlConn(qconn *quic.Conn, ctrl *quic.Stream, preAuthMax int, handlers controlHandlers) *controlConn {
@@ -97,7 +104,8 @@ func (cc *controlConn) currentHandlers() controlHandlers {
 
 func handlersEmpty(h controlHandlers) bool {
 	return h.onNetworkState == nil && h.onInviteState == nil && h.onKicked == nil &&
-		h.onNetworkDeleted == nil && h.onGoingAway == nil && h.onHostPresence == nil
+		h.onNetworkDeleted == nil && h.onGoingAway == nil && h.onHostPresence == nil &&
+		h.onVLANState == nil && h.onVLANResponse == nil
 }
 
 // ctx 返回底层 QUIC 连接的上下文（连接关闭时取消）。
@@ -203,6 +211,14 @@ func (cc *controlConn) readLoop() {
 			cc.mu.Lock()
 			ch, ok := cc.pending[resp.ID]
 			cc.mu.Unlock()
+			if resp.OK {
+				// VLAN 全量快照响应：在交付请求协程之前按到达顺序应用（同一读循环内与事件严格有序）。
+				if reqType, isVLAN := vlanSnapshotRequestType(f.Type); isVLAN {
+					if h := cc.currentHandlers().onVLANResponse; h != nil {
+						h(cc, reqType, resp)
+					}
+				}
+			}
 			if ok {
 				// 通道缓冲为 1，且每个 id 只投递一次，不会阻塞读循环。
 				ch <- controlCallResult{resp: resp}
@@ -246,6 +262,9 @@ func validateEventFrame(f protocol.Frame) bool {
 		return protocol.DecodePayload(f, &ev) == nil
 	case protocol.TypeEventGoingAway:
 		var ev protocol.GoingAwayEvent
+		return protocol.DecodePayload(f, &ev) == nil
+	case protocol.TypeEventVLANState:
+		var ev protocol.VLANStateEvent
 		return protocol.DecodePayload(f, &ev) == nil
 	default:
 		// 未知事件类型：按 §3.4 忽略，保持前向兼容。
@@ -322,6 +341,14 @@ func (cc *controlConn) dispatchEventWith(h controlHandlers, f protocol.Frame) bo
 		}
 		if h.onHostPresence != nil {
 			h.onHostPresence(cc, ev)
+		}
+	case protocol.TypeEventVLANState:
+		var ev protocol.VLANStateEvent
+		if err := protocol.DecodePayload(f, &ev); err != nil {
+			return false
+		}
+		if h.onVLANState != nil {
+			h.onVLANState(cc, ev)
 		}
 	default:
 		// 未知事件类型：按 §3.4 忽略，保持前向兼容。
@@ -414,6 +441,8 @@ func (cc *controlConn) hello(ctx context.Context, role string) (protocol.ServerH
 		ClientVersion: ClientVersion,
 		Platform:      runtime.GOOS,
 		Role:          role,
+		// v0.2.5：通告可选能力 "vlan"（旧服务端忽略未知字段；新服务端据此推送 EVENT_VLAN_STATE）。
+		Capabilities: protocol.DefaultCapabilities(),
 	}
 	data, err := callData[protocol.ServerHelloData](cc, ctx, protocol.TypeHello, req)
 	if err != nil {
@@ -435,6 +464,12 @@ func (cc *controlConn) hello(ctx context.Context, role string) (protocol.ServerH
 		cc.protocolViolation()
 		return data, wrapError(ErrCodeProtocolError, "服务端通告的资源上限非法", true, err)
 	}
+	caps, capsErr := serverCapabilitiesFromHello(data)
+	if capsErr != nil {
+		cc.protocolViolation()
+		return data, wrapError(ErrCodeProtocolError, "服务端通告的 VLAN 能力非法", true, capsErr)
+	}
+	cc.caps.Store(caps)
 	cc.limits = data.Limits
 	// HELLO 成功后服务端可能发送认证响应（最大到 limits.max_control_payload），
 	// 读循环立即放宽到通告上限。

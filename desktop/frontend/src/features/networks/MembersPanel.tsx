@@ -28,15 +28,15 @@ export function MembersPanel({ network, busy, onRequestRoleChange, onRequestKick
     <div className="v2-panel-body" data-testid="members-panel">
       {network.role === 1 ? (
         <p className="v2-panel-note">
-          你是房主：可把任意成员设为管理员、玩家或访客，或移出任意成员（移出会永久拉黑其设备指纹并删除其隧道、作废其邀请码）。
+          你是房主：可调整任意成员的角色，或将其移出。移出会永久拉黑设备指纹、删除其隧道并作废其邀请码。
         </p>
       ) : network.role === 2 ? (
         <p className="v2-panel-note v2-panel-note--warn" data-testid="admin-manage-note">
-          你是管理员：只能把玩家改为访客或把访客改为玩家，或移出玩家/访客；不能管理其他管理员或房主，也不能授予管理员。管理员只能锁定/删除玩家隧道，不能修改他人隧道的参数或启停。
+          你是管理员：可在玩家与访客之间调整角色，或移出玩家/访客；不能管理其他管理员或房主，也不能授予管理员。对隧道只能锁定或删除玩家隧道，不能修改他人隧道的参数或启停。
         </p>
       ) : (
         <p className="v2-panel-note">
-          只有房主和管理员可以调整成员角色或移出成员；你的角色变更会由服务端快照实时生效。
+          只有房主和管理员可以调整角色或移出成员；角色变更会实时生效。
         </p>
       )}
 
@@ -74,7 +74,7 @@ export function MembersPanel({ network, busy, onRequestRoleChange, onRequestKick
             <EmptyState
               icon={<Users size={22} />}
               title="还没有成员加入"
-              description="分享你的邀请码，好友加入后一律成为访客；你可以再把他们设为玩家或管理员。"
+              description="分享邀请码，好友加入后一律为访客，之后可将其设为玩家或管理员。"
             />
           </li>
         ) : null}

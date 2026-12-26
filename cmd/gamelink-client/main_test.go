@@ -45,7 +45,7 @@ func TestCLIHelpVersionUsage(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("help exit = %d", code)
 	}
-	for _, want := range []string{"profile nickname", "host trust", "host create", "invite refresh", "invite revoke", "member role", "member kick", "tunnel toggle", "tunnel lock", "network delete", "network remove", "import", "GLI2", "gamelink/2"} {
+	for _, want := range []string{"profile nickname", "host trust", "host create", "invite refresh", "invite revoke", "member role", "member kick", "tunnel toggle", "tunnel lock", "network delete", "network remove", "import", "GLI2", "gamelink/2", "v0.2.5 客户端核心命令行", "虚拟局域网 VLAN 扩展", "vlan capabilities", "vlan create", "vlan join", "vlan listen"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("help output missing %q", want)
 		}
@@ -54,15 +54,15 @@ func TestCLIHelpVersionUsage(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "gamelink-client "+client.ClientVersion) || !strings.Contains(out, "gamelink/2") {
 		t.Fatalf("version output wrong: code=%d out=%q", code, out)
 	}
-	if client.ClientVersion != "2.0.4" {
-		t.Fatalf("CLI/client version = %q, want 2.0.4", client.ClientVersion)
+	if client.ClientVersion != "2.0.5" {
+		t.Fatalf("CLI/client version = %q, want 2.0.5", client.ClientVersion)
 	}
 	out, _, code = runCLI(t, "--json", "version")
 	if code != 0 {
 		t.Fatalf("version --json exit=%d", code)
 	}
 	vj := decodeJSONOut[map[string]any](t, out)
-	if vj["version"] != "2.0.4" || vj["alpn"] != "gamelink/2" {
+	if vj["version"] != "2.0.5" || vj["alpn"] != "gamelink/2" || vj["protocol"] != float64(2) {
 		t.Fatalf("version json wrong: %v", vj)
 	}
 	_, errOut, code := runCLI(t, "does-not-exist")
@@ -678,4 +678,138 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// TestCLIVLANCommandsEndToEnd 用真实 server v0.2.5（默认支持 VLAN）验证 CLI 的 vlan 子命令：
+// capabilities/status/create/rooms/room/join/lease/stats/leave/delete 与错误码/用法错误；每次调用均为独立数据目录进程语义。
+func TestCLIVLANCommandsEndToEnd(t *testing.T) {
+	ts := startCLITestServer(t)
+	dir := t.TempDir()
+	must := func(args ...string) string {
+		t.Helper()
+		stdout, stderr, code := runCLIDir(t, dir, append([]string{"--json"}, args...)...)
+		if code != 0 {
+			t.Fatalf("gamelink-client %v: code=%d stderr=%s stdout=%s", args, code, stderr, stdout)
+		}
+		return stdout
+	}
+	// 准备：host add → trust --yes → host create。
+	must("host", "add", "--server", ts.addr, "--host-key", ts.hostKey)
+	must("host", "trust", "--server", ts.addr, "--fingerprint", ts.fp.String(), "--yes")
+	hst := decodeJSONOut[client.NetworkStatus](t, must("host", "create", "--server", ts.addr, "--name", "CLI-VLAN网络"))
+	nid := hst.NetworkID
+	if len(nid) != 32 || hst.State != client.StateOnline {
+		t.Fatalf("host create for VLAN CLI wrong: %+v", hst)
+	}
+
+	// capabilities：新服务端默认支持 VLAN，返回实际能力与限额。
+	caps := decodeJSONOut[client.ServerCapabilities](t, must("vlan", "capabilities", "--network", nid))
+	def := protocol.DefaultVLANCapability()
+	if !caps.VLANSupported || caps.Source != "query" || caps.VLAN == nil || *caps.VLAN != def || !protocol.HasCapability(caps.Capabilities, protocol.CapabilityVLAN) {
+		t.Fatalf("vlan capabilities output wrong: %+v", caps)
+	}
+	// 文本输出形态（供人工/运维使用）。
+	if out, _, code := runCLIDir(t, dir, "vlan", "capabilities", "--network", nid); code != 0 || !strings.Contains(out, "VLAN 支持: true") || !strings.Contains(out, "MTU=1400") {
+		t.Fatalf("vlan capabilities text wrong: code=%d out=%q", code, out)
+	}
+
+	// status：初始同步、无租约、Active=false；JSON 包装 vlan + data_stats。
+	type statusWrap struct {
+		VLAN      client.VLANStatus    `json:"vlan"`
+		DataStats client.VLANDataStats `json:"data_stats"`
+	}
+	sw := decodeJSONOut[statusWrap](t, must("vlan", "status", "--network", nid))
+	if !sw.VLAN.Supported || !sw.VLAN.Synced || !sw.VLAN.Connected || sw.VLAN.Active || sw.VLAN.MyLease != nil || len(sw.VLAN.Rooms) != 0 || !sw.VLAN.CanManageRooms || !sw.VLAN.CanJoin {
+		t.Fatalf("initial vlan status wrong: %+v", sw.VLAN)
+	}
+	// 文本 status 输出包含关键字段。
+	if out, _, code := runCLIDir(t, dir, "vlan", "status", "--network", nid); code != 0 || !strings.Contains(out, "VLAN 支持: true") || !strings.Contains(out, "同步: true") || !strings.Contains(out, "自身租约: （无）") {
+		t.Fatalf("vlan status text wrong: code=%d out=%q", code, out)
+	}
+
+	// create：房主创建房间（带静态范围）。
+	vs := decodeJSONOut[client.VLANStatus](t, must("vlan", "create", "--network", nid, "--name", "主房间", "--subnet", "10.42.0.0/24", "--pool-start", "10.42.0.10", "--pool-end", "10.42.0.20", "--static-start", "10.42.0.100", "--static-end", "10.42.0.105"))
+	if len(vs.Rooms) != 1 || vs.Rooms[0].Name != "主房间" || vs.Rooms[0].Subnet != "10.42.0.0/24" || vs.Rooms[0].PoolStart != "10.42.0.10" || vs.Rooms[0].PoolEnd != "10.42.0.20" || vs.Rooms[0].StaticStart != "10.42.0.100" || vs.Rooms[0].StaticEnd != "10.42.0.105" {
+		t.Fatalf("vlan create output wrong: %+v", vs)
+	}
+	rid := vs.Rooms[0].RoomID.String()
+
+	// rooms / room 详情。
+	rooms := decodeJSONOut[[]protocol.VLANRoom](t, must("vlan", "rooms", "--network", nid))
+	if len(rooms) != 1 || rooms[0].RoomID.String() != rid || rooms[0].Name != "主房间" {
+		t.Fatalf("vlan rooms output wrong: %+v", rooms)
+	}
+	detail := decodeJSONOut[client.VLANRoomDetail](t, must("vlan", "room", "--network", nid, "--room", rid))
+	if detail.Room.RoomID.String() != rid || detail.NetworkID != nid || !detail.CanManage || len(detail.Leases) != 0 || detail.MyLease != nil {
+		t.Fatalf("vlan room detail wrong: %+v", detail)
+	}
+
+	// 错误映射：坏子网 → VLAN_INVALID_SUBNET（退出码 1 + 可识别 code）；缺少 --network → 用法错误（退出码 2）。
+	stdout, stderr, code := runCLIDir(t, dir, "--json", "vlan", "create", "--network", nid, "--name", "坏", "--subnet", "8.8.8.0/24", "--pool-start", "8.8.8.10", "--pool-end", "8.8.8.20")
+	if code != 1 || !strings.Contains(stderr, "VLAN_INVALID_SUBNET") || !strings.Contains(stdout, "VLAN_INVALID_SUBNET") {
+		t.Fatalf("invalid subnet CLI error wrong: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if _, _, code := runCLIDir(t, dir, "vlan", "status"); code != 2 {
+		t.Fatalf("vlan status without --network exit=%d, want 2", code)
+	}
+	if _, stderr, code := runCLIDir(t, dir, "--json", "vlan", "bogus", "--network", nid); code != 2 || !strings.Contains(stderr, "未知 vlan 子命令") {
+		t.Fatalf("unknown vlan subcommand: code=%d stderr=%q", code, stderr)
+	}
+
+	// join auto：房主加入 → 自动池最小 .10；Active=true、MyLease/MyRoom 正确。
+	vs = decodeJSONOut[client.VLANStatus](t, must("vlan", "join", "--network", nid, "--room", rid, "--mode", "auto"))
+	if vs.MyLease == nil || vs.MyLease.IP != "10.42.0.10" || vs.MyLease.Mode != protocol.VLANModeAuto || vs.MyLease.OwnerType != protocol.OwnerTypeHost || !vs.MyLease.OwnerID.IsZero() || vs.MyRoom == nil || vs.MyRoom.RoomID.String() != rid || !vs.Active {
+		t.Fatalf("vlan join auto output wrong: lease=%+v room=%+v active=%v", vs.MyLease, vs.MyRoom, vs.Active)
+	}
+	// lease static：在同一房间切换到静态 .100（assigned_at 保持，mode 变 static）。
+	assigned := vs.MyLease.AssignedAt
+	vs = decodeJSONOut[client.VLANStatus](t, must("vlan", "lease", "--network", nid, "--room", rid, "--mode", "static", "--ip", "10.42.0.100"))
+	if vs.MyLease == nil || vs.MyLease.IP != "10.42.0.100" || vs.MyLease.Mode != protocol.VLANModeStatic || vs.MyLease.AssignedAt != assigned || !vs.Active {
+		t.Fatalf("vlan lease static output wrong: %+v active=%v", vs.MyLease, vs.Active)
+	}
+	// room 详情此时含本机租约；status 显示 Active 与自身租约。
+	detail = decodeJSONOut[client.VLANRoomDetail](t, must("vlan", "room", "--network", nid, "--room", rid))
+	if len(detail.Leases) != 1 || detail.Leases[0].IP != "10.42.0.100" || detail.MyLease == nil || detail.MyLease.IP != "10.42.0.100" {
+		t.Fatalf("vlan room detail with lease wrong: %+v", detail)
+	}
+	sw = decodeJSONOut[statusWrap](t, must("vlan", "status", "--network", nid))
+	if !sw.VLAN.Active || sw.VLAN.MyLease == nil || sw.VLAN.MyLease.IP != "10.42.0.100" || len(sw.VLAN.Rooms) != 1 || len(sw.VLAN.Leases) != 1 {
+		t.Fatalf("vlan status with lease wrong: %+v", sw.VLAN)
+	}
+	if out, _, code := runCLIDir(t, dir, "vlan", "status", "--network", nid); code != 0 || !strings.Contains(out, "数据面可用: true") || !strings.Contains(out, "自身租约:") || !strings.Contains(out, "10.42.0.100") {
+		t.Fatalf("vlan status text with lease wrong: code=%d out=%q", code, out)
+	}
+	// stats：JSON 输出 VLANDataStats（尚无流量 → 全零）。
+	stats := decodeJSONOut[client.VLANDataStats](t, must("vlan", "stats", "--network", nid))
+	if stats.PacketsSent != 0 || stats.PacketsReceived != 0 || stats.SendRejected != 0 {
+		t.Fatalf("initial vlan stats should be zero: %+v", stats)
+	}
+	// 错误：访客/权限不适用；重复以不同 static IP JOIN → VLAN_ALREADY_JOINED（退出码 1，可识别 code）。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "vlan", "join", "--network", nid, "--room", rid, "--mode", "static", "--ip", "10.42.0.101")
+	if code != 1 || !strings.Contains(stderr, "VLAN_ALREADY_JOINED") || !strings.Contains(stdout, "VLAN_ALREADY_JOINED") {
+		t.Fatalf("already joined CLI error wrong: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	// leave：幂等释放租约；再次 leave 仍成功；status 回到无租约/Active=false。
+	vs = decodeJSONOut[client.VLANStatus](t, must("vlan", "leave", "--network", nid, "--room", rid))
+	if vs.MyLease != nil || vs.MyRoom != nil || vs.Active {
+		t.Fatalf("vlan leave output wrong: %+v", vs)
+	}
+	vs = decodeJSONOut[client.VLANStatus](t, must("vlan", "leave", "--network", nid, "--room", rid))
+	if vs.MyLease != nil || vs.Active {
+		t.Fatalf("vlan leave idempotent output wrong: %+v", vs)
+	}
+	// update：全量更新房间（改名/调整自动池），随后 delete 清空。
+	vs = decodeJSONOut[client.VLANStatus](t, must("vlan", "update", "--network", nid, "--room", rid, "--name", "主房间-改", "--subnet", "10.42.0.0/24", "--pool-start", "10.42.0.30", "--pool-end", "10.42.0.40"))
+	if len(vs.Rooms) != 1 || vs.Rooms[0].Name != "主房间-改" || vs.Rooms[0].PoolStart != "10.42.0.30" || vs.Rooms[0].PoolEnd != "10.42.0.40" {
+		t.Fatalf("vlan update output wrong: %+v", vs)
+	}
+	vs = decodeJSONOut[client.VLANStatus](t, must("vlan", "delete", "--network", nid, "--room", rid))
+	if len(vs.Rooms) != 0 || len(vs.Leases) != 0 || vs.Active || vs.MyLease != nil {
+		t.Fatalf("vlan delete output wrong: %+v", vs)
+	}
+	// 删除后再加入 → VLAN_ROOM_NOT_FOUND。
+	stdout, stderr, code = runCLIDir(t, dir, "--json", "vlan", "join", "--network", nid, "--room", rid, "--mode", "auto")
+	if code != 1 || !strings.Contains(stderr, "VLAN_ROOM_NOT_FOUND") || !strings.Contains(stdout, "VLAN_ROOM_NOT_FOUND") {
+		t.Fatalf("join deleted room CLI error wrong: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
 }

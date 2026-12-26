@@ -1,12 +1,14 @@
-// gamelink-client 是 Game Link（鸽链）v0.2.4 客户端核心的命令行入口（无 GUI 的测试/运维工具）。
+// gamelink-client 是 Game Link（鸽链）v0.2.5 客户端核心的命令行入口（无 GUI 的测试/运维工具）。
 // 完整能力：服务器管理（含 TOFU 指纹确认）、房主建网/删除网络、成员导入/恢复、全局昵称与只读设备名、
-// 四级角色与成员管理、每成员邀请码（玩家固定 10 分钟）、自建隧道 CRUD/启停/锁定/解锁与托盘批量开关语义。
+// 四级角色与成员管理、每成员邀请码（玩家固定 10 分钟）、自建隧道 CRUD/启停/锁定/解锁与托盘批量开关语义、
+// 可选 VLAN（虚拟局域网）扩展能力查询/房间 CRUD/自动与静态租约/覆盖层数据监听（v0.2.5）。
 // 所有操作与图形客户端共用同一 client.Manager API；--json 输出机器可读结果。
 // 退出码：0 成功；1 失败；2 用法错误；3 服务器指纹待用户确认（host trust 未带 --yes）。
 package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -106,6 +108,8 @@ parsed:
 		return cmdInvite(g, sub)
 	case "tunnel":
 		return cmdTunnel(g, sub)
+	case "vlan":
+		return cmdVLAN(g, sub)
 	case "import":
 		return cmdImport(g, sub)
 	case "preview":
@@ -117,8 +121,314 @@ parsed:
 	}
 }
 
+// ---- vlan（v0.2.5 可选 VLAN 扩展） ----
+
+func cmdVLAN(g globalOpts, args []string) int {
+	if len(args) == 0 {
+		return usageErr(g, "vlan 需要子命令: status | capabilities | refresh | rooms | room | create | update | delete | join | leave | lease | stats | listen")
+	}
+	sub := args[0]
+	rest := args[1:]
+	fs := newFlagSet(g, "vlan "+sub)
+	network := fs.String("network", "", "网络 ID")
+	room := fs.String("room", "", "VLAN 房间 ID（16 位 hex）")
+	name := fs.String("name", "", "房间名称")
+	subnet := fs.String("subnet", "", "房间子网（RFC1918 规范 IPv4 CIDR，/16../29，如 10.42.0.0/24）")
+	poolStart := fs.String("pool-start", "", "自动分配池起始 IPv4（含）")
+	poolEnd := fs.String("pool-end", "", "自动分配池结束 IPv4（含）")
+	staticStart := fs.String("static-start", "", "可选静态范围起始 IPv4（含；与 --static-end 同时给出）")
+	staticEnd := fs.String("static-end", "", "可选静态范围结束 IPv4（含）")
+	mode := fs.String("mode", protocol.VLANModeAuto, "租约模式 auto|static")
+	ip := fs.String("ip", "", "static 模式请求的 IPv4 地址")
+	seconds := fs.Int("seconds", 0, "listen 监听秒数（默认使用 --timeout）")
+	if code, ok := parseFlags(g, fs, rest); !ok {
+		return code
+	}
+	if *network == "" {
+		return usageErr(g, "vlan %s 需要 --network", sub)
+	}
+	switch sub {
+	case "status", "capabilities", "refresh", "rooms", "room", "create", "update", "delete", "join", "leave", "lease", "stats", "listen":
+	default:
+		return usageErr(g, "未知 vlan 子命令: %q", sub)
+	}
+	m, err := openManager(g)
+	if err != nil {
+		return fail(g, err)
+	}
+	defer m.Close()
+	nid, perr := parseNetworkID(*network)
+	if perr != nil {
+		return fail(g, perr)
+	}
+	ctx, cancel := g.ctx()
+	defer cancel()
+	if eerr := ensureOnline(ctx, m, nid); eerr != nil {
+		return fail(g, eerr)
+	}
+	printVS := func(vs client.VLANStatus, msg string) int {
+		if g.jsonOut {
+			printJSON(g, vs)
+		} else {
+			if msg != "" {
+				fmt.Fprintln(g.out, msg)
+			}
+			printVLANStatus(g, vs)
+		}
+		return 0
+	}
+	in := client.VLANRoomInput{Name: *name, Subnet: *subnet, PoolStart: *poolStart, PoolEnd: *poolEnd, StaticStart: *staticStart, StaticEnd: *staticEnd}
+	switch sub {
+	case "capabilities":
+		caps, cerr := m.QueryCapabilities(ctx, nid)
+		if cerr != nil {
+			return fail(g, cerr)
+		}
+		if g.jsonOut {
+			printJSON(g, caps)
+		} else {
+			fmt.Fprintf(g.out, "服务端能力来源: %s  VLAN 支持: %v  能力: %v\n", caps.Source, caps.VLANSupported, caps.Capabilities)
+			if caps.VLANSupported && caps.VLAN != nil {
+				fmt.Fprintf(g.out, "VLAN 限额: MTU=%d max_packet=%d max_datagram=%d max_fragments=%d rooms/network=%d leases/room=%d pps/conn=%d pps/room=%d Bps/conn=%d Bps/room=%d\n",
+					caps.VLAN.MTU, caps.VLAN.MaxPacketSize, caps.VLAN.MaxDatagramSize, caps.VLAN.MaxFragments, caps.VLAN.MaxRoomsPerNetwork, caps.VLAN.MaxLeasesPerRoom,
+					caps.VLAN.PacketsPerSecondPerConn, caps.VLAN.PacketsPerSecondPerRoom, caps.VLAN.BytesPerSecondPerConn, caps.VLAN.BytesPerSecondPerRoom)
+			} else if caps.UnsupportedReason != "" {
+				fmt.Fprintf(g.out, "说明: %s\n", caps.UnsupportedReason)
+			}
+		}
+		return 0
+	case "status":
+		caps, cerr := m.QueryCapabilities(ctx, nid)
+		if cerr != nil {
+			return fail(g, cerr)
+		}
+		if caps.VLANSupported {
+			vs, rerr := m.RefreshVLAN(ctx, nid)
+			if rerr != nil {
+				return fail(g, rerr)
+			}
+			stats, _ := m.VLANDataStats(nid)
+			if g.jsonOut {
+				printJSON(g, map[string]any{"vlan": vs, "data_stats": stats})
+			} else {
+				printVLANStatus(g, vs)
+				fmt.Fprintf(g.out, "数据面计数: 发送包=%d 分片=%d 发送丢弃=%d 发送拒绝=%d 接收包=%d 接收丢弃=%d 队列丢弃=%d\n",
+					stats.PacketsSent, stats.DatagramsSent, stats.SendDropped, stats.SendRejected, stats.PacketsReceived, stats.ReceiveDropped, stats.QueueDropped)
+			}
+			return 0
+		}
+		vs, ok := m.VLANStatus(nid)
+		if !ok {
+			return fail(g, &client.Error{Code: client.ErrCodeNetworkNotFound, Message: "网络不存在", Terminal: true})
+		}
+		stats, _ := m.VLANDataStats(nid)
+		if g.jsonOut {
+			printJSON(g, map[string]any{"vlan": vs, "data_stats": stats, "capabilities": caps})
+		} else {
+			fmt.Fprintf(g.out, "服务端不支持/未启用 VLAN（能力来源: %s，能力: %v）\n", caps.Source, caps.Capabilities)
+			if caps.UnsupportedReason != "" {
+				fmt.Fprintf(g.out, "说明: %s\n", caps.UnsupportedReason)
+			}
+		}
+		return 0
+	case "refresh":
+		vs, rerr := m.RefreshVLAN(ctx, nid)
+		if rerr != nil {
+			return fail(g, rerr)
+		}
+		return printVS(vs, "已刷新 VLAN 房间/租约快照")
+	case "rooms":
+		vs, rerr := m.RefreshVLAN(ctx, nid)
+		if rerr != nil {
+			return fail(g, rerr)
+		}
+		if g.jsonOut {
+			printJSON(g, vs.Rooms)
+			return 0
+		}
+		if len(vs.Rooms) == 0 {
+			fmt.Fprintln(g.out, "（无 VLAN 房间）")
+			return 0
+		}
+		for _, r := range vs.Rooms {
+			fmt.Fprintf(g.out, "%s 「%s」 子网:%s 自动池:%s-%s 静态:%s-%s 创建:%s 更新:%s 租约:%d\n",
+				r.RoomID, r.Name, r.Subnet, r.PoolStart, r.PoolEnd, dashIP(r.StaticStart), dashIP(r.StaticEnd), formatUnix(r.CreatedAt), formatUnix(r.UpdatedAt), countRoomLeases(vs, r.RoomID))
+		}
+		return 0
+	case "room":
+		if *room == "" {
+			return usageErr(g, "vlan room 需要 --network 与 --room")
+		}
+		if _, rerr := m.RefreshVLAN(ctx, nid); rerr != nil {
+			return fail(g, rerr)
+		}
+		d, derr := m.VLANRoomDetail(nid, *room)
+		if derr != nil {
+			return fail(g, derr)
+		}
+		if g.jsonOut {
+			printJSON(g, d)
+			return 0
+		}
+		r := d.Room
+		fmt.Fprintf(g.out, "房间 %s 「%s」 子网:%s 自动池:%s-%s 静态:%s-%s\n", r.RoomID, r.Name, r.Subnet, r.PoolStart, r.PoolEnd, dashIP(r.StaticStart), dashIP(r.StaticEnd))
+		if len(d.Leases) == 0 {
+			fmt.Fprintln(g.out, "租约: （无）")
+		} else {
+			for _, l := range d.Leases {
+				own := ""
+				if d.MyLease != nil && d.MyLease.IP == l.IP && d.MyLease.RoomID == l.RoomID {
+					own = "  ← 本机"
+				}
+				fmt.Fprintf(g.out, "  - %s/%-32s %s mode:%s assigned:%s updated:%s%s\n", l.OwnerType, l.OwnerID, l.IP, l.Mode, formatUnix(l.AssignedAt), formatUnix(l.UpdatedAt), own)
+			}
+		}
+		return 0
+	case "create":
+		if *name == "" || *subnet == "" || *poolStart == "" || *poolEnd == "" {
+			return usageErr(g, "vlan create 需要 --name --subnet --pool-start --pool-end（可选 --static-start --static-end）")
+		}
+		vs, cerr := m.CreateVLANRoom(ctx, nid, in)
+		if cerr != nil {
+			return fail(g, cerr)
+		}
+		return printVS(vs, "已创建 VLAN 房间")
+	case "update":
+		if *room == "" || *name == "" || *subnet == "" || *poolStart == "" || *poolEnd == "" {
+			return usageErr(g, "vlan update 需要 --room --name --subnet --pool-start --pool-end（可选 --static-start --static-end）")
+		}
+		vs, uerr := m.UpdateVLANRoom(ctx, nid, *room, in)
+		if uerr != nil {
+			return fail(g, uerr)
+		}
+		return printVS(vs, "已更新 VLAN 房间（不再合法的既有租约已由服务端校正）")
+	case "delete":
+		if *room == "" {
+			return usageErr(g, "vlan delete 需要 --network 与 --room")
+		}
+		vs, derr := m.DeleteVLANRoom(ctx, nid, *room)
+		if derr != nil {
+			return fail(g, derr)
+		}
+		return printVS(vs, "已删除 VLAN 房间及其全部租约")
+	case "join":
+		if *room == "" {
+			return usageErr(g, "vlan join 需要 --network 与 --room（--mode auto|static；static 需 --ip）")
+		}
+		vs, jerr := m.JoinVLAN(ctx, nid, *room, client.VLANJoinOptions{Mode: *mode, RequestedIP: *ip})
+		if jerr != nil {
+			return fail(g, jerr)
+		}
+		return printVS(vs, "已加入 VLAN 房间")
+	case "leave":
+		if *room == "" {
+			return usageErr(g, "vlan leave 需要 --network 与 --room")
+		}
+		vs, lerr := m.LeaveVLAN(ctx, nid, *room)
+		if lerr != nil {
+			return fail(g, lerr)
+		}
+		return printVS(vs, "已请求离开 VLAN 房间（幂等）")
+	case "lease":
+		if *room == "" {
+			return usageErr(g, "vlan lease 需要 --network --room --mode auto|static（static 需 --ip）")
+		}
+		vs, lerr := m.RequestVLANLease(ctx, nid, *room, client.VLANLeaseOptions{Mode: *mode, RequestedIP: *ip})
+		if lerr != nil {
+			return fail(g, lerr)
+		}
+		return printVS(vs, "已变更 VLAN 租约")
+	case "stats":
+		stats, ok := m.VLANDataStats(nid)
+		if !ok {
+			return fail(g, &client.Error{Code: client.ErrCodeNetworkNotFound, Message: "网络不存在", Terminal: true})
+		}
+		if g.jsonOut {
+			printJSON(g, stats)
+		} else {
+			fmt.Fprintf(g.out, "发送包=%d 分片=%d 发送丢弃=%d 发送拒绝=%d 接收包=%d 接收丢弃=%d 队列丢弃=%d\n",
+				stats.PacketsSent, stats.DatagramsSent, stats.SendDropped, stats.SendRejected, stats.PacketsReceived, stats.ReceiveDropped, stats.QueueDropped)
+		}
+		return 0
+	case "listen":
+		wait := *seconds
+		if wait <= 0 {
+			wait = int(g.timeout / time.Second)
+			if wait <= 0 {
+				wait = 1
+			}
+		}
+		if herr := m.SetVLANPacketHandler(func(p client.VLANPacket) {
+			if g.jsonOut {
+				_ = json.NewEncoder(g.out).Encode(p)
+			} else {
+				fmt.Fprintf(g.out, "%s %s → %s (%d bytes): %s\n", p.RoomID, p.SrcIP, p.DstIP, len(p.Packet), hex.EncodeToString(p.Packet))
+			}
+		}); herr != nil {
+			return fail(g, herr)
+		}
+		timer := time.NewTimer(time.Duration(wait) * time.Second)
+		defer timer.Stop()
+		<-timer.C
+		return 0
+	}
+	return 2
+}
+
+func dashIP(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func countRoomLeases(vs client.VLANStatus, rid protocol.VLANRoomID) int {
+	n := 0
+	for _, l := range vs.Leases {
+		if l.RoomID == rid {
+			n++
+		}
+	}
+	return n
+}
+
+func printVLANStatus(g globalOpts, vs client.VLANStatus) {
+	fmt.Fprintf(g.out, "网络: %s  VLAN 支持: %v（已获知能力:%v，已连接:%v） 能力: %v\n", vs.NetworkID, vs.Supported, vs.CapabilityKnown, vs.Connected, vs.Capabilities)
+	if vs.UnsupportedReason != "" && !vs.Supported {
+		fmt.Fprintf(g.out, "说明: %s\n", vs.UnsupportedReason)
+	}
+	if vs.Capability != nil {
+		c := vs.Capability
+		fmt.Fprintf(g.out, "能力限额: MTU=%d max_packet=%d max_datagram=%d max_fragments=%d rooms/network=%d leases/room=%d\n", c.MTU, c.MaxPacketSize, c.MaxDatagramSize, c.MaxFragments, c.MaxRoomsPerNetwork, c.MaxLeasesPerRoom)
+	}
+	fmt.Fprintf(g.out, "同步: %v  数据面可用: %v  可管理房间: %v  可加入: %v\n", vs.Synced, vs.Active, vs.CanManageRooms, vs.CanJoin)
+	if vs.StateKnown {
+		fmt.Fprintf(g.out, "房间（%d）:\n", len(vs.Rooms))
+		for _, r := range vs.Rooms {
+			fmt.Fprintf(g.out, "  - %s 「%s」 子网:%s 自动池:%s-%s 静态:%s-%s 租约:%d\n", r.RoomID, r.Name, r.Subnet, r.PoolStart, r.PoolEnd, dashIP(r.StaticStart), dashIP(r.StaticEnd), countRoomLeases(vs, r.RoomID))
+		}
+		fmt.Fprintf(g.out, "租约（%d）:\n", len(vs.Leases))
+		for _, l := range vs.Leases {
+			own := ""
+			if vs.MyLease != nil && l.RoomID == vs.MyLease.RoomID && l.IP == vs.MyLease.IP && l.OwnerType == vs.MyLease.OwnerType && l.OwnerID == vs.MyLease.OwnerID {
+				own = "  ← 本机"
+			}
+			fmt.Fprintf(g.out, "  - %s/%-32s 房间:%s IP:%s mode:%s%s\n", l.OwnerType, l.OwnerID, l.RoomID, l.IP, l.Mode, own)
+		}
+	}
+	if vs.MyLease != nil {
+		roomName := "-"
+		if vs.MyRoom != nil {
+			roomName = vs.MyRoom.Name
+		}
+		fmt.Fprintf(g.out, "自身租约: 房间 %s「%s」 IP %s mode:%s assigned:%s updated:%s\n", vs.MyLease.RoomID, roomName, vs.MyLease.IP, vs.MyLease.Mode, formatUnix(vs.MyLease.AssignedAt), formatUnix(vs.MyLease.UpdatedAt))
+	} else {
+		fmt.Fprintln(g.out, "自身租约: （无）")
+	}
+}
+
 func usageTo(w io.Writer) {
-	fmt.Fprintf(w, `%s %s — Game Link（鸽链）v0.2.4 客户端核心命令行（gamelink/2）
+	fmt.Fprintf(w, `%s %s — Game Link（鸽链）v0.2.5 客户端核心命令行（gamelink/2）
 
 用法: %s [--data-dir DIR] [--json] [--timeout 秒] <命令> [参数]
 
@@ -188,6 +498,23 @@ func usageTo(w io.Writer) {
   preview <GLI2 邀请码>             解码预览（不触网）：服务器/网络/有效期/是否已导入/本地身份状态
   import <GLI2 邀请码> [--name 显示名]   导入并加入（首次恒为访客）；GLI1 旧码不支持；成功后等待在线
   run [--network ID] [--seconds N]  前台事件循环（自动启动已启用网络；打印事件/状态；Ctrl+C 或 --seconds 到时退出）
+
+虚拟局域网 VLAN 扩展（v0.2.5 可选能力；旧服务端返回 VLAN_UNSUPPORTED 或明确“不支持”状态，不崩溃）:
+  vlan status --network ID          显示 VLAN 状态：服务端能力/限额、同步/数据面是否可用、房间与租约、自身租约、计数
+  vlan capabilities --network ID    发送 CAPABILITY_QUERY 查询服务端扩展能力（旧服务端回退 HELLO，vlan_supported=false）
+  vlan refresh --network ID         发送 VLAN_ROOM_LIST 拉取最新房间/租约全量快照
+  vlan rooms --network ID           列出房间；vlan room --network ID --room ID 查看房间租约详情
+  vlan create --network ID --name N --subnet CIDR --pool-start IP --pool-end IP [--static-start IP --static-end IP]
+  vlan update --network ID --room ID --name N --subnet CIDR --pool-start IP --pool-end IP [--static-start IP --static-end IP]
+                                    房主/管理员：创建/全量更新房间（更新会校正既有租约）
+  vlan delete --network ID --room ID   房主/管理员：删除房间及其全部租约
+  vlan join --network ID --room ID [--mode auto|static] [--ip IP]
+                                    房主/管理员/玩家：加入房间（auto 自动池；static 必填 --ip）；访客 FORBIDDEN；全局单房间
+  vlan leave --network ID --room ID    释放自己在房间内的租约（任意已绑定角色，幂等）
+  vlan lease --network ID --room ID --mode auto|static [--ip IP]
+                                    已加入者变更租约（切回自动池或更换静态 IP；不改变房间）
+  vlan stats --network ID           显示覆盖层数据通道计数（发送/接收/丢弃/队列）
+  vlan listen --network ID [--seconds N]   注册接收回调，打印收到的完整 IPv4 覆盖层包（JSON 行或十六进制），到时退出
 
 说明: 日志与错误信息不包含建房密钥、邀请密钥、设备种子、签名或指纹原始分量；设备名自动采集且只读。
 `, cliName, client.ClientVersion, cliName)

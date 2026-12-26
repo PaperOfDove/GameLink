@@ -53,7 +53,7 @@ export function TunnelsPanel({
       ? `已达到网络隧道总上限（${limits.maxTunnelsPerNetwork} 条）`
       : playerQuotaFull
         ? `玩家每人最多拥有 ${limits.playerTunnelQuota} 条隧道（配额已满，请先删除自己的旧隧道）`
-        : '添加一条自己的隧道';
+        : '添加自己的隧道';
 
   return (
     <div className="v2-panel-body" data-testid="tunnels-panel">
@@ -71,7 +71,7 @@ export function TunnelsPanel({
           {network.role === 3 ? (
             <strong data-testid="own-quota-count">（你当前自有 {ownTunnels.length} / {limits.playerTunnelQuota} 条）</strong>
           ) : (
-            <span>（最新 2 条免配额，超出配额的隧道被禁用并离线）</span>
+            <span>（仅最新 2 条有效，超出配额会被禁用并离线）</span>
           )}
         </span>
         {canCreate ? (
@@ -94,12 +94,12 @@ export function TunnelsPanel({
       </div>
       {offline ? (
         <p className="v2-panel-note" role="status">
-          网络当前离线：隧道状态可能已过期，重新连接后才能管理隧道。
+          网络当前离线，隧道状态可能已过期；重新连接后才能管理。
         </p>
       ) : null}
       {playerQuotaFull && !offline ? (
         <p className="v2-panel-note v2-panel-note--warn" data-testid="quota-full-note">
-          玩家配额已满（{ownTunnels.length} / {limits.playerTunnelQuota} 条）：删除自己的旧隧道后才能创建新隧道；超出配额的第 3 条及以后隧道会被禁用，无法启用。
+          玩家配额已满（{ownTunnels.length} / {limits.playerTunnelQuota} 条）：删除自己的旧隧道后才能创建新隧道。
         </p>
       ) : null}
 
@@ -109,13 +109,13 @@ export function TunnelsPanel({
           title="还没有隧道"
           description={
             canCreate
-              ? '添加一条端口映射：把本机 127.0.0.1 上的游戏服务开放给网络内其他成员访问。'
-              : '访客不能创建隧道；房主、管理员或玩家添加隧道后，你可以在线访问它们。'
+              ? '添加端口映射，把本机 127.0.0.1 上的服务开放给网络内成员。'
+              : '访客不能创建隧道；其他成员添加隧道后，你可以在线访问。'
           }
           action={
             canCreate ? (
               <Button variant="primary" icon={<Plus size={16} />} disabled={addDisabled} title={addTitle} onClick={onAdd}>
-                添加第一条隧道
+                添加隧道
               </Button>
             ) : undefined
           }
@@ -164,7 +164,7 @@ export function TunnelsPanel({
                     <span className="v2-item__sep" aria-hidden="true" />
                     <span>
                       {isOwn && tunnel.ownerType === 'host'
-                        ? `本机直连 127.0.0.1:${tunnel.localPort}（自有隧道不经中继）`
+                        ? `本机直连 127.0.0.1:${tunnel.localPort}（不经中继）`
                         : `访问地址 ${network.loopbackIp}:${tunnel.externalPort}`}
                     </span>
                   </div>
@@ -211,7 +211,7 @@ export function TunnelsPanel({
                           !tunnel.enabled && actions.enableBlockedReason
                             ? actions.enableBlockedReason
                             : tunnel.enabled
-                              ? '停用后隧道立即离线（即使已被锁定也可停用）'
+                              ? '停用后隧道立即离线，已锁定的隧道也可停用'
                               : '启用该隧道'
                         }
                         onChange={() => onToggle(tunnel, !tunnel.enabled)}

@@ -1,4 +1,4 @@
-import { Info, ScrollText, Settings2, Waypoints } from 'lucide-react';
+import { Info, Puzzle, ScrollText, Settings2, Waypoints } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { PageKey } from '../api/types';
 import { useApp } from '../app/context';
@@ -15,6 +15,7 @@ const GROUPS: Array<{ caption: string; items: NavItem[] }> = [
     caption: '联机工作台',
     items: [
       { key: 'networks', label: '网络 / 隧道', icon: Waypoints },
+      { key: 'extensions', label: '扩展', icon: Puzzle },
       { key: 'logs', label: '日志', icon: ScrollText },
     ],
   },
@@ -40,6 +41,7 @@ export function Sidebar({ page, onNavigate }: SidebarProps) {
 
   const badgeFor = (key: PageKey): { text: string; tone: 'pink' | 'muted' | 'warn' } | null => {
     if (key === 'networks') return { text: `${running}/${boot.networks.length}`, tone: 'pink' };
+    if (key === 'extensions' && boot.extensions?.updateAvailable) return { text: '更新', tone: 'pink' };
     if (key === 'logs' && activeIssues > 0) return { text: String(activeIssues), tone: 'warn' };
     return null;
   };
@@ -110,9 +112,9 @@ export function Sidebar({ page, onNavigate }: SidebarProps) {
           </div>
           <p className="mode-card__desc">
             {isMock
-              ? '当前展示模拟数据，不会发起真实连接。'
+              ? '当前为本地演示，不会发起真实连接。'
               : pinnedServers > 0
-                ? `已固定 ${pinnedServers} 台中继服务器的身份指纹。`
+                ? `已固定 ${pinnedServers} 台中继服务器指纹。`
                 : '添加中继服务器后即可创建网络。'}
           </p>
           <div className="mode-card__stats">

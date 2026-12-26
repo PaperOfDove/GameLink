@@ -98,7 +98,7 @@ export function LogsPage() {
       .map((log) => `[${formatDateTime(log.ts)}] [${LEVEL_META[log.level].label}] [${log.networkName}] ${log.message}`)
       .join('\r\n');
     const ok = await copy(text, 'logs');
-    if (ok) toast('success', `已复制 ${rows.length} 条日志到剪贴板`);
+    if (ok) toast('success', `已复制 ${rows.length} 条日志`);
     else toast('error', '复制失败，请稍后重试');
   };
 
@@ -123,7 +123,7 @@ export function LogsPage() {
       <header className="page-header">
         <div className="page-header__text">
           <h1 className="page-header__title">运行日志</h1>
-          <p className="page-header__subtitle">查看中继连接、房间事件与成员动态。日志只保存在本机，不会上传。</p>
+          <p className="page-header__subtitle">查看中继连接与成员动态。日志只保存在本机，不会上传。</p>
         </div>
         <div className="page-header__actions">
           <Button
@@ -235,8 +235,8 @@ export function LogsPage() {
             title={logs.length === 0 ? '还没有日志' : '没有符合条件的日志'}
             description={
               logs.length === 0
-                ? '日志已被清空。之后开启网络、添加映射、邀请成员等操作都会在这里留下记录。'
-                : '试试调整级别、范围或搜索关键词。'
+                ? '暂无日志，后续操作会记录在这里。'
+                : '试试调整筛选条件。'
             }
             action={
               hasActiveFilters ? (

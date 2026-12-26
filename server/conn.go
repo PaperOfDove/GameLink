@@ -74,11 +74,22 @@ type conn struct {
 	dgramBucket       *tokenBucket
 	rateLimitedStreak int
 	malformed         int
+
+	// VLAN 扩展状态（Server.mu 保护，vlanOut/vlanDone 在 admitConn 创建后只读）。
+	// vlanAnnounced 记录本连接 HELLO.capabilities 是否含 "vlan"：仅此类已绑定在线会话接收 EVENT_VLAN_STATE。
+	// vlanReasm 为每连接独立的未完成重组器；租约释放/变更/房间校正/踢出时整体重置（丢弃旧租约分片）。
+	vlanAnnounced  bool
+	vlanPktBucket  *tokenBucket
+	vlanByteBucket *tokenBucket
+	vlanReasm      *protocol.VLANReassembler
+	vlanOut        chan [][]byte // 出站批次（一个完整 IPv4 包对某目标的重分片）；满则仅丢弃该目标本次包
+	vlanDone       chan struct{}
 }
 
 // run 驱动一条连接：接收控制流、启动写协程与中继流接受循环、运行控制循环，最后清理会话。
 func (c *conn) run() {
 	go c.datagramLoop()
+	go c.vlanDatagramLoop()
 
 	ctrl, err := c.qc.AcceptStream(c.qc.Context())
 	if err != nil {
@@ -86,6 +97,7 @@ func (c *conn) run() {
 		c.closeImmediate(protocol.ConnErrAuthFailed, "no control stream")
 		c.srv.cleanupConn(c)
 		<-c.dgramDone
+		<-c.vlanDone
 		return
 	}
 	c.control = ctrl
@@ -101,6 +113,7 @@ func (c *conn) run() {
 	<-c.writerDone
 	<-c.dgramDone
 	<-c.acceptDone
+	<-c.vlanDone
 }
 
 // writeLoop 是控制流唯一的写入者：串行写出响应/事件帧；遇到带 closeAfter 的请求时，
@@ -278,6 +291,22 @@ func (c *conn) processFrame(f protocol.Frame) bool {
 	switch f.Type {
 	case protocol.TypeHello:
 		s.handleHello(c, f)
+	case protocol.TypeCapabilityQuery:
+		s.handleCapabilityQuery(c, f)
+	case protocol.TypeVLANRoomList:
+		s.handleVLANRoomList(c, f)
+	case protocol.TypeVLANRoomCreate:
+		s.handleVLANRoomCreate(c, f)
+	case protocol.TypeVLANRoomUpdate:
+		s.handleVLANRoomUpdate(c, f)
+	case protocol.TypeVLANRoomDelete:
+		s.handleVLANRoomDelete(c, f)
+	case protocol.TypeVLANJoin:
+		s.handleVLANJoin(c, f)
+	case protocol.TypeVLANLeave:
+		s.handleVLANLeave(c, f)
+	case protocol.TypeVLANLeaseRequest:
+		s.handleVLANLeaseRequest(c, f)
 	case protocol.TypeHostAuth:
 		s.handleHostAuth(c, f)
 	case protocol.TypeMemberJoin:

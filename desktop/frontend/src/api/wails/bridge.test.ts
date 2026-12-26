@@ -66,6 +66,22 @@ describe('Wails 桌面适配器（DesktopBridge v0.2 绑定映射）', () => {
     await bridge.confirmServerFingerprint({ serverId: 'srv1', fingerprint: 'ab' });
     await bridge.clearLogs();
     await bridge.resetDemoData();
+    await bridge.getExtensionCenter();
+    await bridge.refreshExtensions();
+    await bridge.installExtension();
+    await bridge.updateExtension();
+    await bridge.enableExtension();
+    await bridge.disableExtension();
+    await bridge.uninstallExtension();
+    await bridge.cancelExtensionOperation();
+    await bridge.clearExtensionLogs();
+    await bridge.refreshVLAN({ networkId: 'n1' });
+    await bridge.createVLANRoom({ networkId: 'n1', name: '主房间', subnet: '10.42.0.0/24', poolStart: '10.42.0.10', poolEnd: '10.42.0.20' });
+    await bridge.updateVLANRoom({ networkId: 'n1', roomId: 'r1', name: '主房间', subnet: '10.42.0.0/24', poolStart: '10.42.0.10', poolEnd: '10.42.0.20' });
+    await bridge.deleteVLANRoom({ networkId: 'n1', roomId: 'r1' });
+    await bridge.joinVLAN({ networkId: 'n1', roomId: 'r1', mode: 'static', requestedIp: '10.42.0.100' });
+    await bridge.requestVLANLease({ networkId: 'n1', roomId: 'r1', mode: 'auto' });
+    await bridge.leaveVLAN({ networkId: 'n1', roomId: 'r1' });
 
     expect(calls.map((c) => c.method)).toEqual([
       'GetBootstrap',
@@ -94,12 +110,34 @@ describe('Wails 桌面适配器（DesktopBridge v0.2 绑定映射）', () => {
       'ConfirmServerFingerprint',
       'ClearLogs',
       'ResetDemoData',
+      'GetExtensionCenter',
+      'RefreshExtensions',
+      'InstallExtension',
+      'UpdateExtension',
+      'EnableExtension',
+      'DisableExtension',
+      'UninstallExtension',
+      'CancelExtensionOperation',
+      'ClearExtensionLogs',
+      'RefreshVLAN',
+      'CreateVLANRoom',
+      'UpdateVLANRoom',
+      'DeleteVLANRoom',
+      'JoinVLAN',
+      'RequestVLANLease',
+      'LeaveVLAN',
     ]);
     expect(calls[0]!.args).toEqual([]);
     expect(calls[1]!.args).toEqual([{ nickname: '小明' }]);
     expect(calls[4]!.args).toEqual([{ action: 'quit', remember: true }]);
     expect(calls[17]!.args).toEqual([{ networkId: 'n1', serviceId: 's1' }]);
     expect(calls[19]!.args).toEqual([]);
+    const createRoomCall = calls.find((c) => c.method === 'CreateVLANRoom');
+    expect(createRoomCall?.args).toEqual([
+      { networkId: 'n1', name: '主房间', subnet: '10.42.0.0/24', poolStart: '10.42.0.10', poolEnd: '10.42.0.20' },
+    ]);
+    const joinCall = calls.find((c) => c.method === 'JoinVLAN');
+    expect(joinCall?.args).toEqual([{ networkId: 'n1', roomId: 'r1', mode: 'static', requestedIp: '10.42.0.100' }]);
   });
 
   it('缺少绑定或 Go 返回错误时规范化为 Error（保留中文消息）', async () => {

@@ -40,11 +40,11 @@ export function CloseBehaviorDialog({ requestKey, onResolved }: CloseBehaviorDia
         'info',
         action === 'tray'
           ? remember
-            ? '已最小化到托盘，并记住选择：以后关闭主窗口直接最小化到托盘'
-            : '已最小化到托盘；Game Link 仍在后台运行，连接与隧道保持畅通'
+            ? '已最小化到托盘，下次将直接最小化'
+            : '已最小化到托盘，连接与隧道保持畅通'
           : remember
-            ? '已关闭客户端，并记住选择：以后关闭主窗口直接退出'
-            : '正在退出 Game Link：将断开全部连接并停止本地转发',
+            ? '已退出 Game Link，下次将直接退出'
+            : '正在退出 Game Link，将断开全部连接',
       );
     } catch (err) {
       setBusy(null);
@@ -55,7 +55,7 @@ export function CloseBehaviorDialog({ requestKey, onResolved }: CloseBehaviorDia
   return (
     <Modal
       title="关闭 Game Link？"
-      subtitle="请选择本次关闭主窗口时要执行的操作。"
+      subtitle="请选择关闭主窗口时要执行的操作。"
       icon={<PanelBottomClose size={20} />}
       tone="warning"
       size="sm"
@@ -89,10 +89,10 @@ export function CloseBehaviorDialog({ requestKey, onResolved }: CloseBehaviorDia
     >
       <div className="confirm close-dialog">
         <p className="confirm__message">
-          选择<strong>最小化到托盘</strong>：主窗口会隐藏，Game Link 继续在后台运行，网络连接、邀请码与隧道都不会中断；之后可单击或双击系统托盘图标恢复窗口。
+          <strong>最小化到托盘</strong>：隐藏主窗口，Game Link 继续在后台运行，连接与隧道不中断；单击或双击托盘图标即可恢复窗口。
         </p>
         <div className="confirm__detail">
-          选择<strong>关闭客户端</strong>：将真正退出 Game Link，断开全部中继连接并停止本机回环转发；已持久化的网络仍保留在中继服务器上，下次启动后会重新连接。
+          <strong>关闭客户端</strong>：真正退出 Game Link，断开全部连接并停止本地转发；网络仍保留在中继服务器上，下次启动后重新连接。
         </div>
         <div className="close-dialog__remember">
           <input
@@ -106,7 +106,7 @@ export function CloseBehaviorDialog({ requestKey, onResolved }: CloseBehaviorDia
           <label htmlFor={checkboxId}>不再询问，记住我的选择</label>
         </div>
         <p className="close-dialog__hint" id={hintId}>
-          不勾选：下次点击关闭仍会弹出此询问。勾选后：本次选择会保存为“设置 → 关闭主窗口时”的偏好，可随时在设置中改回“每次询问”。
+          不勾选则下次仍会询问；勾选后，本次选择会保存为“设置 → 关闭主窗口时”的偏好，可随时改回“每次询问”。
         </p>
         <p className="close-dialog__esc">
           <X size={13} aria-hidden="true" /> 按 Esc 等同于“最小化到托盘”。

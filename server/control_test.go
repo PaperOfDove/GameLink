@@ -276,8 +276,10 @@ func TestUnknownAndMalformedRequests(t *testing.T) {
 	t.Run("unknown_request_type", func(t *testing.T) {
 		c := env.dial(t)
 		c.hello()
+		// v0.2.5：0x20 已是 CAPABILITY_QUERY；未知请求类型改用未分配的 0x28（仍属 0x01–0x3F 请求区间）。
+		const unknownType = protocol.MessageType(0x28)
 		payload, _ := json.Marshal(map[string]any{"id": 42, "whatever": true})
-		resp, err := c.callFrameWithID(protocol.MessageType(0x20), 42, protocol.Frame{Type: 0x20, Payload: payload})
+		resp, err := c.callFrameWithID(unknownType, 42, protocol.Frame{Type: unknownType, Payload: payload})
 		if err != nil {
 			t.Fatalf("call: %v", err)
 		}

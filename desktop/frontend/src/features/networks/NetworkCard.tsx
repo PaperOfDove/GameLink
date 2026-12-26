@@ -64,9 +64,9 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
     case 'deleteNetwork':
       return {
         title: `永久删除网络「${network.name}」？`,
-        message: '这是永久删除操作：只删除中继服务器上持久保存的这个网络，不影响你加入的其他网络。',
+        message: '将永久删除中继服务器上的这个网络，不影响你加入的其他网络。',
         detail:
-          '删除后：所有在线成员立即断开，之后需要新邀请码才能重新加入；全部隧道、邀请记录与设备指纹封禁记录一并清除，端口与配额释放。此操作不可撤销，也不会保留旧成员或旧邀请码。',
+          '删除后：所有在线成员立即断开，需新邀请码才能重新加入；全部隧道、邀请记录与设备指纹封禁记录一并清除，端口与配额释放。此操作不可撤销。',
         confirmLabel: '永久删除网络',
         tone: 'danger',
         icon: <Trash2 size={20} />,
@@ -82,7 +82,7 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
               </>
             ),
             detail:
-              '当前邀请码（包括已经分享出去的明文）会立即失效；已经加入的成员不受影响。新成员必须使用新邀请码加入，且加入后一律为访客。',
+              '当前邀请码（包括已分享的明文）会立即失效，已加入的成员不受影响；新成员须使用新邀请码，加入后一律为访客。',
             confirmLabel: '更换邀请码',
             tone: 'primary',
             icon: <RefreshCw size={20} />,
@@ -95,7 +95,7 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
               </>
             ),
             detail:
-              '邀请码明文只保存在本机并只展示给你，其他人看不到明文。新成员使用后一律以访客身份加入，之后可由房主或管理员调整角色。',
+              '明文只保存在本机，仅你可见；新成员加入后一律为访客，之后可由房主或管理员调整角色。',
             confirmLabel: '生成邀请码',
             tone: 'primary',
             icon: <Ticket size={20} />,
@@ -119,7 +119,7 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
           </>
         ),
         detail:
-          '撤销后该邀请码立即失效，无法再用于加入网络；已经通过它加入的成员不受影响。若这是你自己的当前邀请码，本机保存的明文也会被清除，需要重新生成才能分享。此操作不可撤销。',
+          '撤销后立即失效，无法再用于加入网络，已加入的成员不受影响。若是你自己的当前邀请码，本机保存的明文也会被清除，需重新生成。此操作不可撤销。',
         confirmLabel: '撤销邀请码',
         tone: 'danger',
         icon: <ShieldOff size={20} />,
@@ -146,7 +146,7 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
           </>
         ),
         detail:
-          '删除后，该隧道的端口与配额占位立即释放，所有经它转发的连接会被中断；若所有者是玩家，其剩余隧道会按配额规则重新计算（总数不超过 2 条时全部恢复资格）。此操作不可撤销。',
+          '删除后，端口与配额占位立即释放，所有经它转发的连接会被中断；玩家剩余的隧道会按配额重算。此操作不可撤销。',
         confirmLabel: '删除隧道',
         tone: 'danger',
         icon: <Trash2 size={20} />,
@@ -171,8 +171,8 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
         detail: upgrade
           ? '该隧道当前为管理员级锁定；升级为房主级锁定后，仅房主可以解除，管理员不能再解锁。隧道保持离线，进行中的连接已被中断。'
           : hostLock
-            ? '将施加房主级锁定：隧道立即离线，所有经它转发的连接中断；只有房主可以解除。所有者仍可停用自己的隧道或删除它，但不能启用被锁定的隧道，也不能借此绕过锁。'
-            : '将施加管理员级锁定：隧道立即离线，所有经它转发的连接中断；管理员或房主可以解除。所有者不能启用被锁定的隧道，但不能修改他人隧道的参数或启停。',
+            ? '将施加房主级锁定：隧道立即离线，所有经它转发的连接中断；只有房主可以解除。所有者仍可停用或删除该隧道，但不能启用被锁定的隧道。'
+            : '将施加管理员级锁定：隧道立即离线，所有经它转发的连接中断；管理员或房主可以解除。所有者不能启用被锁定的隧道；管理员不能修改他人隧道的参数或启停。',
         confirmLabel: upgrade ? '升级为房主锁定' : hostLock ? '确认锁定（房主级）' : '确认锁定（管理员级）',
         tone: 'warning',
         icon: <Lock size={20} />,
@@ -189,7 +189,7 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
           </>
         ),
         detail:
-          '解锁不会恢复此前被中断的连接；若所有者已启用该隧道、未被配额禁用且所有者在线，隧道会重新上线并接受新连接。',
+          '解锁不会恢复此前被中断的连接；若所有者已启用且在线、未被配额禁用，隧道会重新上线并接受新连接。',
         confirmLabel: '解除锁定',
         tone: 'primary',
         icon: <Unlock size={20} />,
@@ -202,13 +202,13 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
       let consequence: string;
       if (member.role === ROLE_GUEST && newRole === ROLE_PLAYER) {
         consequence =
-          '访客被改为玩家后，其原有访客保留隧道不会自动恢复启用（需其本人重新启用，且受玩家最多 2 条配额约束）；现在可创建至多 2 条隧道并拥有一张固定 10 分钟的邀请码。';
+          '原有访客保留隧道不会自动恢复启用，需其本人重新启用（受玩家最多 2 条配额约束）；现可创建至多 2 条隧道，并拥有一张固定 10 分钟的邀请码。';
       } else if (newRole === ROLE_ADMIN) {
         consequence =
           '成为管理员后可创建 1 日 / 3 日 / 7 日或长期邀请码，并可锁定、删除玩家隧道及管理玩家与访客；管理员不能管理其他管理员或房主，也不能再授予管理员。';
       } else if (newRole === ROLE_PLAYER) {
         consequence =
-          '成为玩家后其自有隧道按玩家配额重算：仅最新 2 条有效，第 3 条及以后会被配额禁用并离线（不会删除）；玩家邀请码固定 10 分钟，只能刷新/更换。';
+          '其自有隧道按玩家配额重算：仅最新 2 条有效，第 3 条及以后会被配额禁用并离线（不会删除）；邀请码固定 10 分钟，只能刷新或更换。';
       } else if (member.role === ROLE_ADMIN) {
         consequence =
           '管理员被改为访客后，其全部自有隧道转为“访客保留”：强制停用、仅可删除，不能再启用、停用或修改参数；也不再能管理成员或锁定他人隧道。';
@@ -227,7 +227,7 @@ function buildConfirm(network: Network, state: ConfirmState): ConfirmContent {
           <>
             其当前有效的邀请码会立即失效（角色变更后需按新角色重新生成）。{consequence}
             <br />
-            角色变更即时生效并广播给所有在线成员；若其在线，连接保持。
+            角色变更即时生效；若其在线，连接保持。
           </>
         ),
         confirmLabel: `确认改为${to}`,
@@ -305,8 +305,10 @@ export function NetworkCard({ network: n, limits }: NetworkCardProps) {
       toast(
         'success',
         next
-          ? `已开启「${n.name}」，${n.role === 1 ? '房主已上线，网络恢复连接' : '已重新连接中继'}`
-          : `已断开「${n.name}」；${n.role === 1 ? '网络仍持久保留在中继，成员与成员隧道不受影响' : '本机隧道与回环转发已停止'}`,
+          ? `已开启「${n.name}」`
+          : n.role === 1
+            ? `已断开「${n.name}」，网络仍保留在中继`
+            : `已断开「${n.name}」`,
       );
     } catch (err) {
       await notifyError(err);
@@ -347,14 +349,14 @@ export function NetworkCard({ network: n, limits }: NetworkCardProps) {
             'success',
             confirm.replace
               ? `邀请码已更换为「${ttlLabel(confirm.ttlSeconds)}」有效，旧邀请码已失效`
-              : `邀请码已生成（${ttlLabel(confirm.ttlSeconds)}有效），加入后一律为访客`,
+              : `邀请码已生成（${ttlLabel(confirm.ttlSeconds)}有效）`,
           );
           break;
         }
         case 'revokeInvite': {
           await bridge.revokeInvite({ networkId: n.id, inviteId: confirm.record.inviteId });
           await refresh();
-          toast('success', confirm.own ? '已撤销你的邀请码，本机明文已清除' : '已撤销该邀请码，它不能再用于加入网络');
+          toast('success', confirm.own ? '已撤销你的邀请码，本机明文已清除' : '已撤销该邀请码');
           break;
         }
         case 'deleteTunnel': {
@@ -366,7 +368,7 @@ export function NetworkCard({ network: n, limits }: NetworkCardProps) {
         case 'lockTunnel': {
           await bridge.lockTunnel({ networkId: n.id, serviceId: confirm.tunnel.serviceId });
           await refresh();
-          toast('success', `已锁定隧道「${confirm.tunnel.name}」，它将立即离线且所有者不能启用`);
+          toast('success', `已锁定隧道「${confirm.tunnel.name}」，已立即离线`);
           break;
         }
         case 'unlockTunnel': {
@@ -379,7 +381,7 @@ export function NetworkCard({ network: n, limits }: NetworkCardProps) {
           const name = primaryName(confirm.member.nickname, confirm.member.deviceName);
           await bridge.setMemberRole({ networkId: n.id, memberId: confirm.member.memberId, role: confirm.newRole });
           await refresh();
-          toast('success', `已将「${name}」改为${ROLE_LABEL[confirm.newRole]}；其旧邀请码已失效，隧道状态已按新角色重算`);
+          toast('success', `已将「${name}」改为${ROLE_LABEL[confirm.newRole]}，旧邀请码已失效`);
           break;
         }
         case 'kick': {
@@ -472,13 +474,13 @@ export function NetworkCard({ network: n, limits }: NetworkCardProps) {
 
       <div className="v2-card__profile" data-testid={`network-me-${n.name}`}>
         <span className="v2-card__profile-label">我在本网络</span>
-        <Identity nickname={me.nickname} deviceName={me.deviceName} deviceHint="只读设备名（自动获取的计算机名/回退名）" />
+        <Identity nickname={me.nickname} deviceName={me.deviceName} deviceHint="只读设备名（自动获取）" />
         <RoleBadge role={n.role} />
         <span className={`v2-tag ${me.online ? 'v2-tag--success' : 'v2-tag--muted'}`}>{me.online ? '在线' : '离线'}</span>
         <span className="v2-card__profile-note">
           {n.role === 1
-            ? '你是房主：可管理全部成员、邀请、隧道并删除网络；网络在房主离线时仍持久保留。'
-            : '角色由房主分配，变更会实时生效；邀请记录与可用操作以你的当前角色为准。'}
+            ? '你是房主：可管理全部成员、邀请与隧道，并可删除网络；你离线时网络仍保留。'
+            : '角色由房主分配，变更即时生效；可用操作以当前角色为准。'}
         </span>
       </div>
 

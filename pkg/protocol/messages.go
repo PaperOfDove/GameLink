@@ -17,6 +17,9 @@ type HelloRequest struct {
 	ClientVersion string `json:"client_version,omitempty"`
 	Platform      string `json:"platform,omitempty"`
 	Role          string `json:"role,omitempty"` // "host" | "member"，仅提示，不得用于授权
+	// Capabilities 是客户端可选能力列表（v0.2.5+）；新客户端使用 VLAN 时发送 ["vlan"]。
+	// 旧服务端忽略未知字段；新服务端仅向通告了 "vlan" 的已绑定会话推送 EVENT_VLAN_STATE。
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // ServerHelloData 是 HELLO 成功响应的 data。
@@ -26,6 +29,11 @@ type ServerHelloData struct {
 	ServerTime int64  `json:"server_time"`
 	ServerName string `json:"server_name,omitempty"`
 	Limits     Limits `json:"limits"`
+	// Capabilities 是服务端可选能力列表（v0.2.5+）；支持 VLAN 的新服务端发送 ["vlan"]。
+	// 旧服务端省略该字段 → 新客户端据此判定不支持 VLAN（亦可用 CAPABILITY_QUERY 复核；旧服务端返回 UNSUPPORTED_MESSAGE）。
+	Capabilities []string `json:"capabilities,omitempty"`
+	// VLAN 是 VLAN 能力与限额；仅当 Capabilities 含 "vlan" 时出现。旧服务端省略。
+	VLAN *VLANCapability `json:"vlan,omitempty"`
 }
 
 // HostAuthRequest（0x02）由房主在 SERVER_HELLO 之后发送。

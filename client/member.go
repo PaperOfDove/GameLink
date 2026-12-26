@@ -186,6 +186,7 @@ func (s *session) serveMemberConn(p config.NetworkProfile, cc *controlConn, rela
 	s.setConnected(cc, relay, limits)
 	s.m.setNetworkLimits(s.nid, limits)
 	s.attachPlaceholder(s.nid, parseLoopback(p.LoopbackIP), p.MemberRole)
+	s.applyServerCapabilities(s.nid, cc)
 
 	cleanup := func() {
 		cc.closeQuietly("member session ended")
@@ -220,9 +221,15 @@ func (s *session) serveMemberConn(p config.NetworkProfile, cc *controlConn, rela
 	if s.isStopped() || s.ctx.Err() != nil {
 		return nil, true
 	}
+	// v0.2.5：重连/首次加入后同步拉取 VLAN 全量快照，恢复（或清除）自身租约与数据面；旧服务端跳过。
+	s.beginVLANInitialSync(cc, s.nid)
+	if s.isStopped() || s.ctx.Err() != nil {
+		return nil, true
+	}
 
 	// 快照与初始可见邀请均已应用：标记在线并唤醒 WaitReady/ConnectNetwork。
 	s.m.onNetworkOnline(s.nid, false, p.MemberID)
+	s.vlanAfterOnline(s.nid)
 
 	// 把全局昵称与只读设备名同步到本网络成员资料（离线期间可能已变更；相同则服务端幂等；best-effort）。
 	if !s.isStopped() {

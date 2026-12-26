@@ -69,6 +69,9 @@ func (s *Server) buildStateLocked() *config.ServerState {
 		for _, b := range n.banned {
 			pn.BannedFingerprints = append(pn.BannedFingerprints, b)
 		}
+		// v0.2.5 可选 VLAN：仅当存在房间/租约时写出 vlan 字段（空/无数据省略，旧状态形状不变）。
+		// 在线状态、重组缓冲、令牌桶、包计数均为易失数据，不持久化。
+		pn.VLAN = s.buildPersistedVLANLocked(n)
 		st.Networks = append(st.Networks, pn)
 	}
 	return st
@@ -109,6 +112,9 @@ func (s *Server) loadState() error {
 			return fmt.Errorf("server: state_file %q has duplicate network %s", s.statePath, n.id)
 		}
 		s.initNetworkBucketsLocked(n)
+		for _, rs := range n.vlanRooms {
+			s.initVLANRoomBucketsLocked(rs)
+		}
 		s.networks[n.id] = n
 	}
 	return nil
@@ -161,6 +167,10 @@ func restoreNetwork(pn config.PersistedNetwork) (*network, error) {
 		n.banned[b.FingerprintHash] = b
 	}
 	sortInvites(n.invites)
+	// v0.2.5 可选 VLAN：恢复房间/租约（桶/重组器等易失资源在 loadState 初始化）。
+	if err := restoreVLANState(n, pn.VLAN); err != nil {
+		return nil, err
+	}
 	return n, nil
 }
 

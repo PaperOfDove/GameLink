@@ -10,6 +10,7 @@ import { Sidebar } from './components/Sidebar';
 import { ToastStack } from './components/Toast';
 import { errorMessage } from './lib/errors';
 import { AboutPage } from './pages/AboutPage';
+import { ExtensionsPage } from './pages/ExtensionsPage';
 import { LogsPage } from './pages/LogsPage';
 import { NetworksPage } from './pages/NetworksPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -237,6 +238,7 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
           <div className="main__scroll" ref={scrollRef}>
             <div className="main__inner">
               {page === 'networks' ? <NetworksPage /> : null}
+              {page === 'extensions' ? <ExtensionsPage /> : null}
               {page === 'logs' ? <LogsPage /> : null}
               {page === 'settings' ? <SettingsPage /> : null}
               {page === 'about' ? <AboutPage /> : null}

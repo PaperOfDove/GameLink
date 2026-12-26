@@ -1,4 +1,4 @@
-// Package client 是 Game Link（鸽链）v0.2.4（gamelink/2）客户端核心：被 cmd/gamelink-client
+// Package client 是 Game Link（鸽链）v0.2.5（gamelink/2）客户端核心：被 cmd/gamelink-client
 // （无 GUI 的测试/命令行入口）与 Windows 图形客户端共同调用。
 //
 // 职责范围（对应 docs/protocol.md §5.9 与 §9.3）：
@@ -17,6 +17,10 @@
 //     分片/重组、请求者 flow_id 与所有者 route_id 逐跳语义；所有者只拨号 127.0.0.1:<本地登记端口>。
 //   - 四级角色（房主/管理员/玩家/访客）、每成员独立邀请码、自建隧道 CRUD/启停/锁定/配额/访客保留、
 //     全局昵称与只读设备名同步、托盘批量开关语义、断线重连与终态处理。
+//   - 可选 VLAN（虚拟局域网）扩展（v0.2.5，见 vlan.go / vlan_state.go / vlan_data.go）：服务端能力查询
+//     （CAPABILITY_QUERY，旧服务端回退 HELLO 并明确暴露 VLAN_UNSUPPORTED）、房间 CRUD、自动/静态租约
+//     加入/离开/变更、全量房间/租约快照与事件同步、覆盖层 IPv4 分片/重组数据通道与回调解耦；
+//     协议仍为 gamelink/2（VLAN 是可选能力 "vlan"），不影响既有端口映射/认证/限流语义。
 //
 // 日志与错误信息中不包含建房密钥、邀请密钥、设备种子、签名、指纹原始分量或中继载荷。
 package client
@@ -30,8 +34,8 @@ import (
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.4 发布约定一致：CLI/客户端核心 2.0.4；协议仍为 gamelink/2）。
-const ClientVersion = "2.0.4"
+// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.5 发布约定一致：CLI/客户端核心 2.0.5；协议仍为 gamelink/2）。
+const ClientVersion = "2.0.5"
 
 // 邀请码有效期预设（秒；与 protocol.InviteTTL*Seconds 相同）。
 // 房主/管理员可选 1 日/3 日/7 日/长期有效（0）；玩家固定 10 分钟（600 秒），不可自选。
@@ -90,6 +94,9 @@ const (
 	ErrCodeNetwork                 = "NETWORK"
 	ErrCodeClosed                  = "CLOSED"
 	ErrCodeInternal                = "INTERNAL"
+
+	// VLAN/扩展（v0.2.5）：服务端未启用/不支持 VLAN（旧服务端对 VLAN 请求返回 UNSUPPORTED_MESSAGE 时亦映射为本码）。
+	ErrCodeVLANUnsupported = protocol.CodeVLANUnsupported
 )
 
 // Error 是客户端核心返回的结构化错误。
@@ -241,6 +248,32 @@ func apiErrorText(code string) string {
 		return "该隧道当前没有被锁定"
 	case protocol.CodeTunnelRetained:
 		return "访客保留隧道仅可删除，不能启用、停用或修改参数"
+	case protocol.CodeVLANUnsupported:
+		return "服务端不支持或未启用虚拟局域网（VLAN）能力，请将服务端升级到 v0.2.5 或更高版本"
+	case protocol.CodeVLANRoomNotFound:
+		return "VLAN 房间不存在或已被删除"
+	case protocol.CodeVLANRoomLimit:
+		return "VLAN 房间数量已达服务端上限"
+	case protocol.CodeVLANRoomNameConflict:
+		return "当前网络已存在同名 VLAN 房间"
+	case protocol.CodeVLANSubnetConflict:
+		return "VLAN 房间子网与当前网络的其他房间重叠"
+	case protocol.CodeVLANInvalidSubnet:
+		return "VLAN 房间子网非法（需为 RFC1918 私网的规范 IPv4 CIDR，前缀长度 /16../29）"
+	case protocol.CodeVLANInvalidRange:
+		return "VLAN 地址池或静态范围非法（越界、起止倒置、包含网络/广播地址、静态范围与自动池重叠或只填一端）"
+	case protocol.CodeVLANNotJoined:
+		return "当前未加入该 VLAN 房间（没有有效租约）"
+	case protocol.CodeVLANAlreadyJoined:
+		return "已在其他 VLAN 房间持有租约（同一身份全局只能加入一个房间），请先离开；或已在本房间持有不同租约"
+	case protocol.CodeVLANPoolExhausted:
+		return "VLAN 自动地址池已耗尽，没有空闲地址"
+	case protocol.CodeVLANLeaseLimit:
+		return "VLAN 房间租约数已达服务端上限"
+	case protocol.CodeVLANIPConflict:
+		return "请求的静态 IPv4 地址已被该房间的其他成员占用"
+	case protocol.CodeVLANIPNotAllowed:
+		return "请求的静态 IPv4 地址不在该房间允许的静态范围内"
 	case ErrCodeInvalidArgument:
 		return "参数不合法"
 	case ErrCodeInvalidNickname:
@@ -360,6 +393,10 @@ type Options struct {
 	// 仅用于同机多客户端实例的自动化测试（每个实例分配不同 127.77.<n>.0/24 以避免回环映射端口冲突）；
 	// 普通单实例客户端保持默认 0 即可（其多个网络在同实例内自动分配唯一 127.77.x.y）。
 	LoopbackBase int
+	// VLANReceiveQueue 是 VLAN 覆盖层接收回调队列的容量（完整 IPv4 包数），默认 256。
+	// 队列满时（或未注册回调时）丢弃新包并计入 VLANDataStats.QueueDropped，绝不阻塞 QUIC 接收循环；
+	// 回调在独立 goroutine 中串行 FIFO 调用，保证交付顺序。
+	VLANReceiveQueue int
 
 	// testHooks 仅包内测试使用（未导出）：在真实 server 集成测试中确定性地门闩/延迟 INVITE_LIST 响应
 	// （LN-002 事件代次保护），或在成员认证成功后、认证快照应用前停住/观测所有者侧首个网络视图的登记窗口
@@ -405,6 +442,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.EventBuffer <= 0 {
 		o.EventBuffer = 128
+	}
+	if o.VLANReceiveQueue <= 0 {
+		o.VLANReceiveQueue = 256
 	}
 	if o.Now == nil {
 		o.Now = time.Now

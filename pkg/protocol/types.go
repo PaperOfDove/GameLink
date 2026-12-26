@@ -38,6 +38,16 @@ const (
 	TypeTunnelUnlock     MessageType = 0x14 // C→S TUNNEL_UNLOCK（房主/管理员按锁级别解锁）
 
 	TypePing MessageType = 0x1F // C→S PING
+
+	// 可选扩展能力（v0.2.5 新增；不改 ProtocolVersion/ALPN，旧服务端对未知类型返回 UNSUPPORTED_MESSAGE）。
+	TypeCapabilityQuery  MessageType = 0x20 // C→S CAPABILITY_QUERY（已认证；查询服务端扩展能力与 VLAN 限额）
+	TypeVLANRoomList     MessageType = 0x21 // C→S VLAN_ROOM_LIST（任意已绑定会话；拉取房间与租约全量快照）
+	TypeVLANRoomCreate   MessageType = 0x22 // C→S VLAN_ROOM_CREATE（房主/管理员）
+	TypeVLANRoomUpdate   MessageType = 0x23 // C→S VLAN_ROOM_UPDATE（房主/管理员；全量替换可编辑字段并校正既有租约）
+	TypeVLANRoomDelete   MessageType = 0x24 // C→S VLAN_ROOM_DELETE（房主/管理员；连带删除房间内全部租约）
+	TypeVLANJoin         MessageType = 0x25 // C→S VLAN_JOIN（房主/管理员/玩家；自动或静态 IPv4 租约；访客 FORBIDDEN）
+	TypeVLANLeave        MessageType = 0x26 // C→S VLAN_LEAVE（任意已绑定角色；幂等释放自己的租约）
+	TypeVLANLeaseRequest MessageType = 0x27 // C→S VLAN_LEASE_REQUEST（已加入者切换 auto/static 或更换静态 IP）
 )
 
 // 事件类型（服务端 → 客户端，仅在控制流上发送，无请求 ID）。
@@ -48,6 +58,7 @@ const (
 	TypeEventNetworkDeleted MessageType = 0x45 // S→C 网络被房主删除（随后 ConnErrNetworkDeleted）
 	TypeEventHostPresence   MessageType = 0x46 // S→C 房主在线/离线状态变化
 	TypeEventInviteState    MessageType = 0x47 // S→C 当前会话可见的邀请记录全量（按权限过滤）
+	TypeEventVLANState      MessageType = 0x48 // S→C 网络 VLAN 房间/租约全量快照（仅发给 HELLO 通告 "vlan" 能力的已绑定会话）
 )
 
 // 中继流前导帧类型。
@@ -120,6 +131,22 @@ func (t MessageType) String() string {
 		return "TUNNEL_UNLOCK"
 	case TypePing:
 		return "PING"
+	case TypeCapabilityQuery:
+		return "CAPABILITY_QUERY"
+	case TypeVLANRoomList:
+		return "VLAN_ROOM_LIST"
+	case TypeVLANRoomCreate:
+		return "VLAN_ROOM_CREATE"
+	case TypeVLANRoomUpdate:
+		return "VLAN_ROOM_UPDATE"
+	case TypeVLANRoomDelete:
+		return "VLAN_ROOM_DELETE"
+	case TypeVLANJoin:
+		return "VLAN_JOIN"
+	case TypeVLANLeave:
+		return "VLAN_LEAVE"
+	case TypeVLANLeaseRequest:
+		return "VLAN_LEASE_REQUEST"
 	case TypeEventNetworkState:
 		return "EVENT_NETWORK_STATE"
 	case TypeEventKicked:
@@ -132,6 +159,8 @@ func (t MessageType) String() string {
 		return "EVENT_HOST_PRESENCE"
 	case TypeEventInviteState:
 		return "EVENT_INVITE_STATE"
+	case TypeEventVLANState:
+		return "EVENT_VLAN_STATE"
 	case TypeStreamHello:
 		return "STREAM_HELLO"
 	}

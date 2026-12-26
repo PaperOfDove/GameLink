@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PaperOfDove/GameLink/main/extensions/schema/manifest.schema.json",
+  "title": "Game Link official extension manifest envelope",
+  "description": "Signed envelope stored at extensions/manifest.json (raw main URL). The payload string is the canonical JSON serialization of extensions/schema/payload.schema.json (see docs/extensions.md section 4 for canonicalization). signature is lowercase hex Ed25519 over ASCII('gamelink/ext-manifest/v1\\n') || UTF-8(payload). Only payload is signed; schema and algorithm are strict envelope constants. Authoritative validation is pkg/extmanifest.Verify/VerifyOfficial.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "algorithm", "payload", "signature"],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "algorithm": {
+      "const": "ed25519"
+    },
+    "payload": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 262144,
+      "contentMediaType": "application/json",
+      "description": "Canonical JSON bytes (UTF-8) of the manifest payload; validated by extmanifest.Verify."
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$",
+      "description": "64-byte Ed25519 signature encoded as 128 lowercase hex characters."
+    }
+  }
+}

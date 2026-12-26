@@ -91,8 +91,8 @@ export function SettingsPage() {
       toast(
         'success',
         check.normalized
-          ? `全局昵称已保存为「${check.normalized}」，并同步到你所在的所有网络`
-          : '已清空全局昵称，主显示将回退为自动设备名',
+          ? `全局昵称已保存为「${check.normalized}」，已同步到所有网络`
+          : '已清空全局昵称，将显示设备名',
       );
     } catch (err) {
       setNickError(errorMessage(err));
@@ -108,7 +108,7 @@ export function SettingsPage() {
     try {
       await bridge.updatePreferences({ autoConnect: next });
       await refresh();
-      toast('success', next ? '已开启：启动后自动连接已启用的网络' : '已关闭：启动时不再自动连接网络');
+      toast('success', next ? '已开启启动时自动连接' : '已关闭启动时自动连接');
     } catch (err) {
       toast('error', errorMessage(err));
     } finally {
@@ -187,7 +187,7 @@ export function SettingsPage() {
       const next = await bridge.resetDemoData();
       replaceBoot(next);
       setResetOpen(false);
-      toast('success', '演示数据已重置为初始状态');
+      toast('success', '演示数据已重置');
     } catch (err) {
       toast('error', errorMessage(err));
       setResetOpen(false);
@@ -201,14 +201,14 @@ export function SettingsPage() {
       <header className="page-header">
         <div className="page-header__text">
           <h1 className="page-header__title">设置</h1>
-          <p className="page-header__subtitle">管理中继服务器与建房密钥、全局昵称、关闭主窗口行为与本机偏好。</p>
+          <p className="page-header__subtitle">管理中继服务器、全局昵称、关闭行为与本机偏好。</p>
         </div>
       </header>
 
       {boot.mode === 'mock' ? (
         <DemoBanner>
           <strong>演示模式</strong>
-          <span>本页的服务器、建房密钥掩码与指纹均为虚构数据；真实客户端会把密钥交给 Windows DPAPI 加密保存，且不会回显明文。</span>
+          <span>本页服务器、密钥掩码与指纹均为虚构数据；真实客户端会加密保存密钥，且不回显明文。</span>
         </DemoBanner>
       ) : null}
 
@@ -223,9 +223,7 @@ export function SettingsPage() {
               <h2 id="settings-profile-title" className="settings-card__title">
                 个人资料
               </h2>
-              <p className="settings-card__desc">
-                全局昵称会同步到你所在的所有网络（房主网络中的你与各成员网络中的你）；设备名由客户端自动获取且只读。
-              </p>
+              <p className="settings-card__desc">昵称会同步到你所在的所有网络；设备名为本机计算机名，只读。</p>
             </div>
           </div>
         </div>
@@ -237,8 +235,8 @@ export function SettingsPage() {
                 全局昵称
               </label>
               <p className="pref-row__desc" id="pref-nickname-hint">
-                有昵称时：成员列表、隧道所有者与邀请管理中主显示昵称，下方小字显示只读设备名；无昵称或清空后：主显示设备名。最多{' '}
-                {limits.maxNicknameWidth} 列（中文/全角/emoji 每字 2 列，ASCII 每字 1 列），允许重名，可清空。
+                设置后优先显示昵称，下方小字显示只读设备名；留空则显示设备名。最多 {limits.maxNicknameWidth}{' '}
+                列（中文/全角/emoji 每字 2 列，ASCII 每字 1 列），允许重名，可清空。
               </p>
             </div>
             <div className="pref-row__control">
@@ -291,7 +289,7 @@ export function SettingsPage() {
                 <span className="readonly-chip">只读 · 自动获取</span>
               </span>
               <p className="pref-row__desc">
-                由客户端自动取本机计算机名（读取失败时回退为形如 Windows-PC-xxxx 的名字），用于在昵称下方或未设置昵称时展示；无法手动修改，也不会随昵称清空而丢失。
+                自动读取本机计算机名（读取失败时使用 Windows-PC-xxxx 形式的回退名）；只读，清空昵称不会影响它。
               </p>
             </div>
             <div className="pref-row__control pref-row__control--code">
@@ -307,7 +305,7 @@ export function SettingsPage() {
                 启动时自动连接已启用的网络
               </span>
               <p className="pref-row__desc">
-                客户端启动后自动开启上次处于“已启用”状态的网络；关闭后，每次启动都需要手动打开网络开关。
+                启动时自动连接上次已启用的网络；关闭后，每次启动都需手动开启。
               </p>
             </div>
             <div className="pref-row__control pref-row__control--switch">
@@ -334,7 +332,7 @@ export function SettingsPage() {
                 关闭主窗口时
               </h2>
               <p className="settings-card__desc">
-                选择点击主窗口关闭按钮（X / Alt+F4）时的行为。偏好保存在本机，重启后仍然生效；任务栏最小化按钮不受影响（仍是普通最小化）。
+                点击关闭按钮（X / Alt+F4）时的行为，保存在本机并重启生效；任务栏最小化按钮不受影响。
               </p>
             </div>
           </div>
@@ -381,8 +379,7 @@ export function SettingsPage() {
               })}
             </div>
             <p className="pref-row__desc">
-              “每次询问”会在点击关闭时弹出询问框：两个按钮“最小化到托盘”（默认焦点）与“关闭客户端”，并带“不再询问”复选框；勾选后自动把本次选择保存为上面的偏好。
-              “直接退出”、“关闭客户端”与托盘菜单“退出 Game Link”都会真实退出客户端（断开全部连接并停止本地转发）；“最小化到托盘”只隐藏窗口，后台保持运行。
+              “每次询问”会在关闭时弹出选择，勾选“不再询问”即把本次选择保存为上面的偏好。“最小化到托盘”只隐藏窗口并保持后台运行；“直接退出”、“关闭客户端”与托盘菜单“退出 Game Link”都会真实退出，断开全部连接并停止本地转发。
             </p>
           </div>
 
@@ -390,7 +387,7 @@ export function SettingsPage() {
             <div className="tray-preview" data-testid="tray-menu-preview" aria-label="托盘右键菜单预览">
               <div className="tray-preview__title">
                 <PanelBottomClose size={15} aria-hidden="true" />
-                <span>系统托盘菜单（随状态动态更新）</span>
+                <span>托盘菜单预览</span>
                 <span className="tray-preview__tip">左键单击 / 双击图标恢复主窗口</span>
               </div>
               <ul className="tray-menu" role="list">
@@ -411,7 +408,7 @@ export function SettingsPage() {
                 </li>
               </ul>
               <p className="tray-preview__desc">
-                托盘“开启所有隧道 / 关闭所有隧道”只统计并操作<strong>你自己创建的非访客保留隧道</strong>（跨全部网络）：任一此类隧道已启用时显示“关闭所有隧道”（被锁定的自有隧道也可停用）；全部停用时显示“开启所有隧道”，但被锁定、配额禁用或访客保留的隧道会被跳过，绝不绕过锁与配额。
+                托盘批量开关只作用于<strong>你创建的非访客保留隧道</strong>：有任一已启用的自有隧道时显示“关闭所有隧道”（被锁定的也可停用）；否则显示“开启所有隧道”，并跳过被锁定、配额禁用或访客保留的隧道，不会绕过限制。
               </p>
               {boot.mode === 'mock' ? (
                 <div className="tray-preview__actions">
@@ -427,7 +424,7 @@ export function SettingsPage() {
                   </Button>
                   {bridge.previewClose ? (
                     <Button variant="ghost" size="sm" icon={<PanelBottomClose size={14} />} onClick={() => bridge.previewClose?.()}>
-                      预览关闭询问弹窗（模拟点击 X）
+                      预览关闭询问弹窗
                     </Button>
                   ) : null}
                 </div>
@@ -449,7 +446,7 @@ export function SettingsPage() {
                 中继服务器与建房密钥
               </h2>
               <p className="settings-card__desc">
-                添加你作为房主使用的中继服务器。建房密钥用于证明房主身份，创建网络、恢复网络与管理成员时都会用到。
+                添加作为房主使用的中继服务器。建房密钥用于证明房主身份，创建与管理网络时都会用到。
               </p>
             </div>
           </div>
@@ -462,10 +459,10 @@ export function SettingsPage() {
           <EmptyState
             icon={<Server size={24} />}
             title="还没有配置中继服务器"
-            description="添加服务器地址与建房密钥后，就可以在「网络 / 隧道」中创建属于你的持久化网络。"
+            description="添加服务器地址与建房密钥后，即可创建属于你的网络。"
             action={
               <Button variant="primary" icon={<Plus size={16} />} onClick={() => setServerModal({})}>
-                添加第一台服务器
+                添加服务器
               </Button>
             }
           />
@@ -508,7 +505,7 @@ export function SettingsPage() {
                       ) : server.fingerprint ? (
                         <span
                           className="fp-chip fp-chip--pending"
-                          title={`已探测到待确认的证书指纹：${server.fingerprint}。请与服务器管理员核对后固定。`}
+                          title={`待确认的证书指纹：${server.fingerprint}。请与服务器管理员核对后固定。`}
                         >
                           <ShieldAlert size={13} aria-hidden="true" />
                           待确认指纹 <code>{formatFingerprint(server.fingerprint)}</code>
@@ -516,7 +513,7 @@ export function SettingsPage() {
                       ) : (
                         <span
                           className="fp-chip fp-chip--pending"
-                          title="创建网络前需要先探测服务器证书指纹，并与服务器管理员核对后固定（TOFU）"
+                          title="创建网络前需验证服务器证书指纹，并与服务器管理员核对后固定"
                         >
                           <ShieldAlert size={13} aria-hidden="true" />
                           尚未固定指纹 · 首次连接前需核对
@@ -568,7 +565,7 @@ export function SettingsPage() {
         <div className="settings-note">
           <ShieldCheck size={15} aria-hidden="true" />
           <span>
-            建房密钥是房主身份的唯一凭据，仅保存在本机并由系统加密（Windows DPAPI）；中继服务器只保存由其派生的公钥。请勿通过聊天工具发送或截图分享建房密钥。
+            建房密钥是房主身份的唯一凭据，只保存在本机并由系统加密。请勿通过聊天工具发送或截图分享。
           </span>
         </div>
       </section>
@@ -584,7 +581,7 @@ export function SettingsPage() {
               <h2 id="settings-data-title" className="settings-card__title">
                 数据与安全
               </h2>
-              <p className="settings-card__desc">敏感凭据只留在本机；邀请记录只包含公开元数据，任何人的邀请码明文都不会上传到中继。</p>
+              <p className="settings-card__desc">敏感凭据只留在本机；邀请记录只含公开元数据，明文不会上传到中继。</p>
             </div>
           </div>
         </div>
@@ -595,25 +592,25 @@ export function SettingsPage() {
             <dd>
               {boot.mode === 'mock'
                 ? `演示数据：${boot.about.storage}，不会上传`
-                : '建房密钥、你自己的邀请密钥明文与设备种子由 Windows DPAPI 加密保存，仅存于本机'}
+                : '由 Windows DPAPI 加密保存在本机'}
             </dd>
           </div>
           <div className="info-row">
             <dt>邀请明文边界</dt>
-            <dd>邀请码明文只在你自己的设备上生成与展示；服务端只保存摘要与公开元数据，也看不到他人的明文</dd>
+            <dd>邀请码明文只在本机生成与展示；服务器只保存摘要与公开元数据</dd>
           </div>
           <div className="info-row">
             <dt>关闭偏好与托盘</dt>
             <dd>
-              本机持久化；默认“每次询问”。最小化到托盘保持后台运行，直接退出 / 关闭客户端 / 托盘退出会真实退出并停止本地转发
+              保存在本机，默认“每次询问”；最小化到托盘保持后台运行，其余方式会真实退出并停止本地转发
             </dd>
           </div>
           <div className="info-row">
             <dt>运行日志</dt>
             <dd>
               {boot.mode === 'mock'
-                ? '仅保存在本机浏览器存储，最多保留最近 500 条'
-                : '仅保存在本机内存中，最多保留最近 500 条；重启客户端后清空，不会上传到中继服务器'}
+                ? '仅保存在本机浏览器存储，最多 500 条'
+                : '仅保存在本机内存，最多 500 条；重启后清空，不会上传'}
             </dd>
           </div>
           <div className="info-row">
@@ -634,7 +631,7 @@ export function SettingsPage() {
           <div className="danger-zone">
             <div className="danger-zone__text">
               <strong>重置演示数据</strong>
-              <p>清除你在演示模式下产生的全部改动（网络、隧道、成员、邀请码、昵称与关闭偏好等），恢复到初始示例数据。</p>
+              <p>清除演示模式下的全部改动，恢复到初始示例数据。</p>
             </div>
             <Button variant="ghost-danger" icon={<RotateCcw size={15} />} onClick={() => setResetOpen(true)}>
               重置演示数据

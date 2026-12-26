@@ -18,3 +18,8 @@
 *.woff binary
 *.woff2 binary
 *.ttf binary
+
+# 扩展确定性 zip 打包输入：保留两份第三方许可证文本的原始 CRLF 字节
+# （它们会原样进入 extensions/virtual-lan 的确定性 zip；Linux/Windows CI 检出必须与本地构建字节一致）。
+extensions/virtual-lan/third_party/THIRD_PARTY_NOTICES.txt binary
+extensions/virtual-lan/third_party/wintun-0.14.1-LICENSE.txt binary

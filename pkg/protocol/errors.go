@@ -46,6 +46,21 @@ const (
 	CodeTunnelLocked    = "TUNNEL_LOCKED"     // 所有者尝试启用被管理员/房主锁定的隧道
 	CodeTunnelNotLocked = "TUNNEL_NOT_LOCKED" // 解锁目标当前没有锁
 	CodeTunnelRetained  = "TUNNEL_RETAINED"   // 访客保留隧道仅可删除：不可启用或修改参数
+
+	// 可选扩展 / VLAN（v0.2.5 新增；旧服务端不认识新请求类型，会返回 UNSUPPORTED_MESSAGE）。
+	CodeVLANUnsupported      = "VLAN_UNSUPPORTED"        // 服务端未启用/不支持 VLAN 能力（客户端亦须把 UNSUPPORTED_MESSAGE 视为不支持）
+	CodeVLANRoomNotFound     = "VLAN_ROOM_NOT_FOUND"     // 指定 room_id 在该网络不存在
+	CodeVLANRoomLimit        = "VLAN_ROOM_LIMIT"         // 达到通告的 max_rooms_per_network
+	CodeVLANRoomNameConflict = "VLAN_ROOM_NAME_CONFLICT" // 同网络已有同名房间（名称精确匹配）
+	CodeVLANSubnetConflict   = "VLAN_SUBNET_CONFLICT"    // 子网与同网络其他房间子网重叠
+	CodeVLANInvalidSubnet    = "VLAN_INVALID_SUBNET"     // 子网非规范 IPv4 CIDR、前缀长度不在 /16../29、或不在 RFC1918 私网块
+	CodeVLANInvalidRange     = "VLAN_INVALID_RANGE"      // 池/静态范围非法：越界、起止倒置、包含网络/广播地址、静态范围与自动池重叠或只填一端
+	CodeVLANNotJoined        = "VLAN_NOT_JOINED"         // 调用者在该房间没有租约（VLAN_LEASE_REQUEST）
+	CodeVLANAlreadyJoined    = "VLAN_ALREADY_JOINED"     // 调用者已在其他房间持有租约（全局单房间），或已在本房间但以不同 mode/IP 重复 JOIN
+	CodeVLANPoolExhausted    = "VLAN_POOL_EXHAUSTED"     // 自动分配池已无空闲地址
+	CodeVLANLeaseLimit       = "VLAN_LEASE_LIMIT"        // 达到通告的 max_leases_per_room（含离线保留租约）
+	CodeVLANIPConflict       = "VLAN_IP_CONFLICT"        // 请求的静态 IPv4 已被本房间其他参与者租用
+	CodeVLANIPNotAllowed     = "VLAN_IP_NOT_ALLOWED"     // 请求的静态 IPv4 不在该房间允许的静态范围/可用主机范围内
 )
 
 // APIError 是控制响应中的结构化错误，同时实现 error 接口。

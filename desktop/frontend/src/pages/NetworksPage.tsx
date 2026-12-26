@@ -77,7 +77,7 @@ export function NetworksPage() {
 
   const handleReload = async () => {
     await refresh();
-    toast('info', '已刷新网络状态快照');
+    toast('info', '已刷新网络状态');
   };
 
   const filterTabs: Array<{ key: RoleFilter; label: string; icon: ReactNode; count: number }> = [
@@ -92,7 +92,7 @@ export function NetworksPage() {
         <div className="page-header__text">
           <h1 className="page-header__title">网络与隧道</h1>
           <p className="page-header__subtitle">
-            创建持久化网络、管理成员与邀请码，或导入好友的 GLI2 邀请码以访客身份加入联机。
+            创建网络、管理成员与邀请码，或导入好友的邀请码加入联机。
           </p>
         </div>
         <div className="page-header__actions">
@@ -152,7 +152,7 @@ export function NetworksPage() {
               {stats.onlineIdentities}
               <span className="stat-card__unit">/ {stats.totalIdentities}</span>
             </div>
-            <div className="stat-card__sub">房主与成员（含离线成员）</div>
+            <div className="stat-card__sub">房主与成员</div>
           </div>
         </div>
 
@@ -163,7 +163,7 @@ export function NetworksPage() {
           <div className="stat-card__body">
             <div className="stat-card__label">回环映射网段</div>
             <div className="stat-card__value stat-card__value--mono">{boot.limits.loopbackCidr}</div>
-            <div className="stat-card__sub">一网络一地址 · 自有隧道不经中继</div>
+            <div className="stat-card__sub">每个网络独立地址 · 自有隧道直连</div>
           </div>
         </div>
       </section>
@@ -200,8 +200,8 @@ export function NetworksPage() {
           <EmptyState
             variant="page"
             icon={<Waypoints size={30} />}
-            title="还没有任何网络"
-            description="创建一个房主网络并分享邀请码，或者导入好友发来的 GLI2 邀请码加入他们的房间（加入后为访客）。"
+            title="还没有网络"
+            description="创建网络并邀请好友，或导入好友发来的邀请码加入（加入后为访客）。"
             action={
               <div className="empty-state__actions">
                 <Button variant="secondary" icon={<Download size={16} />} onClick={() => setImportOpen(true)}>
@@ -220,8 +220,8 @@ export function NetworksPage() {
             title={roleFilter === 'host' ? '你还没有创建过网络' : '你还没有加入任何网络'}
             description={
               roleFilter === 'host'
-                ? '用已固定指纹的中继服务器创建一个持久化网络，添加隧道后即可邀请好友加入。'
-                : '向好友索取 GLI2 邀请码，导入后会自动获得回环连接地址；加入身份一律为访客。'
+                ? '在已固定指纹的中继服务器上创建网络，再邀请好友加入。'
+                : '向好友索取邀请码，导入后即可获得回环地址；加入后为访客。'
             }
             action={
               <div className="empty-state__actions">

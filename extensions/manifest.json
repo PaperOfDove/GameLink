@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "algorithm": "ed25519",
+  "payload": "{\"extensions\":[{\"asset_name\":\"gamelink-ext-virtual-lan-1.0.0.zip\",\"description\":\"通过 Game Link 组起 IPv4 虚拟局域网\",\"download_url\":\"https://github.com/PaperOfDove/GameLink/releases/download/ext-vlan-v1.0.0/gamelink-ext-virtual-lan-1.0.0.zip\",\"id\":\"virtual-lan\",\"min_client_version\":\"0.2.5\",\"min_server_version\":\"0.2.5\",\"name\":\"虚拟局域网\",\"platforms\":[\"windows\"],\"release_tag\":\"ext-vlan-v1.0.0\",\"sha256\":\"cdb3cd3d4c5023e141564b971ef3f21dc9e9f420c484e865e1ba6492f2dff2b3\",\"size\":1998714,\"version\":\"1.0.0\"}],\"generated_at\":1798303989,\"schema\":1}",
+  "signature": "39f888bc2e98ec4df99c628176811a67387ae80a93e86b2d556a21a9a3df250465401fb04d1f9333da1a345ec387141a521c345bc9d88bf0dab25a9fa673560a"
+}

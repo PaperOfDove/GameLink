@@ -1,5 +1,5 @@
 /**
- * Game Link（鸽链）v0.2.4（gamelink/2）桌面前端与桥接层之间的数据契约（v0.2.0 定义，v0.2.1/v0.2.2/v0.2.3/v0.2.4 沿用）。
+ * Game Link（鸽链）v0.2.5（gamelink/2）桌面前端与桥接层之间的数据契约（v0.2.0 定义；v0.2.5 新增官方扩展中心与虚拟局域网房间/租约）。
  *
  * 所有字段使用 camelCase；Go 侧 DTO 通过 json tag 一一对应。
  * 前端只通过 `DesktopBridge`（见 api/index.ts）读写数据：
@@ -7,7 +7,7 @@
  *   - Wails 桌面外壳（真实模式）：window.go.main.App 绑定 → Go LiveBackend → client.Manager
  */
 
-export type PageKey = 'networks' | 'logs' | 'settings' | 'about';
+export type PageKey = 'networks' | 'extensions' | 'logs' | 'settings' | 'about';
 export type Protocol = 'tcp' | 'udp';
 /** online=已连接；offline=已断开；connecting=连接中；reconnecting=重连中；error=异常 */
 export type NetworkStatus = 'online' | 'offline' | 'connecting' | 'reconnecting' | 'error';
@@ -143,6 +143,148 @@ export interface Network {
   latencyMs: number | null;
   errorCode?: string;
   listenErrors?: string[];
+  /** v0.2.5 虚拟局域网状态（客户端核心缓存；旧服务端/未连接时为明确的 supported=false 状态）。 */
+  vlan?: VLANStatus;
+}
+
+/* ------------------------------ 虚拟局域网（房间 / 租约） ------------------------------ */
+
+export interface VLANCapability {
+  version: number;
+  maxRoomsPerNetwork: number;
+  maxLeasesPerRoom: number;
+  mtu: number;
+  maxPacketSize: number;
+  maxDatagramSize: number;
+  maxFragments: number;
+  packetsPerSecondPerConn: number;
+  packetsPerSecondPerRoom: number;
+  bytesPerSecondPerConn: number;
+  bytesPerSecondPerRoom: number;
+}
+
+export interface VLANRoom {
+  roomId: string;
+  networkId: string;
+  name: string;
+  subnet: string;
+  poolStart: string;
+  poolEnd: string;
+  staticStart?: string;
+  staticEnd?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface VLANLease {
+  networkId: string;
+  roomId: string;
+  ownerType: 'host' | 'member' | string;
+  ownerId: string;
+  ip: string;
+  mode: 'auto' | 'static' | string;
+  assignedAt: number;
+  updatedAt: number;
+}
+
+export interface VLANStatus {
+  networkId: string;
+  connected: boolean;
+  capabilityKnown: boolean;
+  supported: boolean;
+  capabilities: string[];
+  capability: VLANCapability | null;
+  unsupportedReason?: string;
+  synced: boolean;
+  stateKnown: boolean;
+  active: boolean;
+  rooms: VLANRoom[];
+  leases: VLANLease[];
+  myLease: VLANLease | null;
+  myRoom: VLANRoom | null;
+  canManageRooms: boolean;
+  canJoin: boolean;
+  updatedAt?: number;
+}
+
+/* ------------------------------ 官方扩展中心 ------------------------------ */
+
+export interface ExtensionInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  releaseTag: string;
+  assetName: string;
+  size: number;
+  sha256: string;
+  minClientVersion: string;
+  minServerVersion: string;
+  platforms: string[];
+}
+
+export type ExtensionLogLevel = 'debug' | 'info' | 'warn' | 'error' | 'success';
+
+export interface ExtensionLogEntry {
+  id: string;
+  ts: number;
+  level: ExtensionLogLevel;
+  source: 'client' | 'helper' | string;
+  message: string;
+}
+
+export interface ExtensionPacketStats {
+  fromTunPackets: number;
+  fromTunBytes: number;
+  toTunPackets: number;
+  toTunBytes: number;
+  droppedPackets: number;
+}
+
+export type HelperState = 'unknown' | 'disabled' | 'enabled' | 'error';
+
+export interface HelperStatusInfo {
+  supported: boolean;
+  serviceInstalled: boolean;
+  serviceVersion?: string;
+  connected: boolean;
+  state: HelperState;
+  adapterName?: string;
+  ip?: string;
+  prefixLen?: number;
+  subnet?: string;
+  mtu?: number;
+  discoveryFirewall: boolean;
+  firewallRules: number;
+  packetStats: ExtensionPacketStats;
+  lastError?: string;
+  updatedAt?: number;
+}
+
+export type ExtensionManifestStatus = 'idle' | 'ok' | 'error';
+export type ServerVLANSupport = 'supported' | 'unsupported' | 'unknown';
+
+export interface ExtensionCenter {
+  platformSupported: boolean;
+  platform: string;
+  clientVersion: string;
+  manifestStatus: ExtensionManifestStatus;
+  manifestCheckedAt?: number;
+  manifestError?: string;
+  extension: ExtensionInfo | null;
+  installedVersion?: string;
+  installedAt?: number;
+  enabled: boolean;
+  updateAvailable: boolean;
+  serverSupport: ServerVLANSupport;
+  busy: boolean;
+  stage: string;
+  stageMessage?: string;
+  progressReceived?: number;
+  progressTotal?: number;
+  helper: HelperStatusInfo;
+  lastError?: string;
+  logs: ExtensionLogEntry[];
 }
 
 export interface ServerProfile {
@@ -216,6 +358,7 @@ export interface Bootstrap {
   networks: Network[];
   logs: LogEntry[];
   demo: DemoHint | null;
+  extensions: ExtensionCenter;
 }
 
 /* ------------------------------ 输入 / 结果 ------------------------------ */
@@ -357,6 +500,40 @@ export type DesktopEvent =
   | { type: 'close-requested' }
   | { type: 'toast'; level: 'info' | 'success' | 'warning' | 'error'; message: string };
 
+/* ------------------------------ 扩展 / VLAN 动作输入 ------------------------------ */
+
+export interface RefreshVLANInput {
+  networkId: string;
+}
+
+export interface SaveVLANRoomInput {
+  networkId: string;
+  roomId?: string;
+  name: string;
+  subnet: string;
+  poolStart: string;
+  poolEnd: string;
+  staticStart?: string;
+  staticEnd?: string;
+}
+
+export interface DeleteVLANRoomInput {
+  networkId: string;
+  roomId: string;
+}
+
+export interface VLANLeaseActionInput {
+  networkId: string;
+  roomId: string;
+  mode: 'auto' | 'static';
+  requestedIp?: string;
+}
+
+export interface LeaveVLANInput {
+  networkId: string;
+  roomId: string;
+}
+
 export interface DesktopBridge {
   readonly kind: 'mock' | 'wails';
   getBootstrap(): Promise<Bootstrap>;
@@ -398,6 +575,26 @@ export interface DesktopBridge {
   confirmServerFingerprint(input: ConfirmServerFingerprintInput): Promise<ServerProfile>;
   clearLogs(): Promise<void>;
   resetDemoData(): Promise<Bootstrap>;
+
+  /* ------------------------------ 官方扩展与虚拟局域网（v0.2.5） ------------------------------ */
+  getExtensionCenter(): Promise<ExtensionCenter>;
+  /** 仅在线获取并验签官方清单（失败抛出原始错误，不缓存回退）。 */
+  refreshExtensions(): Promise<ExtensionCenter>;
+  installExtension(): Promise<ExtensionCenter>;
+  updateExtension(): Promise<ExtensionCenter>;
+  enableExtension(): Promise<ExtensionCenter>;
+  disableExtension(): Promise<ExtensionCenter>;
+  uninstallExtension(): Promise<ExtensionCenter>;
+  cancelExtensionOperation(): Promise<boolean>;
+  clearExtensionLogs(): Promise<ExtensionCenter>;
+
+  refreshVLAN(input: RefreshVLANInput): Promise<Network>;
+  createVLANRoom(input: SaveVLANRoomInput): Promise<Network>;
+  updateVLANRoom(input: SaveVLANRoomInput): Promise<Network>;
+  deleteVLANRoom(input: DeleteVLANRoomInput): Promise<Network>;
+  joinVLAN(input: VLANLeaseActionInput): Promise<Network>;
+  requestVLANLease(input: VLANLeaseActionInput): Promise<Network>;
+  leaveVLAN(input: LeaveVLANInput): Promise<Network>;
 }
 
 /* ------------------------------ 展示辅助常量 ------------------------------ */

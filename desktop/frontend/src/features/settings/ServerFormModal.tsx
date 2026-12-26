@@ -105,8 +105,8 @@ export function ServerFormModal({ server, onClose }: ServerFormModalProps) {
       title={isEdit ? '编辑中继服务器' : '添加中继服务器'}
       subtitle={
         isEdit
-          ? '可修改备注名称或更换建房密钥；已有密钥不会回显'
-          : '填写服务器地址与建房密钥，用于创建并认证你的房主网络'
+          ? '可修改备注或更换建房密钥；已有密钥不会回显。'
+          : '填写服务器地址与建房密钥，用于认证你的房主网络。'
       }
       icon={isEdit ? <Pencil size={19} /> : <Server size={20} />}
       tone="sakura"
@@ -138,8 +138,8 @@ export function ServerFormModal({ server, onClose }: ServerFormModalProps) {
         error={errors.address}
         hint={
           addressLocked
-            ? `该服务器正被 ${refCount} 个网络使用，地址不可修改；你可以修改备注名称或更换建房密钥。`
-            : '格式为 host:port；只填域名或 IP 时默认端口 443。无需填写 http:// 等前缀。'
+            ? `正被 ${refCount} 个网络使用，地址不可修改；可修改备注或更换建房密钥。`
+            : '格式 host:port；只填域名或 IP 时默认端口 443，无需 http:// 等前缀。'
         }
       >
         <input
@@ -191,8 +191,8 @@ export function ServerFormModal({ server, onClose }: ServerFormModalProps) {
         error={errors.hostKey}
         hint={
           isEdit
-            ? `当前已保存：${server?.hostKeyHint ?? ''}。留空表示保持不变；输入新密钥将替换原有密钥。`
-            : '以 glhost_ 开头，后接 52 位 z-base-32 字符（共 59 个字符）。保存后仅显示掩码。'
+            ? `当前已保存：${server?.hostKeyHint ?? ''}。留空保持不变；输入新密钥将替换原有密钥。`
+            : '以 glhost_ 开头，后接 52 位 z-base-32 字符（共 59 字符），保存后仅显示掩码。'
         }
         aside={
           <button
@@ -232,8 +232,8 @@ export function ServerFormModal({ server, onClose }: ServerFormModalProps) {
         <div>
           <strong>建房密钥如何保管？</strong>
           <ul>
-            <li>建房密钥只保存在这台电脑上，真实模式由 Windows DPAPI 加密存储，界面只显示掩码。</li>
-            <li>中继服务器只保存由建房密钥派生的公钥，无法据此反推出密钥本身。</li>
+            <li>建房密钥只保存在本机，由 Windows DPAPI 加密存储，界面只显示掩码。</li>
+            <li>中继服务器只保存派生的公钥，无法反推密钥本身。</li>
             <li>
               {server?.fingerprintPinned && server.fingerprint
                 ? `已固定的服务器证书指纹：${formatFingerprint(server.fingerprint)}`

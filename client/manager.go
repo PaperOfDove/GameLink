@@ -37,6 +37,24 @@ type netRuntime struct {
 	updatedAt       int64
 	limits          protocol.Limits
 	limitsKnown     bool
+
+	// VLAN/扩展运行态（受 Manager.mu 保护；见 vlan_state.go）。
+	vlanCapKnown    bool     // 已从 SERVER_HELLO/CAPABILITY_QUERY 获知服务端能力
+	vlanCaps        []string // 服务端通告的能力列表（非 nil）
+	vlanSupported   bool     // 服务端支持 VLAN 且能力结构合法
+	vlanCap         *protocol.VLANCapability
+	vlanUnsupported string // 不支持/未启用时的可展示原因
+	vlanSynced      bool   // 当前连接已同步 VLAN 全量快照（VLAN_ROOM_LIST/事件）
+	vlanStateKnown  bool
+	vlanState       protocol.VLANState  // 最近一次应用的完整房间/租约快照
+	vlanMyLease     *protocol.VLANLease // 当前参与者租约（离线保留时仍保留最近已知值）
+	vlanMyRoom      *protocol.VLANRoom
+	vlanUpdatedAt   int64
+	vlanApplySeq    uint64 // 已应用快照序号（用于校验响应确实按到达顺序生效）
+	vlanActiveGen   uint64 // 当前活动数据面代次（0=不可收发）；重连/租约变化/断开即失效
+	vlanActiveConn  uint64 // 活动代次绑定的会话连接 epoch
+	vlanActiveKey   string // 活动代次的租约身份（room/ip）
+	vlanStats       VLANDataStats
 }
 
 // setNetworkLimits 记录服务端在 SERVER_HELLO 中通告的资源上限（用于客户端侧配额/总量预检）。
@@ -78,6 +96,14 @@ type Manager struct {
 	serverOffset   int64 // 估计的服务端时间 - 本地时间（秒）
 	invitePending  map[string]*pendingInvite
 	pendingCreate  map[protocol.NetworkID]bool // 本地新建、等待房主会话 NETWORK_CREATE 的房主网络
+
+	// VLAN 覆盖层接收回调（见 vlan_data.go）：有界 FIFO 队列 + 单 dispatcher goroutine。
+	vlanQueue     chan VLANPacket
+	vlanStopCh    chan struct{}
+	vlanStopOnce  sync.Once
+	vlanHandlerMu sync.RWMutex
+	vlanHandler   func(VLANPacket)
+	vlanGenSeq    uint64 // 数据面活动代次分配器（受 m.mu 保护）
 
 	maintStop chan struct{}
 	maintDone chan struct{}
@@ -125,9 +151,12 @@ func NewManager(opts Options) (*Manager, error) {
 		subs:           make(map[chan Event]struct{}),
 		invitePending:  make(map[string]*pendingInvite),
 		pendingCreate:  make(map[protocol.NetworkID]bool),
+		vlanQueue:      make(chan VLANPacket, opts.VLANReceiveQueue),
+		vlanStopCh:     make(chan struct{}),
 		maintStop:      make(chan struct{}),
 		maintDone:      make(chan struct{}),
 	}
+	go m.vlanDispatchLoop()
 	m.deviceName = m.initDeviceName()
 	// 启动时立即比对设备指纹：与本地成员档案绑定值不一致 → 作废本地旧成员凭据并进入终态（不自动重连）。
 	m.checkStartupFingerprints()
@@ -326,6 +355,7 @@ func (m *Manager) doClose() {
 	m.mu.Unlock()
 
 	close(m.maintStop)
+	m.vlanStopOnce.Do(func() { close(m.vlanStopCh) })
 	for _, s := range sessions {
 		s.stop()
 	}
@@ -341,6 +371,10 @@ func (m *Manager) doClose() {
 		rt.terminal = false
 		rt.listenErrs = nil
 		rt.relayErrs = nil
+		rt.vlanSynced = false
+		rt.vlanActiveGen = 0
+		rt.vlanActiveConn = 0
+		rt.vlanActiveKey = ""
 		rt.updatedAt = now
 		if m.state.terminal(nid.String()) == nil {
 			rt.state = StateStopped
@@ -812,14 +846,20 @@ func (m *Manager) markConnLostLocked(nid protocol.NetworkID) bool {
 	rt.hostOnline = false
 	rt.listenErrs = nil
 	rt.relayErrs = nil
+	rt.vlanSynced = false
+	rt.vlanActiveGen = 0
+	rt.vlanActiveConn = 0
+	rt.vlanActiveKey = ""
 	rt.updatedAt = m.nowUnix()
 	if rt.terminal || rt.state == StateStopped {
+		m.emitLocked(Event{Type: EventVLAN, NetworkID: nid.String()})
 		return true
 	}
 	rt.state = StateReconnecting
 	rt.errCode = ""
 	rt.errMsg = ""
 	m.emitLocked(Event{Type: EventStatus, NetworkID: nid.String()})
+	m.emitLocked(Event{Type: EventVLAN, NetworkID: nid.String()})
 	return true
 }
 
@@ -1509,6 +1549,10 @@ func (m *Manager) StartNetwork(networkID string) error {
 	rt.state = StateConnecting
 	rt.listenErrs = nil
 	rt.relayErrs = nil
+	rt.vlanSynced = false
+	rt.vlanActiveGen = 0
+	rt.vlanActiveConn = 0
+	rt.vlanActiveKey = ""
 	rt.updatedAt = now
 	serverAddr := p.ServerAddress
 	role := p.Role
@@ -1607,6 +1651,10 @@ func (m *Manager) StopNetwork(networkID string) error {
 	rt.errMsg = ""
 	rt.listenErrs = nil
 	rt.relayErrs = nil
+	rt.vlanSynced = false
+	rt.vlanActiveGen = 0
+	rt.vlanActiveConn = 0
+	rt.vlanActiveKey = ""
 	rt.updatedAt = now
 	role := p.Role
 	addr := p.ServerAddress
@@ -1630,6 +1678,7 @@ func (m *Manager) StopNetwork(networkID string) error {
 	}
 	m.notifyLocked()
 	m.emitLocked(Event{Type: EventStatus, NetworkID: nid.String()})
+	m.emitLocked(Event{Type: EventVLAN, NetworkID: nid.String()})
 	m.emitTrayIfChangedLocked()
 	m.mu.Unlock()
 

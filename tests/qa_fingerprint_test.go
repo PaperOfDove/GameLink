@@ -329,6 +329,11 @@ func TestQA03_ClientFingerprintBindingChange(t *testing.T) {
 	}
 
 	// ---- 仅从第一网络踢出：guest 第一网络终态 KICKED 且本地身份作废；第二网络不受影响 ----
+	// 跨客户端预检屏障：KickMember 按房主自己的快照查目标成员是否存在/角色。oldMID 是其他客户端加入的成员，
+	// 等房主公开快照看到其在线且角色为访客后再踢，避免快照尚未应用加入事件时本地 MEMBER_NOT_FOUND。
+	qaWaitMember(t, c.host.mgr, c.nid, oldMID, 6*time.Second, "host snapshot sees old guest online before kick", func(m protocol.Member) bool {
+		return m.Online && m.Role == protocol.RoleGuest
+	})
 	if _, err := c.host.mgr.KickMember(qaOpCtx(t), c.nid, oldMID); err != nil {
 		t.Fatalf("host KickMember(guest in net1): %v", err)
 	}

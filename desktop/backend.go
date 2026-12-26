@@ -174,6 +174,8 @@ type Network struct {
 	LatencyMs     *int           `json:"latencyMs"`
 	ErrorCode     string         `json:"errorCode,omitempty"`
 	ListenErrors  []string       `json:"listenErrors,omitempty"`
+	// VLAN 是客户端核心缓存的该网络虚拟局域网状态（v0.2.5；旧服务端/未连接时仍为明确的 Supported=false 状态）。
+	VLAN *VLANStatusDTO `json:"vlan"`
 }
 
 type ServerProfile struct {
@@ -212,6 +214,8 @@ type Bootstrap struct {
 	Networks    []Network       `json:"networks"`
 	Logs        []LogEntry      `json:"logs"`
 	Demo        *DemoHint       `json:"demo"`
+	// Extensions 是官方扩展中心（扩展管理/helper/VLAN 内容与扩展日志）的最新快照（v0.2.5）。
+	Extensions ExtensionCenter `json:"extensions"`
 }
 
 /* ------------------------------ 输入 / 事件 ------------------------------ */
@@ -356,7 +360,7 @@ type DesktopEvent struct {
 
 // 桌面外壳版本与协议默认值（与 wails.json / build/windows/info.json / pkg/protocol 保持一致）。
 const (
-	appVersion           = "0.2.4"
+	appVersion           = "0.2.5"
 	liveChannel          = "Windows 桌面版"
 	wailsVersion         = "v2.17.4"
 	loopbackCidr         = "127.77.0.0/16"

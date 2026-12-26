@@ -19,13 +19,19 @@ import type {
   DeleteTunnelInput,
   DesktopBridge,
   DesktopEvent,
+  DeleteVLANRoomInput,
+  ExtensionCenter,
+  ExtensionInfo,
+  ExtensionLogEntry,
   FingerprintResult,
+  HelperStatusInfo,
   ImportInviteInput,
   InviteRecord,
   KickMemberInput,
   Limits,
   LockTunnelInput,
   LogLevel,
+  LeaveVLANInput,
   MemberState,
   Network,
   OwnInvite,
@@ -34,7 +40,9 @@ import type {
   ResolveCloseInput,
   RevokeInviteInput,
   Role,
+  RefreshVLANInput,
   SaveServerInput,
+  SaveVLANRoomInput,
   ServerProfile,
   SetCloseBehaviorInput,
   SetMemberRoleInput,
@@ -46,6 +54,10 @@ import type {
   UpdatePreferencesInput,
   UpdateProfileInput,
   UpdateTunnelInput,
+  VLANLease,
+  VLANLeaseActionInput,
+  VLANRoom,
+  VLANStatus,
 } from '../types';
 import {
   PLAYER_INVITE_TTL_SECONDS,
@@ -64,6 +76,12 @@ import {
 } from '../../lib/validators';
 import { validateNickname } from '../../lib/nickname';
 import { deriveInviteStatus, formatFingerprint, ttlLabel } from '../../lib/format';
+import {
+  parseCanonicalIPv4,
+  parseCanonicalPrivateCIDR,
+  staticIPAllowed,
+  validateVLANRoomDraft,
+} from '../../lib/vlan';
 import {
   canCreateInvite,
   canCreateTunnel,
@@ -84,7 +102,10 @@ import {
   DEMO_INVITE_CODE,
   DEMO_INVITE_NETWORK,
   MOCK_STORAGE_KEY,
+  MOCK_VLAN_CAPABILITY,
   createSeedState,
+  defaultMockExtensions,
+  type MockExtensionsState,
   type MockState,
 } from './seed';
 import { randomHex, randomInt } from './random';
@@ -101,6 +122,71 @@ const MOCK_LIMITS: Limits = {
   playerTunnelQuota: 2,
   maxInviteRecordsPerNetwork: 128,
 };
+
+/** 演示用官方清单条目（与仓库已签 extensions/manifest.json 的公开字段一致；Mock 不联网、不执行安装）。 */
+const MOCK_EXTENSION_INFO: ExtensionInfo = {
+  id: 'virtual-lan',
+  name: '虚拟局域网',
+  description: '通过 Game Link 组起 IPv4 虚拟局域网',
+  version: '1.0.0',
+  releaseTag: 'ext-vlan-v1.0.0',
+  assetName: 'gamelink-ext-virtual-lan-1.0.0.zip',
+  size: 1998714,
+  sha256: 'cdb3cd3d4c5023e141564b971ef3f21dc9e9f420c484e865e1ba6492f2dff2b3',
+  minClientVersion: '0.2.5',
+  minServerVersion: '0.2.5',
+  platforms: ['windows'],
+};
+
+const MOCK_EXTENSION_VERSION = '1.0.0';
+
+const VLAN_ERR = {
+  unsupported: '服务端不支持或未启用虚拟局域网（VLAN）能力，请将服务端升级到 v0.2.5 或更高版本',
+  roomNotFound: 'VLAN 房间不存在或已被删除',
+  notJoined: '当前未加入该 VLAN 房间（没有有效租约）',
+  alreadyJoined: '已在其他 VLAN 房间持有租约（同一身份全局只能加入一个房间），请先离开；或已在本房间持有不同租约',
+  poolExhausted: 'VLAN 自动地址池已耗尽，没有空闲地址',
+  leaseLimit: 'VLAN 房间租约数已达服务端上限',
+  ipConflict: '请求的静态 IPv4 地址已被该房间的其他成员占用',
+  ipNotAllowed: '请求的静态 IPv4 地址不在该房间允许的静态范围内',
+  notConnected: '网络当前离线，请重新连接后再操作虚拟局域网。',
+  badMode: '租约模式无效：仅支持自动分配或静态 IP。',
+  staticNeedIP: '选择静态 IP 时必须填写合法的 IPv4 地址。',
+} as const;
+
+function defaultVLANForNetwork(network: Network, nowMs: number): VLANStatus {
+  const connected = network.enabled && network.status === 'online';
+  const canManageRooms = connected && (network.role === ROLE_HOST || network.role === ROLE_ADMIN);
+  const canJoin = connected && network.role !== ROLE_GUEST;
+  return {
+    networkId: network.id,
+    connected,
+    capabilityKnown: true,
+    supported: true,
+    capabilities: ['vlan'],
+    capability: { ...MOCK_VLAN_CAPABILITY },
+    synced: connected,
+    stateKnown: connected,
+    active: false,
+    rooms: [],
+    leases: [],
+    myLease: null,
+    myRoom: null,
+    canManageRooms,
+    canJoin,
+    updatedAt: Math.floor(nowMs / 1000),
+  };
+}
+
+function compareLooseSemver(a: string, b: string): number {
+  const pa = a.split('.').map((p) => Number(p) || 0);
+  const pb = b.split('.').map((p) => Number(p) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
 
 export interface MockBridgeOptions {
   /** 传入 null 可禁用持久化（测试用）；省略时使用 window.localStorage。 */
@@ -137,7 +223,7 @@ function browserAbout(): AboutInfo {
   const ua = nav?.userAgent ?? '';
   const arch = /arm|aarch/i.test(ua) ? 'arm64' : /x64|win64|wow64|x86_64/i.test(ua) ? 'x64' : '未知';
   return {
-    version: '0.2.4',
+    version: '0.2.5',
     channel: '开发预览 · 界面演示',
     runtime: 'browser',
     wailsVersion: '—（浏览器预览）',
@@ -192,13 +278,21 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       ) {
         return null;
       }
-      return parsed as MockState;
+      const loaded = parsed as MockState;
+      if (!loaded.extensions || typeof loaded.extensions !== 'object') {
+        loaded.extensions = defaultMockExtensions();
+      }
+      for (const network of loaded.networks) {
+        if (!network.vlan) network.vlan = defaultVLANForNetwork(network, now());
+      }
+      return loaded;
     } catch {
       return null;
     }
   }
 
   let state: MockState = loadState() ?? createSeedState(now());
+  if (!state.extensions) state.extensions = defaultMockExtensions();
 
   function persist(): void {
     if (!storage) return;
@@ -377,8 +471,223 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     return { ...rec, status: derived.status, invalidReason: derived.invalidReason, invalidatedAt: rec.expiresAt };
   }
 
+  /* ------------------------------ v0.2.5 Mock：虚拟局域网（房间/租约） ------------------------------ */
+
+  function ownLeaseOf(network: Network, v: VLANStatus): VLANLease | undefined {
+    if (network.role === ROLE_HOST) {
+      return v.leases.find((l) => l.ownerType === 'host' && l.roomId === v.myLease?.roomId);
+    }
+    if (!network.myMemberId) return undefined;
+    return v.leases.find((l) => l.ownerType === 'member' && l.ownerId === network.myMemberId);
+  }
+
+  /** 重算 VLAN 派生标志（连接/角色/租约变化后调用；保留离线缓存的房间与租约供展示）。 */
+  function recomputeVLAN(network: Network): VLANStatus {
+    if (!network.vlan) network.vlan = defaultVLANForNetwork(network, currentMs());
+    const v = network.vlan;
+    const connected = network.enabled && network.status === 'online';
+    v.connected = connected;
+    v.capabilityKnown = true;
+    v.synced = connected && v.supported;
+    v.canManageRooms = connected && v.supported && (network.role === ROLE_HOST || network.role === ROLE_ADMIN);
+    v.canJoin = connected && v.supported && network.role !== ROLE_GUEST;
+    if (!v.supported) {
+      v.canManageRooms = false;
+      v.canJoin = false;
+    }
+    if (network.role === ROLE_GUEST && v.myLease) {
+      const roomId = v.myLease.roomId;
+      v.leases = v.leases.filter((l) => !(l.roomId === roomId && l.ownerType === v.myLease!.ownerType && l.ownerId === v.myLease!.ownerId));
+      v.myLease = null;
+      v.myRoom = null;
+    }
+    if (v.myLease) {
+      const own = v.leases.find(
+        (l) => l.roomId === v.myLease!.roomId && l.ownerType === v.myLease!.ownerType && l.ownerId === v.myLease!.ownerId,
+      );
+      if (own) {
+        v.myLease = { ...own };
+        v.myRoom = v.rooms.find((r) => r.roomId === own.roomId) ?? null;
+      } else {
+        v.myLease = null;
+        v.myRoom = null;
+      }
+    } else {
+      v.myRoom = null;
+    }
+    v.active = Boolean(connected && v.supported && v.synced && v.myLease && v.myRoom && network.role !== ROLE_GUEST);
+    v.updatedAt = Math.floor(currentMs() / 1000);
+    return v;
+  }
+
+  /** 角色降为访客/被移出时清理其持有的租约（含离线保留）。 */
+  function removeMemberLeases(network: Network, memberId: string): void {
+    const v = recomputeVLAN(network);
+    const before = v.leases.length;
+    v.leases = v.leases.filter((l) => !(l.ownerType === 'member' && l.ownerId === memberId));
+    if (v.leases.length !== before) {
+      const remaining = new Set(v.leases.map((l) => `${l.roomId}:${l.ownerType}:${l.ownerId}`));
+      if (v.myLease && !remaining.has(`${v.myLease.roomId}:${v.myLease.ownerType}:${v.myLease.ownerId}`)) {
+        v.myLease = null;
+        v.myRoom = null;
+      }
+    }
+    recomputeVLAN(network);
+  }
+
+  function vlanForAction(networkId: string): { network: Network; v: VLANStatus } {
+    const network = findNetwork(networkId);
+    const v = recomputeVLAN(network);
+    if (!v.supported) throw new Error(VLAN_ERR.unsupported);
+    if (!v.connected) throw new Error(VLAN_ERR.notConnected);
+    return { network, v };
+  }
+
+  function findVLANRoom(v: VLANStatus, roomId: string): VLANRoom {
+    const room = v.rooms.find((r) => r.roomId === roomId);
+    if (!room) throw new Error(VLAN_ERR.roomNotFound);
+    return room;
+  }
+
+  function roomDraft(input: SaveVLANRoomInput) {
+    return {
+      name: input.name ?? '',
+      subnet: input.subnet ?? '',
+      poolStart: input.poolStart ?? '',
+      poolEnd: input.poolEnd ?? '',
+      staticStart: input.staticStart ?? '',
+      staticEnd: input.staticEnd ?? '',
+    };
+  }
+
+  function normalizeLeaseChoice(modeInput: string, ipInput: string | undefined): { mode: 'auto' | 'static'; ip: string } {
+    const mode = modeInput;
+    const ip = (ipInput ?? '').trim();
+    if (mode !== 'auto' && mode !== 'static') throw new Error(VLAN_ERR.badMode);
+    if (mode === 'auto') {
+      if (ip !== '') throw new Error('请求参数不合法：自动分配时不能指定静态 IP。');
+      return { mode, ip: '' };
+    }
+    if (parseCanonicalIPv4(ip) === null) throw new Error(VLAN_ERR.staticNeedIP);
+    return { mode, ip };
+  }
+
+  function firstFreePoolIP(room: VLANRoom, v: VLANStatus): string | null {
+    const start = parseCanonicalIPv4(room.poolStart);
+    const end = parseCanonicalIPv4(room.poolEnd);
+    if (start === null || end === null) return null;
+    const used = new Set(
+      v.leases.filter((l) => l.roomId === room.roomId).map((l) => parseCanonicalIPv4(l.ip)).filter((n): n is number => n !== null),
+    );
+    for (let n = start; n <= end; n += 1) {
+      if (!used.has(n)) return `${(n >>> 24) & 0xff}.${(n >>> 16) & 0xff}.${(n >>> 8) & 0xff}.${n & 0xff}`;
+    }
+    return null;
+  }
+
+  function guessLeaseOwnerIP(room: VLANRoom, v: VLANStatus, mode: 'auto' | 'static', requested: string): string {
+    if (mode === 'static') {
+      if (!staticIPAllowed(room, requested)) throw new Error(VLAN_ERR.ipNotAllowed);
+      if (v.leases.some((l) => l.roomId === room.roomId && l.ip === requested)) throw new Error(VLAN_ERR.ipConflict);
+      return requested;
+    }
+    const free = firstFreePoolIP(room, v);
+    if (!free) throw new Error(VLAN_ERR.poolExhausted);
+    return free;
+  }
+
+  /* ------------------------------ v0.2.5 Mock：扩展管理（不联网、不执行真实 helper） ------------------------------ */
+
+  const extState = (): MockExtensionsState => {
+    if (!state.extensions) state.extensions = defaultMockExtensions();
+    return state.extensions;
+  };
+
+  function addExtLog(level: ExtensionLogEntry['level'], source: ExtensionLogEntry['source'], message: string): void {
+    const ext = extState();
+    ext.logs.push({ id: `extlog_${randomHex(6)}`, ts: currentMs(), level, source, message });
+    if (ext.logs.length > 300) ext.logs.splice(0, ext.logs.length - 300);
+  }
+
+  function mockServerSupport(): ExtensionCenter['serverSupport'] {
+    let supported = false;
+    let unsupported = false;
+    for (const network of state.networks) {
+      const v = recomputeVLAN(network);
+      if (!v.connected) continue;
+      if (v.supported) supported = true;
+      else if (v.capabilityKnown || v.stateKnown) unsupported = true;
+    }
+    return supported ? 'supported' : unsupported ? 'unsupported' : 'unknown';
+  }
+
+  function mockActiveLeaseNetwork(): Network | null {
+    for (const network of state.networks) {
+      const v = recomputeVLAN(network);
+      if (v.active && v.myLease && v.myRoom) return network;
+    }
+    return null;
+  }
+
+  function mockExtensionCenter(): ExtensionCenter {
+    const ext = extState();
+    const installed = ext.installedVersion ?? '';
+    const entry = ext.manifestStatus === 'ok' ? { ...MOCK_EXTENSION_INFO, platforms: [...MOCK_EXTENSION_INFO.platforms] } : null;
+    const serverSupport = mockServerSupport();
+    const enabled = ext.enabled && installed !== '';
+    const serviceInstalled = ext.serviceInstalled && installed !== '';
+    const updateAvailable = Boolean(installed && entry && compareLooseSemver(MOCK_EXTENSION_VERSION, installed) > 0);
+    const activeNet = mockActiveLeaseNetwork();
+    const v = activeNet ? recomputeVLAN(activeNet) : null;
+    const running = enabled && serviceInstalled && !ext.helperError && v?.active === true && v.myLease != null && v.myRoom != null;
+    const bits = v?.myRoom ? (parseCanonicalPrivateCIDR(v.myRoom.subnet)?.bits ?? 24) : 0;
+    const helper: HelperStatusInfo = {
+      supported: true,
+      serviceInstalled,
+      ...(serviceInstalled ? { serviceVersion: installed } : {}),
+      connected: running,
+      state: ext.helperError ? 'error' : running ? 'enabled' : 'disabled',
+      discoveryFirewall: running,
+      firewallRules: running ? 4 : 0,
+      packetStats: { fromTunPackets: 0, fromTunBytes: 0, toTunPackets: 0, toTunBytes: 0, droppedPackets: 0 },
+      ...(running && v?.myLease && v.myRoom
+        ? {
+            adapterName: 'GameLink VLAN',
+            ip: v.myLease.ip,
+            prefixLen: bits,
+            subnet: v.myRoom.subnet,
+            mtu: v.capability?.mtu ?? 1400,
+            updatedAt: Math.floor(currentMs() / 1000),
+          }
+        : {}),
+      ...(ext.helperError ? { lastError: ext.helperError } : {}),
+    };
+    return {
+      platformSupported: true,
+      platform: 'windows',
+      clientVersion: '0.2.5',
+      manifestStatus: ext.manifestStatus,
+      ...(ext.manifestCheckedAt ? { manifestCheckedAt: ext.manifestCheckedAt } : {}),
+      ...(ext.manifestError ? { manifestError: ext.manifestError } : {}),
+      extension: entry,
+      ...(installed ? { installedVersion: installed, installedAt: ext.installedAt ?? 0 } : {}),
+      enabled,
+      updateAvailable,
+      serverSupport,
+      busy: false,
+      stage: ext.stage,
+      ...(ext.stageMessage ? { stageMessage: ext.stageMessage } : {}),
+      progressReceived: ext.progressReceived ?? 0,
+      progressTotal: ext.progressTotal ?? 0,
+      helper,
+      ...(ext.lastError ? { lastError: ext.lastError } : {}),
+      logs: clone(ext.logs),
+    };
+  }
+
   /** 生成给前端的网络视图：派生过期状态、按权限过滤邀请列表、清理失效的 ownInvite 明文。 */
   function networkView(raw: Network): Network {
+    recomputeVLAN(raw);
     const n = clone(raw);
     if (n.ownInvite) {
       const rec = raw.invites.find((r) => r.inviteId === n.ownInvite!.inviteId);
@@ -423,6 +732,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       networks: state.networks.map(networkView),
       logs: clone(state.logs),
       demo: buildDemoHint(),
+      extensions: mockExtensionCenter(),
     };
   }
 
@@ -555,6 +865,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         updatedAt: nowSec,
         latencyMs: randomInt(18, 42),
       };
+      network.vlan = defaultVLANForNetwork(network, currentMs());
       state.networks.push(network);
       pushLog('info', network, `正在连接中继服务器 ${server.address}（演示）`);
       pushLog('success', network, `网络「${name}」已创建并持久保存在中继（演示）`);
@@ -613,6 +924,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       }
       n.revision += 1;
       n.updatedAt = currentSec();
+      recomputeVLAN(n);
       persist();
       return networkView(n);
     },
@@ -622,7 +934,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       const code = (input.code ?? '').trim();
       if (!code) throw new Error('请粘贴邀请码。');
       if (/^GLI1-/i.test(code) || /^GLI1/i.test(code)) {
-        throw new Error('旧版邀请码（GLI1）不兼容 v0.2.4，请向房主索取新的 GLI2 邀请码。');
+      throw new Error('旧版邀请码（GLI1）不兼容 v0.2.5，请向房主索取新的 GLI2 邀请码。');
       }
       if (!/^GLI2-[A-Za-z0-9-]{8,}$/.test(code)) {
         throw new Error('邀请码格式不正确：应为以 GLI2- 开头的完整邀请码，请确认已完整复制。');
@@ -675,6 +987,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         updatedAt: nowSec,
         latencyMs: randomInt(20, 48),
       };
+      network.vlan = defaultVLANForNetwork(network, currentMs());
       const me: MemberState = {
         memberId: network.myMemberId,
         role: ROLE_GUEST,
@@ -718,6 +1031,8 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       member.lastSeenAt = nowSec;
       invalidateOwnActiveInvites(n, member.memberId, 'role_changed', nowSec);
       applyRoleToTunnels(n, member.memberId, newRole, nowSec);
+      if (newRole === ROLE_GUEST) removeMemberLeases(n, member.memberId);
+      else recomputeVLAN(n);
       n.revision += 1;
       n.updatedAt = nowSec;
       const display = member.nickname || member.deviceName;
@@ -745,6 +1060,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         // 只重算可路由状态；其它成员的配额标记不因踢出变化
       }
       recomputeOnline(n);
+      removeMemberLeases(n, member.memberId);
       n.revision += 1;
       n.updatedAt = nowSec;
       pushLog('warn', n, `已将成员「${display}」移出网络：永久拉黑该设备指纹、删除其全部隧道，并作废其邀请码`);
@@ -1201,6 +1517,346 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       state = createSeedState(now());
       persist();
       return snapshot();
+    },
+
+    /* ------------------------------ v0.2.5 官方扩展管理（演示，不联网/不提权） ------------------------------ */
+
+    async getExtensionCenter(): Promise<ExtensionCenter> {
+      await pause();
+      return mockExtensionCenter();
+    },
+
+    async refreshExtensions(): Promise<ExtensionCenter> {
+      await pause(80);
+      const ext = extState();
+      ext.manifestStatus = 'ok';
+      delete ext.manifestError;
+      ext.manifestCheckedAt = currentSec();
+      delete ext.lastError;
+      ext.stage = 'done';
+      ext.stageMessage = '官方扩展清单已更新';
+      addExtLog('info', 'client', '已获取并验证官方扩展清单：虚拟局域网 1.0.0（演示）');
+      persist();
+      return mockExtensionCenter();
+    },
+
+    async installExtension(): Promise<ExtensionCenter> {
+      await pause(160);
+      const ext = extState();
+      const fail = (message: string): never => {
+        ext.stage = 'error';
+        ext.lastError = message;
+        addExtLog('error', 'client', message);
+        persist();
+        throw new Error(message);
+      };
+      if (ext.manifestStatus === 'error') fail(`安装失败：${ext.manifestError ?? '官方扩展清单校验失败'}`);
+      if (ext.installedVersion) fail(`安装失败：扩展 v${ext.installedVersion} 已安装，如需升级请使用更新。`);
+      ext.manifestStatus = 'ok';
+      ext.manifestCheckedAt = ext.manifestCheckedAt ?? currentSec();
+      ext.installedVersion = MOCK_EXTENSION_VERSION;
+      ext.installedAt = currentSec();
+      ext.enabled = false;
+      ext.serviceInstalled = false;
+      delete ext.helperError;
+      delete ext.lastError;
+      ext.stage = 'done';
+      ext.stageMessage = `虚拟局域网扩展 v${MOCK_EXTENSION_VERSION} 已安装`;
+      ext.progressReceived = MOCK_EXTENSION_INFO.size;
+      ext.progressTotal = MOCK_EXTENSION_INFO.size;
+      addExtLog('success', 'client', `已安装虚拟局域网扩展 v${MOCK_EXTENSION_VERSION}（演示）`);
+      persist();
+      return mockExtensionCenter();
+    },
+
+    async updateExtension(): Promise<ExtensionCenter> {
+      await pause(160);
+      const ext = extState();
+      const fail = (message: string): never => {
+        ext.stage = 'error';
+        ext.lastError = message;
+        addExtLog('error', 'client', message);
+        persist();
+        throw new Error(message);
+      };
+      if (!ext.installedVersion) fail('更新失败：扩展尚未安装，请先安装。');
+      if (ext.enabled) fail('更新失败：请先停用扩展后再更新。');
+      const cmp = compareLooseSemver(MOCK_EXTENSION_VERSION, ext.installedVersion!);
+      if (cmp === 0) fail(`更新失败：已安装最新版本 v${ext.installedVersion}。`);
+      if (cmp < 0) fail(`更新失败：官方清单版本 v${MOCK_EXTENSION_VERSION} 低于已安装版本 v${ext.installedVersion}，不执行降级。`);
+      ext.installedVersion = MOCK_EXTENSION_VERSION;
+      ext.installedAt = currentSec();
+      ext.enabled = false;
+      delete ext.helperError;
+      delete ext.lastError;
+      ext.stage = 'done';
+      ext.stageMessage = `虚拟局域网扩展 v${MOCK_EXTENSION_VERSION} 已更新`;
+      ext.progressReceived = MOCK_EXTENSION_INFO.size;
+      ext.progressTotal = MOCK_EXTENSION_INFO.size;
+      addExtLog('success', 'client', `已更新虚拟局域网扩展 v${MOCK_EXTENSION_VERSION}（演示）`);
+      persist();
+      return mockExtensionCenter();
+    },
+
+    async enableExtension(): Promise<ExtensionCenter> {
+      await pause(120);
+      const ext = extState();
+      const fail = (message: string): never => {
+        ext.stage = 'error';
+        ext.lastError = message;
+        delete ext.helperError;
+        addExtLog('error', 'client', message);
+        persist();
+        throw new Error(message);
+      };
+      if (!ext.installedVersion) fail('扩展尚未安装或本机文件不完整，请先安装扩展。');
+      if (mockServerSupport() === 'unsupported') fail('当前中继服务器不支持虚拟局域网，请先升级服务端。');
+      ext.serviceInstalled = true;
+      ext.enabled = true;
+      delete ext.helperError;
+      delete ext.lastError;
+      ext.stage = 'done';
+      ext.stageMessage = '虚拟局域网扩展已启用';
+      addExtLog('info', 'client', `虚拟局域网服务已就绪（v${ext.installedVersion}，演示）`);
+      addExtLog('info', 'helper', '已连接虚拟局域网服务 v1.0.0');
+      persist();
+      return mockExtensionCenter();
+    },
+
+    async disableExtension(): Promise<ExtensionCenter> {
+      await pause(100);
+      const ext = extState();
+      const wasEnabled = ext.enabled;
+      ext.enabled = false;
+      delete ext.helperError;
+      delete ext.lastError;
+      ext.stage = 'done';
+      ext.stageMessage = '虚拟局域网扩展已停用';
+      if (wasEnabled) {
+        addExtLog('info', 'helper', '虚拟局域网服务状态：disabled（规则 0 条）');
+        addExtLog('info', 'client', '虚拟局域网扩展已停用（适配器与规则已停用，服务保留）');
+      }
+      persist();
+      return mockExtensionCenter();
+    },
+
+    async uninstallExtension(): Promise<ExtensionCenter> {
+      await pause(140);
+      const ext = extState();
+      ext.enabled = false;
+      ext.installedVersion = null;
+      delete ext.installedAt;
+      ext.serviceInstalled = false;
+      delete ext.helperError;
+      delete ext.lastError;
+      ext.stage = 'done';
+      ext.stageMessage = '虚拟局域网扩展已卸载';
+      ext.progressReceived = 0;
+      ext.progressTotal = 0;
+      addExtLog('success', 'client', '虚拟局域网扩展已卸载（演示）');
+      persist();
+      return mockExtensionCenter();
+    },
+
+    async cancelExtensionOperation(): Promise<boolean> {
+      return false;
+    },
+
+    async clearExtensionLogs(): Promise<ExtensionCenter> {
+      await pause(40);
+      extState().logs = [];
+      persist();
+      return mockExtensionCenter();
+    },
+
+    /* ------------------------------ v0.2.5 虚拟局域网（房间/租约） ------------------------------ */
+
+    async refreshVLAN(input: RefreshVLANInput): Promise<Network> {
+      await pause(80);
+      const { network } = vlanForAction(input.networkId);
+      persist();
+      return networkView(network);
+    },
+
+    async createVLANRoom(input: SaveVLANRoomInput): Promise<Network> {
+      await pause();
+      const { network, v } = vlanForAction(input.networkId);
+      const draft = roomDraft(input);
+      const err = validateVLANRoomDraft(draft, v.rooms, undefined, v.capability?.maxRoomsPerNetwork ?? 8);
+      if (err) throw new Error(err);
+      if (network.role !== ROLE_HOST && network.role !== ROLE_ADMIN) throw new Error('没有权限执行该操作');
+      const nowSec = currentSec();
+      const room: VLANRoom = {
+        roomId: randomHex(8),
+        networkId: network.id,
+        name: draft.name,
+        subnet: draft.subnet,
+        poolStart: draft.poolStart,
+        poolEnd: draft.poolEnd,
+        ...(draft.staticStart ? { staticStart: draft.staticStart, staticEnd: draft.staticEnd } : {}),
+        createdAt: nowSec,
+        updatedAt: nowSec,
+      };
+      v.rooms.push(room);
+      recomputeVLAN(network);
+      pushLog('info', network, `已创建虚拟局域网房间「${room.name}」（${room.subnet}）`);
+      persist();
+      return networkView(network);
+    },
+
+    async updateVLANRoom(input: SaveVLANRoomInput): Promise<Network> {
+      await pause();
+      const { network, v } = vlanForAction(input.networkId);
+      const draft = roomDraft(input);
+      const roomId = input.roomId ?? '';
+      const err = validateVLANRoomDraft(draft, v.rooms, roomId, v.capability?.maxRoomsPerNetwork ?? 8);
+      if (err) throw new Error(err);
+      if (network.role !== ROLE_HOST && network.role !== ROLE_ADMIN) throw new Error('没有权限执行该操作');
+      const room = findVLANRoom(v, roomId);
+      const nowSec = currentSec();
+      room.name = draft.name;
+      room.subnet = draft.subnet;
+      room.poolStart = draft.poolStart;
+      room.poolEnd = draft.poolEnd;
+      if (draft.staticStart) {
+        room.staticStart = draft.staticStart;
+        room.staticEnd = draft.staticEnd;
+      } else {
+        delete room.staticStart;
+        delete room.staticEnd;
+      }
+      room.updatedAt = nowSec;
+      // 按新规划校正既有租约：不再合法的租约释放（离线保留的也一并检查）。
+      const poolStart = parseCanonicalIPv4(room.poolStart);
+      const poolEnd = parseCanonicalIPv4(room.poolEnd);
+      for (const lease of [...v.leases]) {
+        if (lease.roomId !== room.roomId) continue;
+        const ip = parseCanonicalIPv4(lease.ip);
+        let stillValid = false;
+        if (ip !== null) {
+          if (lease.mode === 'auto') stillValid = poolStart !== null && poolEnd !== null && ip >= poolStart && ip <= poolEnd;
+          else stillValid = staticIPAllowed(room, lease.ip);
+        }
+        if (!stillValid) v.leases = v.leases.filter((l) => l !== lease);
+      }
+      recomputeVLAN(network);
+      pushLog('info', network, `已更新虚拟局域网房间「${room.name}」的配置`);
+      persist();
+      return networkView(network);
+    },
+
+    async deleteVLANRoom(input: DeleteVLANRoomInput): Promise<Network> {
+      await pause();
+      const { network, v } = vlanForAction(input.networkId);
+      if (network.role !== ROLE_HOST && network.role !== ROLE_ADMIN) throw new Error('没有权限执行该操作');
+      const room = findVLANRoom(v, input.roomId);
+      v.rooms = v.rooms.filter((r) => r.roomId !== room.roomId);
+      v.leases = v.leases.filter((l) => l.roomId !== room.roomId);
+      recomputeVLAN(network);
+      pushLog('warn', network, `已删除虚拟局域网房间「${room.name}」，其全部租约已释放`);
+      persist();
+      return networkView(network);
+    },
+
+    async joinVLAN(input: VLANLeaseActionInput): Promise<Network> {
+      await pause();
+      const { network, v } = vlanForAction(input.networkId);
+      const room = findVLANRoom(v, input.roomId);
+      const choice = normalizeLeaseChoice(input.mode, input.requestedIp);
+      if (network.role === ROLE_GUEST || !v.canJoin) throw new Error('没有权限执行该操作');
+      const own = ownLeaseOf(network, v);
+      if (own) {
+        if (own.roomId === room.roomId && own.mode === choice.mode && (choice.mode === 'auto' || own.ip === choice.ip)) {
+          recomputeVLAN(network);
+          return networkView(network);
+        }
+        throw new Error(VLAN_ERR.alreadyJoined);
+      }
+      const maxLeases = v.capability?.maxLeasesPerRoom ?? 32;
+      if (v.leases.filter((l) => l.roomId === room.roomId).length >= maxLeases) throw new Error(VLAN_ERR.leaseLimit);
+      const ip = guessLeaseOwnerIP(room, v, choice.mode, choice.ip);
+      const nowSec = currentSec();
+      const lease: VLANLease = {
+        networkId: network.id,
+        roomId: room.roomId,
+        ownerType: network.role === ROLE_HOST ? 'host' : 'member',
+        ownerId: network.role === ROLE_HOST ? '' : network.myMemberId,
+        ip,
+        mode: choice.mode,
+        assignedAt: nowSec,
+        updatedAt: nowSec,
+      };
+      v.leases.push(lease);
+      v.myLease = { ...lease };
+      v.myRoom = room;
+      recomputeVLAN(network);
+      pushLog('success', network, `虚拟局域网：已加入房间「${room.name}」，本机 IP ${ip}（${choice.mode === 'auto' ? '自动分配' : '静态'}）`);
+      persist();
+      return networkView(network);
+    },
+
+    async requestVLANLease(input: VLANLeaseActionInput): Promise<Network> {
+      await pause();
+      const { network, v } = vlanForAction(input.networkId);
+      if (network.role === ROLE_GUEST) throw new Error('没有权限执行该操作');
+      const room = findVLANRoom(v, input.roomId);
+      const choice = normalizeLeaseChoice(input.mode, input.requestedIp);
+      const own = ownLeaseOf(network, v);
+      if (!own || own.roomId !== room.roomId) throw new Error(VLAN_ERR.notJoined);
+      let targetIP: string;
+      if (choice.mode === 'auto') {
+        const used = new Set(
+          v.leases
+            .filter((l) => l.roomId === room.roomId && l !== own)
+            .map((l) => parseCanonicalIPv4(l.ip))
+            .filter((n): n is number => n !== null),
+        );
+        const start = parseCanonicalIPv4(room.poolStart);
+        const end = parseCanonicalIPv4(room.poolEnd);
+        let found: number | null = null;
+        if (start !== null && end !== null) {
+          for (let n = start; n <= end; n += 1) {
+            if (!used.has(n)) {
+              found = n;
+              break;
+            }
+          }
+        }
+        if (found === null) throw new Error(VLAN_ERR.poolExhausted);
+        targetIP = `${(found >>> 24) & 0xff}.${(found >>> 16) & 0xff}.${(found >>> 8) & 0xff}.${found & 0xff}`;
+      } else {
+        if (!staticIPAllowed(room, choice.ip)) throw new Error(VLAN_ERR.ipNotAllowed);
+        if (v.leases.some((l) => l !== own && l.roomId === room.roomId && l.ip === choice.ip)) throw new Error(VLAN_ERR.ipConflict);
+        targetIP = choice.ip;
+      }
+      if (own.mode === choice.mode && own.ip === targetIP) {
+        recomputeVLAN(network);
+        return networkView(network);
+      }
+      own.mode = choice.mode;
+      own.ip = targetIP;
+      own.updatedAt = currentSec();
+      v.myLease = { ...own };
+      recomputeVLAN(network);
+      pushLog('info', network, `虚拟局域网租约已更新：本机 IP ${targetIP}（${choice.mode === 'auto' ? '自动分配' : '静态'}）`);
+      persist();
+      return networkView(network);
+    },
+
+    async leaveVLAN(input: LeaveVLANInput): Promise<Network> {
+      await pause();
+      const { network, v } = vlanForAction(input.networkId);
+      const own = ownLeaseOf(network, v);
+      if (own && own.roomId === input.roomId) {
+        const roomName = v.rooms.find((r) => r.roomId === own.roomId)?.name ?? '';
+        v.leases = v.leases.filter((l) => l !== own);
+        v.myLease = null;
+        v.myRoom = null;
+        pushLog('info', network, `虚拟局域网：已离开房间「${roomName}」，租约已释放`);
+      }
+      recomputeVLAN(network);
+      persist();
+      return networkView(network);
     },
   };
 

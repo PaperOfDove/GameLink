@@ -77,7 +77,7 @@ export function InvitesPanel({
   const handleCopy = async () => {
     if (!own) return;
     const ok = await copy(own.code, 'own-invite');
-    if (ok) toast('success', '邀请码已复制到剪贴板，把它发给好友即可');
+    if (ok) toast('success', '邀请码已复制，发给好友即可');
     else toast('error', '复制失败，请手动选中邀请码文本后复制');
   };
 
@@ -86,7 +86,7 @@ export function InvitesPanel({
       <div className="v2-note v2-note--info" data-testid="invite-join-note">
         <Info size={15} aria-hidden="true" />
         <span>
-          <strong>加入一律为访客：</strong>任何人通过邀请码加入后初始身份都是访客（只能访问在线隧道，不能创建隧道或分享邀请码）；房主或管理员之后可以将其调整为玩家或管理员。
+          <strong>加入一律为访客：</strong>新成员只能访问在线隧道，不能创建隧道或分享邀请码；之后可由房主或管理员调整角色。
         </span>
       </div>
 
@@ -100,7 +100,7 @@ export function InvitesPanel({
               <div>
                 <h4>我的邀请码</h4>
                 <p>
-                  每个身份同一时刻只有一张有效的邀请码；生成新码会立即替换并作废旧码。你当前的角色为
+                  每人同一时间只有一张有效邀请码，生成新码会立即作废旧码。你当前的角色为
                   <strong>{network.role === ROLE_HOST ? '房主' : network.role === ROLE_PLAYER ? '玩家' : '管理员'}</strong>。
                 </p>
               </div>
@@ -110,7 +110,7 @@ export function InvitesPanel({
           {isPlayer ? (
             <div className="v2-fixed-ttl" data-testid="invite-fixed-ttl">
               <strong>固定 10 分钟有效</strong>
-              <span>玩家邀请码固定为 600 秒（10 分钟），不能修改时长，只可刷新 / 更换。</span>
+              <span>玩家邀请码固定 600 秒（10 分钟），不能修改时长，只能刷新或更换。</span>
             </div>
           ) : (
             <div className="v2-ttl-row">
@@ -216,13 +216,13 @@ export function InvitesPanel({
           ) : null}
 
           <p className="v2-privacy" data-testid="invite-privacy-note">
-            只有你能看到并复制自己的邀请码明文；邀请记录只展示创建者、时间与状态等元数据，<strong>看不到他人明文或摘要</strong>。
+            只有你能看到并复制自己的邀请码明文；邀请记录只展示公开元数据，<strong>看不到他人明文或摘要</strong>。
           </p>
         </section>
       ) : (
         <div className="v2-note v2-note--muted" data-testid="guest-no-invite">
           <ShieldOff size={15} aria-hidden="true" />
-          <span>访客不能创建或分享邀请码。你可以访问网络内的在线隧道；下方只显示你自己的历史记录（通常为空）。</span>
+          <span>访客不能创建或分享邀请码，只能访问在线隧道；下方仅显示你自己的历史记录。</span>
         </div>
       )}
 
@@ -232,9 +232,9 @@ export function InvitesPanel({
           <span className="count-chip">{network.invites.length}</span>
           <span className="v2-records__scope">
             {network.role === ROLE_HOST
-              ? '房主可见全部记录（含已失效历史与被移出成员的历史）'
+              ? '房主可见全部记录（含已失效与被移出成员的历史）'
               : network.role === 2
-                ? '管理员可见自己创建的记录，以及当前玩家/访客成员创建的记录；看不到房主或其他管理员的邀请'
+                ? '管理员可见自己及当前玩家/访客成员创建的记录，看不到房主或其他管理员的邀请'
                 : network.role === ROLE_PLAYER
                   ? '玩家只能看到自己创建的记录'
                   : '访客只能看到自己的历史记录'}
@@ -318,7 +318,7 @@ export function InvitesPanel({
           </div>
         )}
         <p className="v2-privacy">
-          邀请记录只包含公开元数据（创建者、创建/过期时间、状态）；任何人的邀请码明文与摘要都不会出现在这里。
+          邀请记录仅含公开元数据，不含任何人的邀请码明文或摘要。
         </p>
       </section>
     </div>

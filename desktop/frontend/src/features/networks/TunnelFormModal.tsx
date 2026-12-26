@@ -53,12 +53,12 @@ export function TunnelFormModal({ network, limits, tunnel, onClose }: TunnelForm
     try {
       if (editing && tunnel) {
         await bridge.updateTunnel({ networkId: network.id, serviceId: tunnel.serviceId, ...result.params });
-        toast('success', `已更新隧道「${result.params.name}」的参数；已有连接会被重置`);
+        toast('success', `已更新隧道「${result.params.name}」，已有连接会被重置`);
       } else {
         await bridge.createTunnel({ networkId: network.id, ...result.params });
         toast(
           'success',
-          `已添加隧道「${result.params.name}」：其他成员可通过 ${network.loopbackIp}:${result.params.externalPort} 访问`,
+          `已添加隧道「${result.params.name}」，成员可通过 ${network.loopbackIp}:${result.params.externalPort} 访问`,
         );
       }
       await refresh();
@@ -79,8 +79,8 @@ export function TunnelFormModal({ network, limits, tunnel, onClose }: TunnelForm
       title={editing ? `编辑隧道「${tunnel.name}」` : '添加隧道'}
       subtitle={
         editing
-          ? '修改参数后，经该隧道转发的已有连接会被重置；锁/配额状态不会被编辑解除。'
-          : `在「${network.name}」中声明一条本机服务映射；新成员加入后一律为访客，需由房主/管理员调整角色。`
+          ? '修改后已有连接会被重置；锁定与配额状态不会因此解除。'
+          : `在「${network.name}」中添加一条本机服务映射。`
       }
       icon={editing ? <Pencil size={20} /> : <Cable size={20} />}
       tone="sakura"
@@ -102,7 +102,7 @@ export function TunnelFormModal({ network, limits, tunnel, onClose }: TunnelForm
       }
     >
       <div className="form-grid">
-        <FormField label="隧道名称" htmlFor="tunnel-name" error={errors.name ?? null} hint="最多 96 字节（约 32 个汉字），将展示给网络内的其他成员。">
+        <FormField label="隧道名称" htmlFor="tunnel-name" error={errors.name ?? null} hint="最多 96 字节（约 32 个汉字），网络内成员可见。">
           <input
             id="tunnel-name"
             className={`input ${errors.name ? 'has-error' : ''}`}
@@ -142,7 +142,7 @@ export function TunnelFormModal({ network, limits, tunnel, onClose }: TunnelForm
             label="本地目标端口"
             htmlFor="tunnel-local-port"
             error={errors.localPort ?? null}
-            hint="仅隧道所有者本机使用：转发到 127.0.0.1:<端口>。"
+            hint="转发到所有者本机的 127.0.0.1:<端口>。"
           >
             <input
               id="tunnel-local-port"
@@ -190,8 +190,7 @@ export function TunnelFormModal({ network, limits, tunnel, onClose }: TunnelForm
         {network.role === 3 && !editing ? (
           <p className="modal-note modal-note--warn">
             <span>
-              玩家配额：每人最多拥有 <strong>{limits.playerTunnelQuota} 条</strong>隧道（含停用与被锁定的）。
-              网络总上限 {limits.maxTunnelsPerNetwork} 条。
+              玩家每人最多拥有 <strong>{limits.playerTunnelQuota} 条</strong>隧道（含停用与被锁定的）；网络总上限 {limits.maxTunnelsPerNetwork} 条。
             </span>
           </p>
         ) : null}

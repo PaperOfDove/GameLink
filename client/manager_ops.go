@@ -1084,6 +1084,14 @@ func (m *Manager) ImportInvite(ctx context.Context, code string, opts ImportOpti
 	rt.invites = nil
 	rt.hasSnapshot = false
 	rt.snapshot = protocol.NetworkState{}
+	rt.vlanSynced = false
+	rt.vlanStateKnown = false
+	rt.vlanState = protocol.VLANState{}
+	rt.vlanMyLease = nil
+	rt.vlanMyRoom = nil
+	rt.vlanActiveGen = 0
+	rt.vlanActiveConn = 0
+	rt.vlanActiveKey = ""
 	rt.updatedAt = now
 	s.memberID = data.MemberID
 	m.notifyLocked()
@@ -1246,9 +1254,21 @@ func (m *Manager) applyTerminalLocked(idx int, s *session, info terminalInfo) {
 	rt.hostOnline = false
 	rt.listenErrs = nil
 	rt.relayErrs = nil
+	rt.vlanSynced = false
+	rt.vlanActiveGen = 0
+	rt.vlanActiveConn = 0
+	rt.vlanActiveKey = ""
+	if invalidateOnTerminalCode(info.Code) {
+		// 被踢/网络删除/身份作废等终态：服务端已清理或不再可达，清除 VLAN 快照与自身租约。
+		rt.vlanStateKnown = false
+		rt.vlanState = protocol.VLANState{}
+		rt.vlanMyLease = nil
+		rt.vlanMyRoom = nil
+	}
 	rt.updatedAt = info.At
 	m.notifyLocked()
 	m.emitLocked(Event{Type: EventStatus, NetworkID: nidStr})
+	m.emitLocked(Event{Type: EventVLAN, NetworkID: nidStr})
 	if info.Code == ErrCodeKicked {
 		m.emitLocked(Event{Type: EventKicked, NetworkID: nidStr, Message: info.Message})
 	}

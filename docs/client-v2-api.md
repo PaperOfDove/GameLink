@@ -1,8 +1,8 @@
-# Game Link v0.2.4 客户端核心（`client` 包）稳定 API 契约
+# Game Link v0.2.5 客户端核心（`client` 包）稳定 API 契约（gamelink/2）
 
 > 面向 gui-dev（桌面 v0.2）与 cmd/gamelink-client。**实现以 `client/` 代码与本文件为准**；协议语义见 `docs/protocol.md`（gamelink/2）。
-> 版本：`client.ClientVersion = "2.0.4"`（CLI 同版本；`version`/`--help` 标题同步为 2.0.4，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.4"`、`protocol=2`，协议仍为 `gamelink/2`）。
-> v0.2.4 是测试可靠性补丁（详见 §19）：协议 `gamelink/2`、客户端运行逻辑、公开 API 签名、依赖、配置/状态格式与角色/权限/中继语义均不变，客户端范围**仅同步版本元数据**为 Client/CLI 2.0.4 与包/CLI 文案 v0.2.4。LN-R022-01 已在 v0.2.3 修复并继续继承（§18）；v0.2.4 修复的 LN-R023-01 是 `tests/` 中 `freeTCPPort` 连续 bind-close 端口复用导致的偶发 `PORT_CONFLICT`，由 `tests/` 的按测试作用域互不重复 TCP/UDP 端口分配器修复与迁移，不在客户端包内。
+> 版本：`client.ClientVersion = "2.0.5"`（CLI 同版本；`version`/`--json version`/`--help` 标题同步为 2.0.5，HELLO 上报 `client_name="gamelink-client"`、`client_version="2.0.5"`、`protocol=2`、`capabilities=["vlan"]`；协议仍为 `gamelink/2`、`protocol=2`、`ALPN=gamelink/2`）。
+> v0.2.5 新增**官方扩展框架的客户端 VLAN 核心与覆盖层数据通道**（可选能力 `"vlan"`，详见 §20）：服务端能力查询、房间 CRUD、自动/静态 IPv4 租约、全量房间/租约事件同步、断线/重连/角色变化/踢出/网络删除清理、IPv4 覆盖层分片/重组收发与回调解耦；CLI 新增 `vlan` 子命令。既有 `gamelink/2` 消息编号/语义、端口映射数据面/加密/认证/限流、四级角色/邀请/自建隧道/中继、配置 `ClientConfig` v2 / `ClientSecrets` / `state.json` v2 与既有公开 API 签名全部不变；旧服务端（无 `"vlan"` 能力）行为见 §20.3。v0.2.4 的测试可靠性补丁与历史说明保留在 §19（LN-R023-01 已在 `tests/` 修复）；LN-R022-01/LN-R021-01/LN-002 继续继承。
 > v0.2.3 是面向 LN-R022-01 的客户端稳定性补丁（协议 `gamelink/2`、公开 API 签名、配置/状态格式与角色/权限/中继语义均不变）：修复所有者客户端在重连认证窗口内提前到达的 DATAGRAM/入站 TCP 流被误丢弃/重置的真实运行时竞态（`client/relay_session.go`，详见 §18），并按公开快照强化多所有者 UDP/重启回显测试的同步点与失败诊断；同时同步版本元数据为 Client/CLI 2.0.3 与包/CLI 文案 v0.2.3。该轮客户端范围仅 `client/`、`cmd/gamelink-client/` 与本文件；LN-R021-01（§17）、LN-002（§16）及更早修复全部继承。
 
 ## 1. 入口与生命周期
@@ -455,3 +455,242 @@ func (m *Manager) CheckExternalPort(networkID, protocol string, externalPort int
 - **历史缺陷状态**：LN-R022-01 已在 v0.2.3 修复（所有者认证窗口真实运行时竞态修复与测试同步强化见 §18），v0.2.4 未改动 `client/` 运行时逻辑与测试逻辑；v0.2.3 的外部 Linux `-race` 8/8、LN-R022-01 closed、B4/C-upgrade PASS 记录见 v0.2.4 发布文档。
 - **版本**：`client.ClientVersion` 与 CLI/HELLO/`version`/`--json version`/`--help` 标题统一为 **2.0.4**；包注释/CLI 说明标题更新为 v0.2.4；`protocol=2`、`ALPN=gamelink/2`、`GLI2`、v2 配置/状态与全部公开 API 不变；`cmd/gamelink-client/main_test.go` 版本断言同步为 2.0.4。客户端仅改动版本常量/注释/测试期望与本文件。
 - **验证（客户端范围）**：`gofmt -l client cmd/gamelink-client` 为空；`go vet ./client/ ./cmd/gamelink-client/` 通过；`go test ./client/... ./cmd/gamelink-client/... -count=1` 通过；临时构建 `gamelink-client version` 输出 `gamelink-client 2.0.4 (gamelink/2, ALPN gamelink/2)`，`--json version` 返回 `version=2.0.4`、`protocol=2`、`alpn=gamelink/2`。
+
+## 20. v0.2.5 新增：扩展/VLAN 客户端 API 与覆盖层数据通道
+
+> 实现文件：`client/vlan.go`（公开 API/类型/错误映射）、`client/vlan_state.go`（能力解析、快照应用、活动代次、同步/重试）、`client/vlan_data.go`（覆盖层发送/接收/回调队列）；共享编解码/校验全部复用 `pkg/protocol`（`vlan*.go`），不复制算法。
+> 协议契约见 [docs/virtual-lan.md](virtual-lan.md)（gamelink/2 可选能力 `"vlan"`）；扩展清单/安装属桌面后端与 `pkg/extmanifest`（[docs/extensions.md](extensions.md)），不在 `client` 包内。
+> **兼容性**：不新增/修改 `gamelink/2` 既有消息与 DATAGRAM kind=1（UDP 中继）语义；v0.2.5 客户端 HELLO 新增 `capabilities:["vlan"]`（旧服务端忽略未知字段）。`ClientConfig` v2 / `ClientSecrets` / `state.json` v2 形状不变；VLAN 运行态仅内存缓存（不落盘），重连后由服务端快照恢复。`gamelink-client` 的日志/错误中文文案不因静态界面文案精简而改变。
+
+### 20.1 新增类型一览
+
+```go
+// VLANStatus：单个网络上的 VLAN 扩展全量状态（只读派生；Rooms/Leases/Capabilities 始终为非 nil 切片）。
+type VLANStatus struct {
+    NetworkID string
+    Connected bool   // 当前连接已认证且该网络已绑定
+    CapabilityKnown bool // 已从 SERVER_HELLO 或 CAPABILITY_QUERY 获知服务端能力
+    Supported bool   // 服务端通告 "vlan" 且 VLANCapability 有效；旧服务端 false
+    Capabilities []string              // 服务端可选能力列表
+    Capability *protocol.VLANCapability // Supported 时非 nil（MTU/max_packet_size/max_datagram_size/max_fragments/限额）
+    UnsupportedReason string           // CapabilityKnown && !Supported 时可展示原因（需升级服务端等）
+    Synced bool      // 当前连接已应用 VLAN 全量快照（VLAN_ROOM_LIST 响应或有效 EVENT_VLAN_STATE）
+    StateKnown bool  // 已获得至少一份快照（离线保留最近已知值供展示/对账）
+    Active bool      // 数据面可收发：Connected && Supported && Synced && 持有有效租约 && 角色非访客
+    Rooms  []protocol.VLANRoom
+    Leases []protocol.VLANLease        // 含离线保留租约（服务端快照原样）
+    MyLease *protocol.VLANLease        // 当前参与者租约（房主 host/零 owner_id；成员 member/自己 member_id）
+    MyRoom  *protocol.VLANRoom         // MyLease 所属房间
+    CanManageRooms bool                // 已连接 && Supported && 当前角色为房主/管理员
+    CanJoin bool                       // 已连接 && Supported && 当前角色非访客（房主/管理员/玩家）
+    UpdatedAt int64
+}
+func (s VLANStatus) FindRoom(roomID string) (protocol.VLANRoom, bool) // 接受大小写十六进制，规范化匹配
+func (s VLANStatus) RoomLeases(roomID string) []protocol.VLANLease
+func (s VLANStatus) LeaseByIP(ip string) (protocol.VLANLease, bool)
+
+type ServerCapabilities struct {
+    Capabilities []string; VLANSupported bool; VLAN *protocol.VLANCapability
+    Source string // "query"（CAPABILITY_QUERY 成功）| "hello"（旧服务端拒绝后回退 HELLO）
+    UnsupportedReason string
+}
+type VLANRoomInput struct { Name, Subnet, PoolStart, PoolEnd, StaticStart, StaticEnd string } // 同 VLANRoomConfig
+func (in VLANRoomInput) Validate() error // 本地预检；VLAN_INVALID_SUBNET / VLAN_INVALID_RANGE / BAD_REQUEST
+type VLANJoinOptions struct { Mode string; RequestedIP string } // "auto" | "static"（static 必填 requested_ip）
+type VLANLeaseOptions = VLANJoinOptions // 同一组字段；用于租约变更
+type VLANRoomDetail struct {
+    NetworkID string; Room protocol.VLANRoom; Leases []protocol.VLANLease
+    MyLease *protocol.VLANLease; CanManage, CanJoin bool
+}
+type VLANPacket struct {
+    NetworkID, RoomID, SrcIP, DstIP string
+    Packet []byte // 完整 IPv4 包（本回调独占；长度 20..1500）
+}
+type VLANDataStats struct {
+    PacketsSent, DatagramsSent, SendDropped, SendRejected uint64
+    PacketsReceived, ReceiveDropped, QueueDropped uint64
+}
+```
+
+- `NetworkStatus` 新增 `VLAN *VLANStatus`（所有网络均非 nil；旧服务端/未连接时为明确的 `Supported=false` 状态）；`Permissions` 新增 `CanManageVLANRooms`、`CanJoinVLAN`（按当前角色 + 已连接 + 服务端支持 VLAN 预计算）。
+- `Event` 新增 `Type=EventVLAN("vlan")` 与 `VLAN *VLANStatus`（事件发生时最新全量状态；`Status.VLAN` 同值）。`EventVLAN` 在以下时点广播（非阻塞，缓冲满丢最旧）：获知/变更/失去服务端能力、任何 VLAN 快照应用（成功响应或 `EVENT_VLAN_STATE`）、自身租约变化/消失（离开/校正/降级/踢出/房间删除/网络删除）、连接断开/重连/停止导致 `Active` 翻转、角色变化。
+- `Options` 新增 `VLANReceiveQueue int`（接收回调队列容量，默认 256）。
+
+### 20.2 服务端扩展/VLAN 能力查询
+
+```go
+func (m *Manager) QueryCapabilities(ctx context.Context, networkID string) (ServerCapabilities, error)
+```
+
+- 在指定网络当前已认证连接上发送 `CAPABILITY_QUERY`（0x20，无需已绑定网络）；成功返回并应用 `CapabilityData{capabilities,vlan}`，`Source="query"`；能力变化会更新 `VLANStatus` 并广播 `EventVLAN`。
+- 服务端能力解析规则（`SERVER_HELLO` 与 `CAPABILITY_QUERY` 共用）：能力列表含 `"vlan"` 且 `VLAN != nil` 且 `VLAN.Validate()` 成功 → `Supported=true`；含 `"vlan"` 但缺少结构 → 按契约视为不支持（不崩溃、不发 VLAN 请求）；结构存在但字段越界/不满足 `MTU≤max_packet_size`、`(max_datagram_size-40)*max_fragments≥max_packet_size` 等 → HELLO/QUERY 以 `PROTOCOL_ERROR` 拒绝（服务端通告了非法限额）。未知能力名保留并去重。
+- 连接建立后自动缓存 HELLO 结果（`CapabilityKnown=true`）；`VLANStatus`/`NetworkStatus.VLAN` 立即可读，绑定网络后（房主 `NETWORK_CREATE/OPEN`、成员 `MEMBER_JOIN/MEMBER_RESUME`）自动发送一次 `VLAN_ROOM_LIST` 取得初始快照（见 §20.4 同步）。
+- **旧服务端/未启用 VLAN**：见 §20.3；`QueryCapabilities` 返回 `(ServerCapabilities{VLANSupported:false, Source:"hello", UnsupportedReason:...}, nil)`——不是错误、不崩溃、保持连接。
+- 错误：`INVALID_ARGUMENT`（network_id 非法）、`NETWORK_NOT_FOUND`、`NOT_CONNECTED`、`CLOSED`、`CANCELED`/`TIMEOUT`（ctx）、`PROTOCOL_ERROR`（能力结构非法）、其他传输/API 错误映射。
+
+### 20.3 旧服务端 / VLAN 未启用兼容行为
+
+| 场景 | 客户端行为 |
+|---|---|
+| 旧服务端 HELLO 省略 `capabilities`/`vlan` | 不发任何 `VLAN_*` 请求；`VLANStatus.Supported=false/CapabilityKnown=true/Synced=false/Active=false`、`UnsupportedReason` 为“需升级服务端”说明、`Capabilities=[]`、`Rooms/Leases=[]`；`Permissions` VLAN 权限为 false。网络/邀请/隧道/中继照常工作。 |
+| 旧服务端收到 `CAPABILITY_QUERY` 返回 `UNSUPPORTED_MESSAGE` | `QueryCapabilities` 回退 HELLO 结果（`Source="hello"`、`VLANSupported=false`、nil error）；连接保持；再次查询/刷新网络仍正常。 |
+| 新客户端调用任何 VLAN 操作（`RefreshVLAN`/CRUD/JOIN/LEAVE/LEASE_REQUEST） | 本地按已缓存能力直接返回 `*Error{Code:"VLAN_UNSUPPORTED", Terminal:false}`（不向旧服务端发送未知消息）；若服务端在请求处理中返回 `UNSUPPORTED_MESSAGE` 或 `VLAN_UNSUPPORTED`，同样映射为 `VLAN_UNSUPPORTED` 并把该网络标记为不支持（清空快照/租约/活动代次、广播 `EventVLAN`）。 |
+| `SendVLANPacket` | 同上返回 `VLAN_UNSUPPORTED`（计入 `SendRejected`）；不排队、不缓存旧包。 |
+| 重连时从新服务端降级为不支持 VLAN | 清除该网络 VLAN 快照/租约/活动代次并广播 `EventVLAN`（`Active=false`），避免沿用旧租约发送。 |
+
+本地参数错误优先于能力/权限判断（例如 malformed `room_id` → `INVALID_ARGUMENT`、非法 mode/`requested_ip` → `INVALID_ARGUMENT`/`BAD_REQUEST`，即使旧服务端/未连接也先报参数错误）。
+
+### 20.4 房间/租约 API（全部有超时/取消/错误映射）
+
+所有方法签名中的 `networkID`/`roomID` 为字符串（`networkID` 32 位 hex；`roomID` 16 位 hex，接受大写并规范化）。`ctx` 为 nil 按 `context.Background()`；每个请求受 `Options.RequestTimeout` 上限约束；`ctx` 取消 → `CANCELED`、超时 → `TIMEOUT`、Manager 已 `Close` → `CLOSED`（只读查询除外）。
+
+| 方法 | 权限（客户端按角色预检 + 服务端权威） | 请求/语义 | 成功返回 | 主要错误码 |
+|---|---|---|---|---|
+| `RefreshVLAN(ctx, nid) (VLANStatus, error)` | 任意已绑定角色（含访客只读） | `VLAN_ROOM_LIST` 拉取并应用全量快照 | 最新 `VLANStatus` | `VLAN_UNSUPPORTED`、`NOT_CONNECTED`、`NETWORK_NOT_FOUND`、`TIMEOUT`/`CANCELED`、`FORBIDDEN`、`RATE_LIMITED` |
+| `CreateVLANRoom(ctx, nid, VLANRoomInput) (VLANStatus, error)` | 房主/管理员（玩家/访客 `FORBIDDEN`） | `VLAN_ROOM_CREATE`；服务端分配 `room_id` 与时间戳 | 含新房间的全量 `VLANStatus` | `FORBIDDEN`、`BAD_REQUEST`、`VLAN_INVALID_SUBNET`、`VLAN_INVALID_RANGE`、`VLAN_ROOM_NAME_CONFLICT`、`VLAN_SUBNET_CONFLICT`、`VLAN_ROOM_LIMIT` |
+| `UpdateVLANRoom(ctx, nid, rid, VLANRoomInput) (VLANStatus, error)` | 房主/管理员 | `VLAN_ROOM_UPDATE` 全量替换可编辑字段；服务端校正既有租约（不再合法者被移除，相关参与者 `Active=false`/`MyLease=nil` 并收到 `EventVLAN`） | 校正后的全量 `VLANStatus` | 同上 + `VLAN_ROOM_NOT_FOUND`、`INVALID_ARGUMENT` |
+| `DeleteVLANRoom(ctx, nid, rid) (VLANStatus, error)` | 房主/管理员 | `VLAN_ROOM_DELETE` 删除房间及其全部租约 | 空/缩减后的全量 `VLANStatus` | 同上 |
+| `JoinVLAN(ctx, nid, rid, VLANJoinOptions) (VLANStatus, error)` | 房主/管理员/玩家；访客 `FORBIDDEN` | `VLAN_JOIN`；`Mode="auto"` 从自动池取最小空闲 IPv4（须 `RequestedIP==""`）；`Mode="static"` 用 `RequestedIP`（规范 IPv4，房间静态允许范围）；同一身份跨全部网络全局只允许一个房间 | 应用后的 `VLANStatus`（`MyLease/MyRoom/Active/Synced` 最新） | `FORBIDDEN`、`VLAN_ROOM_NOT_FOUND`、`VLAN_ALREADY_JOINED`（已在其他房间，或同房间不同 mode/IP）、`VLAN_LEASE_LIMIT`、`VLAN_POOL_EXHAUSTED`、`VLAN_IP_CONFLICT`、`VLAN_IP_NOT_ALLOWED`、`BAD_REQUEST`、`INVALID_ARGUMENT` |
+| `JoinVLANAuto(ctx, nid, rid)` / `JoinVLANStatic(ctx, nid, rid, ip)` | 同上 | `JoinVLAN` 的便捷形式 | 同上 | 同上 |
+| `LeaveVLAN(ctx, nid, rid) (VLANStatus, error)` | 任意已绑定角色（含访客）；幂等 | `VLAN_LEAVE` 释放自己在 `rid` 的租约；无租约/房间已删除仍成功 no-op | 应用后的 `VLANStatus`（`MyLease=nil`、`Active=false`） | `VLAN_UNSUPPORTED`、`NOT_CONNECTED`、`INVALID_ARGUMENT`、传输错误 |
+| `RequestVLANLease(ctx, nid, rid, VLANLeaseOptions) (VLANStatus, error)` | 已加入该房间的非访客（访客 `FORBIDDEN`） | `VLAN_LEASE_REQUEST` 原地变更自己的租约（`auto` 切回自动池 / `static` 换静态 IP）；不改变房间；`assigned_at` 保持、`updated_at` 刷新 | 应用后的 `VLANStatus` | `FORBIDDEN`、`VLAN_NOT_JOINED`、`VLAN_POOL_EXHAUSTED`、`VLAN_IP_CONFLICT`、`VLAN_IP_NOT_ALLOWED`、`BAD_REQUEST` |
+| `RequestVLANLeaseAuto(ctx, nid, rid)` / `RequestVLANLeaseStatic(ctx, nid, rid, ip)` | 同上 | 便捷形式 | 同上 | 同上 |
+
+只读缓存查询（不触网；`Close` 后仍可调用）：
+
+```go
+func (m *Manager) VLANStatus(networkID string) (VLANStatus, bool) // 网络不存在/ID 非法 → false
+func (m *Manager) VLANRooms(networkID string) ([]protocol.VLANRoom, error)
+func (m *Manager) VLANRoomDetail(networkID, roomID string) (VLANRoomDetail, error) // 不存在 → VLAN_ROOM_NOT_FOUND；非法 rid → INVALID_ARGUMENT
+func (m *Manager) VLANDataStats(networkID string) (VLANDataStats, bool)
+```
+
+- 成功响应的 `data` 必须是合法 `VLANState` 且 `network_id` 匹配请求网络；否则返回 `PROTOCOL_ERROR`（不应用非法快照）。`VLANStatus` 的 `Rooms/Leases` 是最近一次应用的全量快照（无 revision；最后到达者生效）。
+- 本地校验错误码：`INVALID_ARGUMENT`（network_id/room_id 格式、mode 非 auto/static）；`BAD_REQUEST`（auto 带 `requested_ip`、static 缺/非法 `requested_ip`、房间名非法等）；`VLAN_INVALID_SUBNET`/`VLAN_INVALID_RANGE` 与服务端同码。`VLANRoomInput.Validate()` 可单独用于界面预检。
+- 访客：`RefreshVLAN`/`VLANStatus`/`VLANRoomDetail` 只读可用；`JoinVLAN*`/`RequestVLANLease*` 返回 `FORBIDDEN`；`LeaveVLAN` 幂等成功（无租约）。
+- `RequestVLANLease` 对未加入/房间不存在返回服务端 `VLAN_NOT_JOINED`；已经在目标 mode/IP 时服务端幂等成功且不刷新时间戳。
+- 成功响应由读循环钩子在交付请求协程前按到达顺序应用；即使成功响应超时后才到达（请求已 `TIMEOUT`），其快照仍按到达顺序更新缓存并广播 `EventVLAN`。
+
+### 20.5 快照到达顺序、同步与生命周期
+
+- **到达顺序**：`controlConn.readLoop` 收到成功的 VLAN 快照响应（0xA1..0xA7 / 0x21..0x27 的对应响应）时，在交付请求协程之前调用会话 `onVLANResponse` 应用快照；`EVENT_VLAN_STATE`（0x48）在事件分发中应用。两者运行在同一读循环协程，严格按控制流到达顺序整体替换，因此并发请求的响应与广播事件交叉时不会出现“旧响应覆盖新事件”。应用时完整校验 `VLANState.Validate()` 且仅当前连接 + 已附加网络 + 服务端支持 VLAN；非法/不属于本网络的快照被忽略。
+- **初始同步**：房主绑定网络（`NETWORK_CREATE/OPEN` 后）与成员每次 `MEMBER_JOIN/MEMBER_RESUME` 成功后，若 HELLO 通告支持 VLAN，在标记 `online` 之前同步发送 `VLAN_ROOM_LIST`（最多 2 次尝试；暂时性失败转后台退避重试：100ms 起翻倍封顶 2s，直到成功/不支持/连接关闭）。首次进入 `StateOnline` 时通常已完成同步；界面应以 `VLANStatus.Supported && Synced && Connected` 判断就绪、以 `Active` 判断能否收发。同步失败不影响既有 online/邀请/中继逻辑，由后台重试补齐。
+- **角色变化**：`admin↔player` 租约保留；降级为访客时服务端清除租约并广播，客户端应用后 `MyLease/MyRoom=nil`、`Active=false`、`EventVLAN` 触发桌面停用 helper；在收到事件前，`applySnapshot` 发现角色变访客会立即撤销活动代次（`Active=false`、发送 `FORBIDDEN`）。
+- **成员被踢/网络删除/身份作废**：写入终态并清空该网络 VLAN 快照、租约与活动代次（`Rooms/Leases=[]`、`MyLease=nil`、`Active=false`），广播 `EventVLAN`；`SendVLANPacket` 返回 `NOT_CONNECTED`（或 `CLOSED`）。
+- **房间更新/删除**：成功响应/事件应用后，自身租约消失 → `MyLease/MyRoom=nil`、`Active=false`、活动租约与重组缓冲清空，广播 `EventVLAN`；后续 `SendVLANPacket` 返回 `VLAN_NOT_JOINED`（访客 `FORBIDDEN`）。重新 `JoinVLAN*` 后恢复。
+- **成员/房主断线（非终态）**：本地立即 `Synced=false/Active=false` 并广播 `EventVLAN`；`MyLease/MyRoom` 保留最近已知值仅用于展示与重连对账（**不得据此发送/接收**）。服务端保留租约（离线不转发）。连接关闭时旧连接的活动租约代次、重组缓冲与发送 `msg_id` 计数器全部丢弃。
+- **重连（`MEMBER_RESUME` / `NETWORK_OPEN`）**：新连接重新协商能力（HELLO，必要时 `CAPABILITY_QUERY`），重新 `VLAN_ROOM_LIST` 取回快照；若原租约仍存在 → `Active=true` 且分配新活动代次（即使 IP/mode 不变），数据面恢复；若租约已被清理/不再合法 → `MyLease=nil`、`Active=false` 并广播 `EventVLAN`（桌面停用 helper）。旧连接/旧代次已入队的接收包在交付前被跳过，不会混入新会话。
+- **服务端重启**：客户端自动重连并按上述流程恢复；租约/房间/时间戳由服务端持久化恢复（客户端不落盘 VLAN 状态）。
+
+### 20.6 覆盖层 IPv4 数据通道
+
+```go
+func (m *Manager) SetVLANPacketHandler(h func(VLANPacket)) error // 传 nil 清除；Close 后返回 CLOSED
+func (m *Manager) SendVLANPacket(networkID string, ipPacket []byte) error
+```
+
+- **发送**（`SendVLANPacket`）：把完整 IPv4 包经现有已认证 QUIC 连接的 DATAGRAM（kind=2）发送到当前租约房间，不新开流/连接/端口。前置校验：网络存在/已连接（否则 `NETWORK_NOT_FOUND`/`NOT_CONNECTED`）、服务端支持 VLAN（`VLAN_UNSUPPORTED`）、当前连接已同步且有租约（`VLAN_NOT_JOINED`）且角色非访客（`FORBIDDEN`）、长度 ≤ `min(1500, 服务端通告 max_packet_size)`、`protocol.ParseIPv4Packet` 合法、IPv4 源地址 == 当前租约 IP（否则 `INVALID_ARGUMENT`，计入 `SendRejected`）；`Close` 后 `CLOSED`。分片用 `protocol.FragmentVLAN`，数据报大小上限 = `min(1200, 服务端通告 max_datagram_size, limits.max_datagram_size)`（并受 `VLANCapability.Validate` 约束），分片数 ≤ `min(4, 服务端通告 max_fragments)`；每个完整 IPv4 包分配递增 `msg_id`（随机非零起点，重连/租约变化重置），全部分片共用；逐片 `SendDatagram` 非阻塞，失败/连接关闭按 DATAGRAM 不可靠语义丢弃（计入 `SendDropped`，不重传、不阻塞控制流），返回 `nil` 表示已按序交给 QUIC。**无租约/未加入/旧服务端/未同步时拒绝且不排队旧包**。
+- **接收**：`relayConn.handleDatagram` 以 `protocol.PeekDatagramKind` 分用——kind=1 走既有 UDP 中继逻辑（完全不变），kind=2 走 `handleVLANDatagram`，其他丢弃。校验链（全部静默丢弃并计入 `ReceiveDropped`，不关闭连接、不阻塞接收循环）：数据报长度 ≤ 活动租约协商的 `max_datagram_size` 且 ≤1200；`DecodeVLANDatagram` 全规则；外层 `network_id/room_id` 必须等于当前活动租约、`src_ip` 必须是房间子网内可用主机地址且不是本机租约 IP（网络地址/广播地址/子网外/自己拒绝）；按 `(network,room,src_ip,msg_id)` 的 `protocol.VLANReassembler`（每连接独立、默认 64 未完成/5s 超时/最旧淘汰；租约变化或断开时整体重置）；完整包 `ParseIPv4Packet` 且内层源 == 外层 `src_ip`；目的只允许本机租约 IP、房间子网广播、受限广播 `255.255.255.255`、`224.0.0.0/4` 组播（其他单播/网络地址/子网外/保留地址丢弃）。通过后以活动代次标记入队。
+- **回调解耦/顺序/背压/关闭安全**：`relayConn.receiveDatagrams` 只做非阻塞入队到有界 FIFO（`Options.VLANReceiveQueue`，默认 256 个完整包）；单独 dispatcher goroutine 串行调用 `SetVLANPacketHandler` 注册的回调（同一时刻仅一个回调、FIFO 交付顺序与重组完成顺序一致；回调内不得同步调用 `Manager.Close`）。队列满时丢弃**新**包（Drop-New，已入队顺序不变）并计入 `QueueDropped`；未注册回调同样丢弃并计 `QueueDropped`。旧连接/旧租约代次已入队的包在交付前再次核验活动代次，失效则跳过（不调用回调）。`Close` 关闭停止信号：不再调用回调（正在执行的回调无法中断），且不等待回调返回（避免用户回调阻塞导致 Close 卡死）。
+- **统计**（`VLANDataStats`，只在运行时内存累加，Close 后仍可读）：`PacketsSent`（进入分片发送流程的完整包）、`DatagramsSent`（`SendDatagram` 成功片数）、`SendDropped`（发送失败/连接关闭丢弃的片数）、`SendRejected`（被拒绝的发送调用次数）、`PacketsReceived`（通过全部校验并成功入队的完整包）、`ReceiveDropped`（无效数据报/重组失败/来源或目的过滤/旧代次丢弃的计数）、`QueueDropped`（队列满/无回调丢弃的完整包）。
+- **不改既有数据面**：UDP 中继 `DatagramKindUDP=1`、TCP 流中继、加密/认证、控制请求限流与 `Limits` 语义保持原样；VLAN DATAGRAM 仅在活动 VLAN 租约存在时才会被接收/发送。
+
+### 20.7 错误码与中文说明（`ErrorText` 已映射）
+
+| 代码 | 客户端/协议含义 |
+|---|---|
+| `VLAN_UNSUPPORTED` | 服务端不支持/未启用 VLAN（旧服务端 `UNSUPPORTED_MESSAGE` 亦映射为此码；非致命 `*Error`，可提示升级服务端）。`ErrCodeVLANUnsupported` 常量同值。 |
+| `VLAN_ROOM_NOT_FOUND` | 房间不存在（UPDATE/DELETE/JOIN/LEASE_REQUEST/详情；LEAVE 不返回） |
+| `VLAN_ROOM_LIMIT` | 达到通告的 `max_rooms_per_network` |
+| `VLAN_ROOM_NAME_CONFLICT` | 同网络已有同名房间 |
+| `VLAN_SUBNET_CONFLICT` | 子网与同网络其他房间重叠 |
+| `VLAN_INVALID_SUBNET` | 子网非规范 IPv4 CIDR/RFC1918 私网/前缀不在 `/16../29` |
+| `VLAN_INVALID_RANGE` | 自动池/静态范围非法（越界、倒置、含网络/广播地址、静态与自动池重叠、只填一端） |
+| `VLAN_NOT_JOINED` | 当前未加入该房间/无有效租约（LEASE_REQUEST、无租约发送） |
+| `VLAN_ALREADY_JOINED` | 已在其他房间持有租约（全局单房间）或同房间不同 mode/IP 重复 JOIN |
+| `VLAN_POOL_EXHAUSTED` | 自动池无空闲地址 |
+| `VLAN_LEASE_LIMIT` | 达到通告的 `max_leases_per_room` |
+| `VLAN_IP_CONFLICT` | 请求的静态 IP 已被房间内其他参与者占用 |
+| `VLAN_IP_NOT_ALLOWED` | 静态 IP 不在房间允许的静态范围内 |
+| `FORBIDDEN` / `BAD_REQUEST` / `INVALID_ARGUMENT` / `NOT_CONNECTED` / `NETWORK_NOT_FOUND` / `CLOSED` / `TIMEOUT` / `CANCELED` / `PROTOCOL_ERROR` | 复用既有代码：权限（访客/玩家越权）、字段语义/格式、参数格式、未连接/未同步、网络不存在、已关闭、ctx、非法快照/能力结构 |
+
+`client.Error` 的 `Code` 为上述稳定代码、`Message` 为中文说明（不含载荷/密钥）；`IsTerminal(err)` 对协议业务错误按既有 `mapAPIError` 语义（`RATE_LIMITED`/`INTERNAL`/`SERVER_BUSY` 可重试，其余业务错误为 true），`VLAN_UNSUPPORTED` 为非终态。
+
+### 20.8 使用示例
+
+```go
+// 1) 订阅事件：EventVLAN/VLAN 携带全量 VLANStatus；桌面据此驱动 helper enable/disable/update_lease。
+events := m.Subscribe()
+defer m.Unsubscribe(events)
+go func() {
+    for ev := range events {
+        if ev.Type == client.EventVLAN && ev.VLAN != nil {
+            // ev.VLAN.Active && ev.VLAN.MyLease != nil → helper enable/update_lease(ev.VLAN.MyLease.IP, ...)
+            // !ev.VLAN.Active || ev.VLAN.MyLease == nil → helper disable（断线/降级/被踢/房间删除/校正）
+        }
+    }
+}()
+
+// 2) 注册接收回调（先于启用 helper；回调内只把完整 IPv4 包交给 IPC，不要阻塞）。
+if err := m.SetVLANPacketHandler(func(p client.VLANPacket) {
+    // p.Packet 为完整 IPv4 包（已校验/重组）；p.NetworkID/p.RoomID/p.SrcIP/p.DstIP 供诊断
+}); err != nil { /* CLOSED */ }
+
+// 3) 房主/管理员：查询能力、房间 CRUD、加入房间（自动/静态租约）。
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+caps, err := m.QueryCapabilities(ctx, nid) // 旧服务端：caps.VLANSupported=false, caps.Source="hello", err==nil
+if err != nil { /* INVALID_ARGUMENT/NETWORK_NOT_FOUND/NOT_CONNECTED/PROTOCOL_ERROR/... */ }
+if caps.VLANSupported {
+    vs, err := m.CreateVLANRoom(ctx, nid, client.VLANRoomInput{
+        Name: "主房间", Subnet: "10.42.0.0/24",
+        PoolStart: "10.42.0.10", PoolEnd: "10.42.0.20",
+        StaticStart: "10.42.0.100", StaticEnd: "10.42.0.110",
+    })
+    roomID := vs.Rooms[0].RoomID.String()
+    vs, err = m.JoinVLANAuto(ctx, nid, roomID) // MyLease = 10.42.0.10 auto, Active=true
+    vs, err = m.RequestVLANLeaseStatic(ctx, nid, roomID, "10.42.0.100") // 同房间变更静态 IP
+    err = m.SendVLANPacket(nid, ipPacket) // 完整 IPv4 包：src 必须 == vs.MyLease.IP
+    vs, err = m.LeaveVLAN(ctx, nid, roomID) // 幂等
+}
+
+// 4) 错误分支（按 Code，不解析 Message）：
+switch client.ErrorCode(err) {
+case client.ErrCodeVLANUnsupported: // 旧服务端/未启用：提示升级服务端；连接仍可用
+case "VLAN_ALREADY_JOINED":         // 已在其他房间：先 LeaveVLAN 再 Join
+case "VLAN_IP_CONFLICT", "VLAN_IP_NOT_ALLOWED", "VLAN_POOL_EXHAUSTED", "VLAN_LEASE_LIMIT": // 调整静态 IP/mode 或选择其他房间
+case "VLAN_ROOM_NOT_FOUND":         // 刷新 VLANStatus/Rooms 后重试
+case client.ErrCodeTimeout, client.ErrCodeCanceled: // ctx 到期/取消
+}
+```
+
+CLI（与客户端核心同一 API；`--json` 输出机器可读结果）：
+
+```text
+gamelink-client vlan capabilities --network ID     # CAPABILITY_QUERY；旧服务端 vlan_supported=false（退出码 0）
+gamelink-client vlan status --network ID           # 能力/限额/同步/Active/房间/租约/自身租约/数据面计数
+gamelink-client vlan refresh --network ID          # VLAN_ROOM_LIST 刷新
+gamelink-client vlan rooms --network ID            # 房间列表（--json 输出数组）
+gamelink-client vlan room --network ID --room ID   # 房间详情 + 租约（含 ← 本机）
+gamelink-client vlan create --network ID --name N --subnet CIDR --pool-start IP --pool-end IP [--static-start IP --static-end IP]
+gamelink-client vlan update --network ID --room ID --name N --subnet CIDR --pool-start IP --pool-end IP [--static-start IP --static-end IP]
+gamelink-client vlan delete --network ID --room ID
+gamelink-client vlan join --network ID --room ID [--mode auto|static] [--ip IP]
+gamelink-client vlan leave --network ID --room ID
+gamelink-client vlan lease --network ID --room ID --mode auto|static [--ip IP]
+gamelink-client vlan stats --network ID
+gamelink-client vlan listen --network ID [--seconds N]   # 打印收到的完整 IPv4 包（JSON 行或十六进制），到时退出
+```
+
+### 20.9 测试与验证证据（客户端范围）
+
+- **单元测试（不触网）**：
+  - `client/vlan_unit_test.go`：版本/13 个 VLAN 错误码中文映射、能力解析（旧服务端/去重/缺结构/非法限额/拷贝隔离）、VLAN 快照响应类型映射、`vlanError` 映射（`UNSUPPORTED_MESSAGE`→`VLAN_UNSUPPORTED`、业务码保留、取消/超时）、房间输入/租约选项校验、运行态状态机（能力获知/丢失、快照校验与拒绝、`MyLease/MyRoom` 推导、活动代次按连接 epoch/租约身份分配、角色降访客撤销、能力变更采用较小 `max_datagram_size`）、`SendVLANPacket` 无连接预检与活动租约校验、接收路径（单/多/乱序/重复/3 分片重组、来源/目的/头部分片过滤、租约变化清空重组缓冲、`msg_id` 随机起点）、队列背压（Drop-New 但不乱序/重复、回调阻塞时接收非阻塞、旧代次入队包跳过、空回调计 `QueueDropped`）。
+  - `client/vlan_test_helpers_test.go`：纯测试辅助（IPv4 构造/收集器）。
+  - `client/vlan_oldserver_test.go`：最小化旧服务端仿制品（无 capabilities/vlan、对 `CAPABILITY_QUERY` 返回 `UNSUPPORTED_MESSAGE`）验证 HELLO 上报 2.0.5+`["vlan"]`、明确不支持状态、查询回退（非错误、连接存活）、所有 VLAN 操作返回非终态 `VLAN_UNSUPPORTED`、旧服务端收到 0 个 `VLAN_*` 请求。
+- **真实服务端集成测试**（`server.New` 进程内真实 gamelink/2 QUIC；合成证书/设备指纹；additional override `server.Options.VLANCapability` 验证通告限额/分片协商）：
+  - `client/vlan_integration_test.go`：能力查询/权限/错误映射；房间 CRUD 角色矩阵（房主/管理员可，玩家/访客 `FORBIDDEN`）、参数校验码、名称/子网冲突、房间上限、全量更新、详情、删除与全端收敛；加入/离开/全局单房间（同网络与跨网络房主）、访客拒绝、自动池最小空闲、幂等时间戳、静态冲突/不允许/池耗尽、租约变更（`auto`↔`static`）、`assigned_at` 保持/`updated_at` 刷新；能力覆盖（`max_rooms_per_network=1`/`max_leases_per_room=2`/`max_datagram_size=576`）下上限与 3 分片重分片收发。
+  - `client/vlan_data_integration_test.go`：真实服务端多客户端数据面——单播（含 1320/1500 字节分片重组、双向）、子网定向广播、受限广播、组播（224.0.0.251/239.255.255.250/224.0.0.1）仅同房间其他成员（不回发送者、不达访客）；无效目的（子网外/公网/网络地址/无租约主机/保留地址）丢弃；客户端源地址/校验和/截断/IPv6/空/超长拒绝与计数；房间隔离（R1↔R2 广播/组播/单播/跨房间目的均不泄露、无出口网关）、旧 IP 释放后不投递、仅房主在房间时广播不外泄。
+  - `client/vlan_lifecycle_integration_test.go`：`state_file` 含 `vlan` 字段、服务端重启后各端自动重连恢复同一租约/房间/数据面；成员 `StopNetwork` 离线期间本地 `Active=false` 保留最近租约展示、服务端保留租约但不转发、`ConnectNetwork` 恢复同一租约与数据；客户端重开恢复；角色 `admin↔player` 保留租约、降级访客/踢出租约清理与 `EventVLAN`、重新晋升后需重新加入；房主 `NETWORK_DELETE` 后成员终态 `NETWORK_DELETED`、本地 VLAN 快照/租约/权限清空并广播 `EventVLAN`、后续 VLAN 操作 `NOT_CONNECTED`；房间更新移除不再合法租约（保留合法租约）并触发 `EventVLAN`、删除房间清空全部租约与拒绝发送；房主与管理员并发创建 4 个房间后四个客户端快照收敛一致；回调阻塞时 `Close` 及时返回且关闭后不再回调、`Close` 后只读 API 可用/写入返回 `CLOSED`；并发发送 12 包无丢失/重复、并发读取+并发 `Close` 无死锁。
+- **验收命令（本机执行记录见任务报告）**：`pwsh -NoProfile -File scripts/go.ps1 test ./client/... ./cmd/gamelink-client/... -count=1`、`gofmt -l client cmd/gamelink-client`、`vet ./client/... ./cmd/gamelink-client/...`。
+- **未实跑边界**：客户端核心只覆盖协议层/内存状态与 QUIC DATAGRAM 编解码收发；**未运行**真实 Wintun 驱动、`GameLinkVlanHelper` 命名管道 IPC/UAC/防火墙/休眠唤醒、真实双机 LAN 的 mDNS/SSDP 发现、官方扩展在线下载/签名安装（属 ext-dev/gui-dev 与 QA）。本机 Windows 已用工作区 `.tools/mingw` 的 gcc 执行 `CGO_ENABLED=1 go test -race ./client/ ./cmd/gamelink-client/ -count=1`（两包均 `ok`，0 DATA RACE），以及 VLAN 用例 `-race` 定向与 `-count=5` 重复；Linux 外部 `-race`/完整 `tests/` QA 门禁仍由 QA/复测执行。旧服务端兼容以最小化旧服务端仿制品验证，未运行真实 v0.2.4 二进制（协议形状一致）。

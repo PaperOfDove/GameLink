@@ -226,3 +226,81 @@ ValidLockLevel(level)                                // "admin"|"host"
 - **单次操作使用同一 `now`**：`INVITE_CREATE` 的 `created_at` 与 `expires_at = created_at + ttl_seconds` 必须用同一个服务端秒值（否则 `ServerState.Validate` 会报 expires 不一致）；建议每请求/每个状态变更事件捕获一次 `now`，统一写入 `updated_at`/`last_seen_at`/`invalidated_at`/`locked_at`。`ttl_seconds==0` 时 `expires_at` 必须为 0。
 - **没有 `NETWORK_CLOSE` 请求**：房主“关闭客户端/退出”只是断开 QUIC 连接（服务端置 `host.online=false`，网络持久保留）；只有显式 `NETWORK_DELETE` 才删除网络。成员断开/恢复同理不删除成员记录（踢出除外）。
 - **门禁**：t1 验收命令 `pwsh -NoProfile -File scripts/go.ps1 test ./pkg/... -count=1`、`gofmt -l pkg` 为空、`vet ./pkg/...` 通过。共享契约如需变更（尤其字段名/默认值/错误码/权限辅助），由 architect（当前任务 owner）更新 `pkg/`、测试、`docs/protocol.md` 与本文件，并通知 captain 与各 owner；不要各自私改。
+
+---
+
+## 12. v0.2.5 增补：可选扩展 / VLAN（协议仍为 gamelink/2，不升版本）
+
+> 规范正文：[protocol.md](protocol.md) §15、[virtual-lan.md](virtual-lan.md)、[extensions.md](extensions.md)。本节只是实现速查；旧 v0.2.4 冻结基线（§1–§11）全部不变。VLAN 为**可选能力**：旧服务端不支持时客户端可识别；新服务端不改变旧客户端行为。本增补由 `vlan-protocol-contract`（t1）落地共享包与文档；服务端/客户端/helper/桌面实现与真实环境验证由后续任务完成。
+
+### 12.1 共享包新增/改动清单
+
+| 文件 | 内容 |
+|---|---|
+| `pkg/protocol/vlan.go` | `CapabilityVLAN="vlan"`、`VLANCapabilityVersion=1`、模式/默认与硬上限常量；`VLANRoomID`；`VLANCapability`/`DefaultVLANCapability`/`Validate`；`DefaultCapabilities`/`HasCapability`；角色辅助 `CanManageVLANRooms`/`CanJoinVLAN`/`CanLeaveVLAN`；`VLANRoomConfig`/`VLANRoomPlan`/`ParseVLANRoomPlan`/`ValidateVLANRoomConfig`/`ParseVLANIPv4`；`VLANRoom`/`VLANLease`/`VLANState` 及 `Validate`；`ValidateVLANLease`/`MatchesRoom`/`SortVLANRooms`/`SortVLANLeases`；`ErrInvalidVLANRoom`/`ErrVLANInvalidSubnet`/`ErrVLANInvalidRange`/`ErrInvalidVLANLease`/`ErrInvalidVLANState`。 |
+| `pkg/protocol/vlan_messages.go` | `CapabilityQueryRequest`、`CapabilityData`、`VLANRoomListRequest`、`VLANRoomCreateRequest`、`VLANRoomUpdateRequest`、`VLANRoomDeleteRequest`、`VLANJoinRequest`、`VLANLeaveRequest`、`VLANLeaseRequest`、`VLANStateEvent`（=`VLANState` 别名）；`Config()` 辅助。 |
+| `pkg/protocol/messages.go` | `HelloRequest.Capabilities`（可选）；`ServerHelloData.Capabilities`、`ServerHelloData.VLAN *VLANCapability`（可选，旧服务端省略）。既有字段/JSON 形状不变。 |
+| `pkg/protocol/types.go` | 新请求 `TypeCapabilityQuery=0x20`、`TypeVLANRoomList=0x21`、`TypeVLANRoomCreate=0x22`、`TypeVLANRoomUpdate=0x23`、`TypeVLANRoomDelete=0x24`、`TypeVLANJoin=0x25`、`TypeVLANLeave=0x26`、`TypeVLANLeaseRequest=0x27`；新事件 `TypeEventVLANState=0x48`；`String()` 名称（响应自动 `RESPONSE_*`）。 |
+| `pkg/protocol/errors.go` | 新 `CodeVLAN*`：`VLAN_UNSUPPORTED`、`VLAN_ROOM_NOT_FOUND`、`VLAN_ROOM_LIMIT`、`VLAN_ROOM_NAME_CONFLICT`、`VLAN_SUBNET_CONFLICT`、`VLAN_INVALID_SUBNET`、`VLAN_INVALID_RANGE`、`VLAN_NOT_JOINED`、`VLAN_ALREADY_JOINED`、`VLAN_POOL_EXHAUSTED`、`VLAN_LEASE_LIMIT`、`VLAN_IP_CONFLICT`、`VLAN_IP_NOT_ALLOWED`。既有错误码不变。 |
+| `pkg/protocol/datagram.go` | `DatagramKindVLAN=2`、`PeekDatagramKind(pkt)`；UDP 数据报布局/`DatagramHeader`/`DecodeDatagram`/`FragmentUDP`/`Reassembler` 语义不变（仍只接受 kind=1）。 |
+| `pkg/protocol/vlan_datagram.go` | `VLANDatagramVersion=2`、`VLANDatagramKind=2`、`VLANHeaderSize=40`、`MaxVLANDatagramSize=1200`、`MaxVLANChunkSize=1160`、`DefaultVLANReassemblyMaxInFlight=64`、`DefaultVLANReassemblyTimeout=5s`；`VLANHeader`/`EncodeVLANDatagram`/`DecodeVLANDatagram`/`FragmentVLAN`；`VLANReassemblerOptions`/`VLANReassembler`（`Add`/`InFlight`）；`ErrInvalidVLANDatagram`。 |
+| `pkg/protocol/vlan_ipv4.go` | `IPv4PacketInfo`/`ParseIPv4Packet`/`IPv4HeaderChecksum`/`ErrInvalidIPv4Packet`；`VLANDestinationKind`（invalid/unicast/subnet_broadcast/limited_broadcast/multicast）；`VLANRoomPlan.ClassifyDestination`/`ClassifyPacket`。 |
+| `pkg/protocol/vlan_ipc.go` | IPC 常量（`VLANIPCPipeName`、`VLANServiceName`、`VLANAdapterName`、`VLANHelperExecutable`、版本/上限/超时、`IPCOp*`/`IPCState*`/`IPCEventKind*`/`IPCLogLevel*`/`IPCCode*`）；`IPCFrameType`（Hello=0x01/HelloAck=0x02/Request=0x10/Response=0x11/Event=0x20/Data=0x30）、`IPCFrame`；`EncodeIPCFrame`/`DecodeIPCFrame`/`ReadIPCFrame`/`WriteIPCFrame`；`IPCHello`/`IPCHelloAck`/`IPCLeaseConfig`/`IPCOptions`/`IPCRequest`/`IPCError`/`IPCResponse`（`DecodeStatus`）/`IPCPacketStats`/`IPCStatus`/`IPCEvent` 及 `Validate`；`ParseIPCHello`/`ParseIPCHelloAck`/`ParseIPCRequest`/`ParseIPCResponse`/`ParseIPCEvent`/`ValidIPCOp`/`IPCMarshal`/`IPCDecodeJSON`；`ErrInvalidIPCFrame`/`ErrInvalidIPCRequest`/`ErrInvalidIPCConfig`/`ErrInvalidIPCMessage`。 |
+| `pkg/config/state.go` | `PersistedNetwork.VLAN *PersistedVLAN`（`json:"vlan,omitempty"`）；`PersistedVLAN{Rooms []protocol.VLANRoom, Leases []protocol.VLANLease}`；clone/canonicalize（排序、空省略）/validate（房间/租约/角色/全局单房间）。`ServerState`/旧状态/既有字段语义不变。 |
+| `pkg/extmanifest/`（**新增包**） | `extmanifest.go`、`canonical.go`、`package.go`、`official_key.go` + 测试：官方清单规范化/Ed25519 验签/semver/包 SHA-256/zip 结构/`extension.json` 元数据校验与常量。官方公钥常量 `OfficialPublicKeyHex` 目前为空串（由 `extension-release-pipeline` 填入生产公钥）；空时 `VerifyOfficial` 返回 `ErrNoOfficialKey`。 |
+| `docs/virtual-lan.md`、`docs/extensions.md`（**新增**） | VLAN 协议/数据面/IPC/服务与持久化技术契约；官方扩展框架/清单/包/安装/发布契约。 |
+| `docs/protocol.md`、`docs/protocol-v2-notes.md` | 增补 §15 / 本节；既有冻结基线章节保持原语义。 |
+
+### 12.2 消息速查（新增）
+
+| 请求（值 → 响应） | 调用者 | 请求字段（除 `id`） | 成功 `data` | 主要错误码 |
+|---|---|---|---|---|
+| `CAPABILITY_QUERY` 0x20→0xA0 | 已认证（不要求绑定） | — | `CapabilityData{capabilities:["vlan"],vlan:VLANCapability}` | 旧服务端 `UNSUPPORTED_MESSAGE`；可选 `VLAN_UNSUPPORTED` |
+| `VLAN_ROOM_LIST` 0x21→0xA1 | 任意已绑定（含访客只读） | `network_id` | `VLANState` | 绑定错误、`BAD_REQUEST` |
+| `VLAN_ROOM_CREATE` 0x22→0xA2 | 房主/管理员 | `network_id,name,subnet,pool_start,pool_end,static_start?,static_end?` | `VLANState` | `FORBIDDEN`、`VLAN_ROOM_LIMIT`、`VLAN_ROOM_NAME_CONFLICT`、`VLAN_SUBNET_CONFLICT`、`VLAN_INVALID_SUBNET`、`VLAN_INVALID_RANGE` |
+| `VLAN_ROOM_UPDATE` 0x23→0xA3 | 房主/管理员 | 同上 + `room_id`（全量替换） | `VLANState`（校正后） | 同上 + `VLAN_ROOM_NOT_FOUND` |
+| `VLAN_ROOM_DELETE` 0x24→0xA4 | 房主/管理员 | `network_id,room_id` | `VLANState` | `FORBIDDEN`、`VLAN_ROOM_NOT_FOUND` |
+| `VLAN_JOIN` 0x25→0xA5 | 房主/管理员/玩家 | `network_id,room_id,mode("auto"｜"static"),requested_ip?` | `VLANState`（含租约） | `FORBIDDEN`（访客）、`VLAN_ROOM_NOT_FOUND`、`VLAN_ALREADY_JOINED`、`VLAN_LEASE_LIMIT`、`VLAN_POOL_EXHAUSTED`、`VLAN_IP_CONFLICT`、`VLAN_IP_NOT_ALLOWED`、`BAD_REQUEST` |
+| `VLAN_LEAVE` 0x26→0xA6 | 任意已绑定角色（含访客） | `network_id,room_id` | `VLANState` | 幂等成功（无租约 no-op；房间不存在也成功） |
+| `VLAN_LEASE_REQUEST` 0x27→0xA7 | 当前在该房间有租约的非访客 | `network_id,room_id,mode,requested_ip?` | `VLANState` | `FORBIDDEN`、`VLAN_NOT_JOINED`、`VLAN_POOL_EXHAUSTED`、`VLAN_IP_CONFLICT`、`VLAN_IP_NOT_ALLOWED`、`BAD_REQUEST` |
+| 事件 `EVENT_VLAN_STATE` 0x48 | S→C 仅通告 `"vlan"` 的已绑定在线会话 | 载荷=`VLANState{network_id,rooms[],leases[]}` | 全量快照，无 revision | — |
+
+关键语义（详见 [virtual-lan.md](virtual-lan.md) §5/§7）：同一参与者 `(owner_type, owner_id)` 跨全部网络全局只能加入一个房间；已在其他房间 JOIN → `VLAN_ALREADY_JOINED`（先 LEAVE）；同房间相同租约重复 JOIN 幂等成功、不同 mode/IP → `VLAN_ALREADY_JOINED`（改用 `VLAN_LEASE_REQUEST`）；`auto` 选自动池最低空闲地址（含离线保留占用）；`static` 须在静态允许范围（配置了静态范围=该闭区间；未配置=可用主机范围减自动池）；租约无 TTL、断线保留/重连恢复/重启恢复；释放仅：LEAVE、房间删除、房间更新校正、降级访客、踢出、网络删除/状态清理。访客不可加入/持有租约；房主/管理员可管理且可加入；玩家仅可加入/离开/变更自己租约。
+
+### 12.3 默认值/硬上限与数据面速查
+
+| 项 | 默认 | 硬上限/范围 |
+|---|---|---|
+| `max_rooms_per_network` | 4 | 4（`HardMaxVLANRoomsPerNetwork`） |
+| `max_leases_per_room` | 64 | 64（`HardMaxVLANLeasesPerRoom`） |
+| `mtu` | 1400 | 576..1400 |
+| `max_packet_size`（单个 IPv4 包） | 1500 | 576..1500 |
+| `max_datagram_size`（VLAN QUIC DATAGRAM 含 40 字节头） | 1200 | 576..1200（且 = `min(1200, limits.max_datagram_size)`） |
+| `max_fragments` | 4 | 1..4；`(max_datagram_size-40)*max_fragments ≥ max_packet_size` |
+| 每连接包/字节速率 | 1000/s、4 MiB/s | 10000/s、16 MiB/s |
+| 每房间包/字节速率 | 5000/s、32 MiB/s | 50000/s、64 MiB/s |
+| 房间子网 | RFC1918 私网、规范 CIDR、`/16../29`、同网络不重叠 | `VLANMinPrefixLen=16`、`VLANMaxPrefixLen=29` |
+| 自动/静态范围 | 可用主机范围内闭区间，不含网络/广播地址，静态与自动池不重叠 | — |
+| 未完成重组 | 64/重组器、5 秒超时、最旧淘汰 | `DefaultVLANReassemblyMaxInFlight`/`Timeout` |
+| 全量 `VLANState` 最坏 JSON | 4 房间×64 租约 ≈ 62 KiB | < 65536（`max_control_payload` 最小值） |
+
+数据面（[virtual-lan.md](virtual-lan.md) §9–§10）：同一 QUIC 连接 DATAGRAM 按 `pkt[1]` 分用（1=既有 UDP 中继，2=VLAN）；VLAN 头 40 字节 `version=0x02 kind=0x02 flags reserved msg_id frag_index frag_count src_ip[4] room_id[8] network_id[16] chunk`；包按 `max_datagram_size` 切片（1..4 片），**服务端用 `VLANReassembler` 重组为完整 IPv4 包、校验后为每个目标重新分片**；客户端接收同样重组。IPv4 校验 `ParseIPv4Packet`（version 4、IHL、总长=包长、首部校验和、≤1500）；源 IP 必须等于发送者租约与外层 `src_ip`；目的：同房间子网内单播按目的租约定向转发给在线持有者；子网广播/受限广播 `255.255.255.255`/组播 `224.0.0.0/4`（含 `224.0.0.251`、`239.255.255.250`）仅同房间其他在线持租约成员扇出（不回发送者）；子网外/无效/伪造/非成员/未加入/超限静默丢弃。无 IPv6、无出口网关/默认路由、无 DHCP/ARP/L2、不注入服务端主机栈；TTL/首部/负载原样透传。所有超限静默丢弃不关连接；控制请求仍用既有 `RATE_LIMITED`。
+
+### 12.4 持久化速查（`state_file` v2 可选 `vlan`）
+
+- `PersistedNetwork.VLAN *PersistedVLAN{Rooms []protocol.VLANRoom, Leases []protocol.VLANLease}`（`json:"vlan,omitempty"`）。旧状态无 `vlan`/`null` → nil；无房间且无租约 → 保存省略该字段（与 v0.2.4 状态形状相同）。旧 v1 仍拒绝。
+- 规范化：`rooms` 按 `(created_at ASC, room_id ASC)`；`leases` 按 `(room_id ASC, IPv4 数值 ASC)`；空写 `[]`；克隆不修改调用方；原子写/0600/属主保留沿用。
+- `ServerState.Validate` 追加不变量：房间/租约合法；网络归属一致；`room_id`/名称唯一；同网络子网不重叠；租约属于本网络房间、IP 符合房间规划与模式；同房间 IP/参与者唯一；成员持有者存在且角色为管理员/玩家（访客租约 → 拒绝加载）；`owner_type=host` 时 owner_id 全零；**跨全部网络全局单房间**（房主零 owner 与成员 ID 同键；违反 → `ErrInvalidState`，服务端拒绝启动并保留原文件）。
+- 服务端 `buildStateLocked`/`restoreNetwork` 需读写 `vlan`（server-dev）；在线/重组/令牌桶/包计数不持久化。降级警告：v0.2.4 读含 `vlan` 状态会忽略并在下次保存丢弃之，不支持降级保留；回退前备份。
+
+### 12.5 VLAN 数据面帧/IPC/清单速查
+
+- **VLAN DATAGRAM**：`EncodeVLANDatagram(h, chunk)` / `DecodeVLANDatagram(pkt)` / `FragmentVLAN(h, ipPacket, maxDatagramSize)`（`h.SrcIP` 必须=内层 IPv4 源；`maxDatagramSize` 41..1200，通常 `min(1200, 通告 max_datagram_size)`）；`VLANReassembler.Add(pkt, now) (packet, complete, err)` 键 `(network_id, room_id, src_ip, msg_id)`。UDP 旧解码器拒绝 kind=2；VLAN 解码器拒绝 kind=1。
+- **IPC**：管道 `\\.\pipe\GameLinkVlanHelper`；帧头 `[version=1,type,reserved=0,length BE32]`；`Hello(0x01)/HelloAck(0x02)/Request(0x10)/Response(0x11)/Event(0x20)/Data(0x30)`；握手 5 秒内 HELLO→HELLO_ACK（`disabled`）；`IPCRequest{id,op,config?,options?}`，`op` ∈ `enable`/`disable`/`update_lease`/`configure`/`status`/`ping`；`IPCResponse{id,ok,data=IPCStatus?,error?}`；`IPCStatus{state,enabled,adapter_name,network_id,room_id,ip,prefix_len,subnet,mtu,discovery_firewall,firewall_rules,packet_stats,last_error?,updated_at?}`；`IPCEvent{kind:state|log|error,...}`。`IPCLeaseConfig{network_id,room_id,ip,prefix_len,subnet,mtu}` 规范校验；DATA 帧载荷=完整 IPv4 包（20..1500，`ParseIPv4Packet`）。helper→桌面源 IP=租约 IP；桌面→helper 目的须为本机租约 IP/子网广播/255.255.255.255/224.0.0.0/4 且源在房间子网内≠本机；禁用/未握手 DATA 静默丢弃；管道断开/崩溃自动停用清理，重连重新握手+`enable`；休眠唤醒恢复并上报 `state` 事件。CLI：`install --user-sid <SID>`、`uninstall`、`service`；服务 `GameLinkVlanHelper`；适配器 `GameLink VLAN`。
+- **扩展清单/包**（`pkg/extmanifest`）：官方清单 `https://raw.githubusercontent.com/PaperOfDove/GameLink/main/extensions/manifest.json`；信封 `{schema:1,algorithm:"ed25519",payload:"<规范 JSON 字符串>",signature:"<128 位小写 hex>"}`；签名输入 `gamelink/ext-manifest/v1\n || payload`；`VerifyOfficial` 用 `OfficialPublicKeyHex`（当前由 t2 填入；空 → `ErrNoOfficialKey`）。Payload `Manifest{schema:1,generated_at,extensions[]}`，`Extension` 字段 `id,name,description,version,release_tag,asset_name,download_url,size,sha256,min_client_version,min_server_version,platforms`；`download_url` 必须=`DownloadURLFor(release_tag,asset_name)`，仅 GitHub `PaperOfDove/GameLink` Releases。v1：`virtual-lan` `1.0.0`、tag `ext-vlan-v1.0.0`、资产 `gamelink-ext-virtual-lan-1.0.0.zip`、最低客户端/服务端 `0.2.5`、平台 `["windows"]`。zip 根普通文件必选 `extension.json`、`gamelink-vlan-helper.exe`、`wintun.dll`、`LICENSE`、`THIRD_PARTY_NOTICES.txt`（可选 `wintun.sys`、`README.txt`）；`extension.json`（`PackageMetadata`）`id/version/min_client_version/min_server_version/platforms` 必须与签名条目一致且 helper/service/wintun 为固定名。下载后 `VerifyPackage`（size+SHA-256）→`VerifyVLANPackage`（zip 布局+元数据）→安全解压原子切换；失败保留旧版本；仅手动安装/更新/卸载；Secret `EXT_VLAN_SIGNING_KEY`（标准 base64 的 32 字节 Ed25519 种子/自洽 64 字节私钥）；私钥不入库/日志。详见 [extensions.md](extensions.md)。
+
+### 12.6 实现/测试边界
+
+- t1 已落地：上述共享包、单测（`pkg/protocol/vlan*_test.go`、`pkg/config/state_vlan_test.go`、`pkg/extmanifest/*_test.go`）、三份技术文档与协议增补。门禁：`pwsh -NoProfile -File scripts/go.ps1 test ./pkg/... -count=1`、`pwsh -NoProfile -File scripts/go.ps1 vet ./pkg/...`、`gofmt -l pkg` 为空、`pwsh -NoProfile -File scripts/go.ps1 build ./...`。
+- t1 **不做**：服务端/客户端业务逻辑、helper/Wintun/Windows 服务、desktop、GitHub workflow、生产密钥/清单/Release。t2 已生成生产密钥、把公钥写入 `OfficialPublicKeyHex`（`pkg/extmanifest/official_key.go`）并维护 `extensions/manifest.json`/`extensions/schema`/`extensions/README.md`、`cmd/gamelink-extsign`、`.github/workflows/extension-release.yml` 与本地演练脚本 `scripts/extension-release-local.ps1`；`OfficialPublicKeyHex` 为空时 `VerifyOfficial` 仍按契约返回 `ErrNoOfficialKey`。生产私钥仅存于被忽略的 `.tools/keys/` 与 GitHub Actions Secret `EXT_VLAN_SIGNING_KEY`，实际 Actions/Release 由 captain 在发布阶段执行并核验（未运行前 NOT RUN）。
+- 未实跑边界：真实 Wintun/驱动加载、Windows 服务、UAC、防火墙/网络位置、双机单播/广播/mDNS/SSDP、休眠重连、真实 GitHub Actions/Release/在线下载；未运行前一律 NOT RUN。所有共享测试证据仅覆盖类型/编解码/校验/持久化模型/验签/包结构。

@@ -47,6 +47,11 @@ type PersistedNetwork struct {
 	BannedFingerprints []PersistedBannedFingerprint `json:"banned_fingerprints"` // 按 fingerprint_hash 升序规范化
 	CreatedAt          int64                        `json:"created_at"`
 	UpdatedAt          int64                        `json:"updated_at"`
+	// VLAN 是 v0.2.5 新增的可选字段：该网络的虚拟局域网房间与租约（见 PersistedVLAN）。
+	// 旧状态文件缺省该字段（或为 null）→ 无房间/租约；新状态在无房间且无租约时省略该字段（omitempty），
+	// 因此无 VLAN 数据的 state_file 形状与 v0.2.4 完全一致。注意：v0.2.4 旧服务端读取含 vlan 的新状态时
+	// 会忽略未知字段并在下次保存时丢弃 VLAN 数据——不支持降级运行，回退前须备份并接受 VLAN 房间/租约丢失。
+	VLAN *PersistedVLAN `json:"vlan,omitempty"`
 }
 
 // PersistedHostProfile 是房主（宿主）的持久资料；在线状态不入档。
@@ -91,6 +96,16 @@ type PersistedBannedFingerprint struct {
 	BannedAt        int64                          `json:"banned_at"`
 	FormerMemberID  protocol.MemberID              `json:"former_member_id"`
 	Reason          string                         `json:"reason,omitempty"` // 典型为 "kicked"
+}
+
+// PersistedVLAN 是单个持久化网络的可选 VLAN 扩展状态（v0.2.5；state_file version 仍为 2）。
+// 全部为服务端权威元数据：房间配置（不含任何密钥）与租约（参与者身份/IP/模式/时间戳）。
+// 不持久化任何在线状态、待转发包、重组缓冲或包计数；租约无过期时间（离线保留，重连/重启恢复）。
+// 规范化：rooms 按 (created_at ASC, room_id ASC)、leases 按 (room_id ASC, IPv4 数值 ASC)；空数组写 []；
+// rooms 与 leases 均为空时整个 vlan 字段省略。
+type PersistedVLAN struct {
+	Rooms  []protocol.VLANRoom  `json:"rooms"`
+	Leases []protocol.VLANLease `json:"leases"`
 }
 
 // ToRecord 把持久化邀请记录转换为下发给客户端的公开元数据（永不含 KeyHash）。
@@ -228,6 +243,12 @@ func (s *ServerState) clone() ServerState {
 		}
 		n.Invites = append([]PersistedInviteRecord(nil), n.Invites...)
 		n.BannedFingerprints = append([]PersistedBannedFingerprint(nil), n.BannedFingerprints...)
+		if s.Networks[i].VLAN != nil {
+			n.VLAN = &PersistedVLAN{
+				Rooms:  append(make([]protocol.VLANRoom, 0, len(s.Networks[i].VLAN.Rooms)), s.Networks[i].VLAN.Rooms...),
+				Leases: append(make([]protocol.VLANLease, 0, len(s.Networks[i].VLAN.Leases)), s.Networks[i].VLAN.Leases...),
+			}
+		}
 		out.Networks[i] = n
 	}
 	return out
@@ -284,6 +305,19 @@ func (s *ServerState) canonicalize() {
 		sort.SliceStable(n.BannedFingerprints, func(i, j int) bool {
 			return n.BannedFingerprints[i].FingerprintHash.String() < n.BannedFingerprints[j].FingerprintHash.String()
 		})
+		if n.VLAN != nil {
+			if n.VLAN.Rooms == nil {
+				n.VLAN.Rooms = []protocol.VLANRoom{}
+			}
+			if n.VLAN.Leases == nil {
+				n.VLAN.Leases = []protocol.VLANLease{}
+			}
+			protocol.SortVLANRooms(n.VLAN.Rooms)
+			protocol.SortVLANLeases(n.VLAN.Leases)
+			if len(n.VLAN.Rooms) == 0 && len(n.VLAN.Leases) == 0 {
+				n.VLAN = nil
+			}
+		}
 	}
 }
 
@@ -310,6 +344,8 @@ func (s *ServerState) Validate() error {
 		return stateErr("too many networks: %d > %d", len(s.Networks), protocol.HardMaxNetworks)
 	}
 	seenNetworks := make(map[protocol.NetworkID]struct{}, len(s.Networks))
+	// VLAN 全局单房间约束：同一参与者（房主零 owner_id 或各成员 ID）在全部网络的全部房间中至多持有一个租约。
+	seenVLANOwners := make(map[string]string)
 	for ni := range s.Networks {
 		n := &s.Networks[ni]
 		if err := validatePersistedNetwork(n); err != nil {
@@ -319,6 +355,17 @@ func (s *ServerState) Validate() error {
 			return stateErr("duplicate network_id %s", n.NetworkID)
 		}
 		seenNetworks[n.NetworkID] = struct{}{}
+		if n.VLAN != nil {
+			for li := range n.VLAN.Leases {
+				l := &n.VLAN.Leases[li]
+				key := l.OwnerType + ":" + l.OwnerID.String()
+				roomLabel := n.NetworkID.String() + "/" + l.RoomID.String()
+				if prev, dup := seenVLANOwners[key]; dup {
+					return stateErr("networks[%d]: VLAN lease owner_type=%s holds leases in both %s and %s (global single-room constraint)", ni, l.OwnerType, prev, roomLabel)
+				}
+				seenVLANOwners[key] = roomLabel
+			}
+		}
 	}
 	return nil
 }
@@ -470,6 +517,103 @@ func validatePersistedNetwork(n *PersistedNetwork) error {
 		}
 		if err := validatePersistedInvites(n.Invites, members); err != nil {
 			return err
+		}
+	}
+	if err := validatePersistedVLAN(n, members); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validatePersistedVLAN 校验可选 VLAN 持久状态（v0.2.5）：
+//   - 房间数 ≤ HardMaxVLANRoomsPerNetwork；每个房间合法、network_id 与本网络一致、room_id 唯一、名称唯一、子网两两不重叠；
+//   - 每房间租约数 ≤ HardMaxVLANLeasesPerRoom；租约合法、属于本网络现有房间、IP 符合房间规划与模式；
+//   - 每房间内 IPv4 唯一、参与者唯一；成员租约持有者必须存在于本网络且当前角色为管理员/玩家（访客不得持有租约）；
+//   - 同一参与者在本网络内至多一个租约（跨网络全局单房间由 ServerState.Validate 统一校验）。
+func validatePersistedVLAN(n *PersistedNetwork, members map[protocol.MemberID]PersistedMember) error {
+	if n.VLAN == nil {
+		return nil
+	}
+	if len(n.VLAN.Rooms) > protocol.HardMaxVLANRoomsPerNetwork {
+		return fmt.Errorf("too many vlan rooms: %d > %d", len(n.VLAN.Rooms), protocol.HardMaxVLANRoomsPerNetwork)
+	}
+	rooms := make(map[protocol.VLANRoomID]protocol.VLANRoom, len(n.VLAN.Rooms))
+	plans := make(map[protocol.VLANRoomID]protocol.VLANRoomPlan, len(n.VLAN.Rooms))
+	names := make(map[string]struct{}, len(n.VLAN.Rooms))
+	for i := range n.VLAN.Rooms {
+		r := n.VLAN.Rooms[i]
+		if err := r.Validate(); err != nil {
+			return fmt.Errorf("vlan rooms[%d]: %w", i, err)
+		}
+		if r.NetworkID != n.NetworkID {
+			return fmt.Errorf("vlan rooms[%d] network_id %s does not match network %s", i, r.NetworkID, n.NetworkID)
+		}
+		if _, dup := rooms[r.RoomID]; dup {
+			return fmt.Errorf("duplicate vlan room_id %s", r.RoomID)
+		}
+		if _, dup := names[r.Name]; dup {
+			return fmt.Errorf("duplicate vlan room name in network")
+		}
+		plan, err := r.Plan()
+		if err != nil {
+			return fmt.Errorf("vlan rooms[%d]: %w", i, err)
+		}
+		for otherID, other := range plans {
+			if plan.Subnet.Overlaps(other.Subnet) {
+				return fmt.Errorf("vlan room %s subnet overlaps room %s", r.RoomID, otherID)
+			}
+		}
+		rooms[r.RoomID] = r
+		plans[r.RoomID] = plan
+		names[r.Name] = struct{}{}
+	}
+	leaseCounts := make(map[protocol.VLANRoomID]int)
+	seenIP := make(map[protocol.VLANRoomID]map[string]struct{})
+	seenOwnerInRoom := make(map[string]struct{})
+	seenParticipant := make(map[string]protocol.VLANRoomID)
+	for i := range n.VLAN.Leases {
+		l := n.VLAN.Leases[i]
+		if err := protocol.ValidateVLANLease(l); err != nil {
+			return fmt.Errorf("vlan leases[%d]: %w", i, err)
+		}
+		if l.NetworkID != n.NetworkID {
+			return fmt.Errorf("vlan leases[%d] network_id %s does not match network %s", i, l.NetworkID, n.NetworkID)
+		}
+		room, ok := rooms[l.RoomID]
+		if !ok {
+			return fmt.Errorf("vlan lease references unknown room %s", l.RoomID)
+		}
+		if err := l.MatchesRoom(room); err != nil {
+			return fmt.Errorf("vlan leases[%d]: %w", i, err)
+		}
+		leaseCounts[l.RoomID]++
+		if leaseCounts[l.RoomID] > protocol.HardMaxVLANLeasesPerRoom {
+			return fmt.Errorf("vlan room %s has too many leases (> %d)", l.RoomID, protocol.HardMaxVLANLeasesPerRoom)
+		}
+		if seenIP[l.RoomID] == nil {
+			seenIP[l.RoomID] = make(map[string]struct{})
+		}
+		if _, dup := seenIP[l.RoomID][l.IP]; dup {
+			return fmt.Errorf("duplicate vlan lease IP %s in room %s", l.IP, l.RoomID)
+		}
+		seenIP[l.RoomID][l.IP] = struct{}{}
+		ownerKey := l.OwnerType + ":" + l.OwnerID.String()
+		if _, dup := seenOwnerInRoom[l.RoomID.String()+"/"+ownerKey]; dup {
+			return fmt.Errorf("participant holds more than one vlan lease in room %s", l.RoomID)
+		}
+		seenOwnerInRoom[l.RoomID.String()+"/"+ownerKey] = struct{}{}
+		if prev, dup := seenParticipant[ownerKey]; dup {
+			return fmt.Errorf("participant holds vlan leases in both room %s and room %s (only one room is allowed)", prev, l.RoomID)
+		}
+		seenParticipant[ownerKey] = l.RoomID
+		if l.OwnerType == protocol.OwnerTypeMember {
+			m, exists := members[l.OwnerID]
+			if !exists {
+				return fmt.Errorf("vlan lease references unknown member %s", l.OwnerID)
+			}
+			if m.Role != protocol.RoleAdmin && m.Role != protocol.RolePlayer {
+				return fmt.Errorf("vlan lease holder member %s has role %d (only admin/player may hold a lease)", l.OwnerID, uint8(m.Role))
+			}
 		}
 	}
 	return nil

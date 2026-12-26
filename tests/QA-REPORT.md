@@ -1,6 +1,10 @@
-# Game Link（鸽链）v0.2.4（`gamelink/2`）独立 QA 复验报告（含 v0.2.3、v0.2.2、v0.2.1、v0.2.0 历史原文）
+# Game Link（鸽链）v0.2.5（`gamelink/2`）独立 QA 复验报告（含 v0.2.4 及更早历史原文）
 
-> **v0.2.4 阅读指引**：本文件 §0–§11 是 v0.2.3 QA 报告的**历史原文**（未改动的完整归档见 `tests/QA-REPORT-v0.2.3.md`，184,423 字节，SHA-256 `71B8995F6F34C94A654647CD6A82A93B0B95B8BED6C25612906F012C81316980`，与本轮修改前的当前报告逐字节一致）；旧章节中的版本号/哈希/exe 大小/测试计数/缺陷编号均为 **v0.2.3 及更早的历史事实**，不代表 v0.2.4 当前值。**v0.2.4 的独立复验范围、当前版本/产物数值、LN-R023-01 端口分配器修复、LN-R023-02 产品边界与测试侧规避、数据面同步屏障强化、实跑证据、结论与未实跑边界见 §12。**
+> **v0.2.5 阅读指引**：本文件 §0–§12 是 v0.2.4 QA 报告的**历史原文**（未改动的完整归档见 `tests/QA-REPORT-v0.2.4.md`，222,607 字节，SHA-256 `A356927408B27F28825E90B7B880773B708A6E13C7C1AE686B5B003C879821B1`，与本轮修改前的当前报告逐字节一致）；旧章节中的版本号/哈希/exe 大小/测试计数/缺陷编号均为 **v0.2.4 及更早的历史事实**，不代表 v0.2.5 当前值。**v0.2.5 的独立复验范围、当前版本/产物数值、官方扩展安全与 VLAN/helper、静态文案、实跑证据、结论与未实跑边界见 §13。**
+>
+> v0.2.5 复验角色：独立测试工程师（`qa`，任务 `t9 / qa-v025`，attempt `7e546658-3d62-4d76-95ee-e8472a08e7aa`）。v0.2.5 QA 仅修改 `tests/`（测试代码、QA 报告与归档），未修改产品实现、共享包、服务端、客户端、helper、桌面、部署、脚本、文档或发布产物。
+>
+> **以下为 v0.2.4 报告的历史角色/指引原文（保留用于追溯 §0–§12 的基线口径）**：
 >
 > v0.2.4 复验角色：独立测试工程师（`qa`，任务 `t1 / qa-port-allocator-fix` 与 `t5 / qa-verify-024`，t5 attempt `45f90f78-ca97-4460-a8d1-e982a6e01a39`，时间 2026-12-25 19:51 – 21:20 Asia/Shanghai）。v0.2.4 仅修改 `tests/`（测试代码、QA 报告与归档），未修改实现、共享包、服务端、客户端、CLI、桌面端、部署、根文档或发布产物。
 
@@ -1003,4 +1007,109 @@ wsl -d gamelink-diag -- bash -lc 'export PATH=/usr/local/go/bin:$PATH GOPATH=/ro
 
 ---
 
-*报告结束。§0–§8 与 `tests/QA-REPORT-v0.2.0.md` 为 t6（qa-v2）v0.2.0 基线产出；§9 为 t4（qa-fix-verify-021）v0.2.1 独立 QA 产出；§10 为 t4（qa-verify-022）v0.2.2 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.2.md`）；§11 为 t4（qa-verify-023）v0.2.3 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.3.md`）；§12 与本轮 `tests/` 端口分配器、数据面同步屏障、版本断言同步与新增回归为 qa 的 t1（qa-port-allocator-fix）/ t5（qa-verify-024）v0.2.4 独立 QA 产出；LN-R023-02 已按 captain 决策记录为低风险产品边界/已知限制并完成测试侧规避，观察与边界已同步 captain。*
+*报告结束。§0–§8 与 `tests/QA-REPORT-v0.2.0.md` 为 t6（qa-v2）v0.2.0 基线产出；§9 为 t4（qa-fix-verify-021）v0.2.1 独立 QA 产出；§10 为 t4（qa-verify-022）v0.2.2 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.2.md`）；§11 为 t4（qa-verify-023）v0.2.3 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.3.md`）；§12 为 qa 的 t1（qa-port-allocator-fix）/ t5（qa-verify-024）v0.2.4 独立 QA 产出（全文归档于 `tests/QA-REPORT-v0.2.4.md`）。§13 为 qa 的 t8（lnr02401-test-sync）与 t9（qa-v025）v0.2.5 独立 QA 产出。*
+
+---
+
+## 13. v0.2.5 独立 QA 复验：官方扩展安全/发布物、VLAN 协议与房间、helper 自动范围、静态文案、LN-R024-01 回归与质量门（2026-12-27）
+
+### 13.0 结论与范围
+
+**PASS（Windows 本机可执行范围 + WSL2 Linux 真实 `-race` 范围 + 离线/本地发布物一致性）**。
+
+- **未发现需要阻断 v0.2.5 实现的产品缺陷**。本轮 QA 发现并修正的失败均属于 **QA 测试自身**：① `tests` 的 v0.2.5 版本断言与 QA09 白名单尚未同步（预期失败，已更新）；② QA 新增 QA12/QA13 最初使用 `8.8.8.x` 公网向量触发自身 QA09 文本扫描（已改用 RFC5737 文档地址，未扩大产品文件白名单）；③ 无 `.git` 副本诊断中 QA 把日志目录放在源码副本内触发 QA09 forbidden artifact（把日志移到副本外后重跑通过，非产品问题）。
+- **可发布证据范围**：版本/部署元数据、官方清单生产公钥验签与篡改/错误密钥拒绝、候选 zip 重建与摘要一致、恶意 zip 结构拒绝、桌面扩展安装/更新回滚/卸载与扩展页测试、VLAN 独立真实 server+client 集成、helper 导出策略/IPC/防火墙/安装自动化测试、静态文案与日志/错误/诊断保持、LN-R024-01 定向压力、QA04 压力、全量乱序、根/桌面质量门、Windows 无 `.git` 源码副本、WSL2 Linux 真实 race、Linux amd64/arm64 交叉编译、exe/zip 产物一致性。**真实 Wintun 驱动加载、实际 SCM/UAC/防火墙生效、双机发现/广播、休眠恢复、真实桌面 exe 交互、GitHub Actions 实际运行/Release 下载均为 NOT RUN**（§13.7）。
+- v0.2.5 QA 只修改 `tests/`；所有会改动工作树或产物目录的操作均在隔离副本/忽略目录（`.tools/tmp/t9-*`、`/root/qa-v025-t9-final`、`/root/qa-v025-t9-logs`）执行或由产物构建方完成。QA 未读取/打印生产私钥内容（仅 `os.Stat` 确认其位于被忽略的 `.tools/keys/ext-vlan-signing-key.b64`；仓库受跟踪文件无 `.b64`/私钥/zip/exe 入库）。
+
+### 13.1 版本、部署与质量门
+
+1. **`TestQA10_DeployStaticReview/version_metadata_v025` PASS**：`server defaultVersion=0.2.5`、`gamelink-server 0.2.5 (protocol v2)`（provider 测试）、`client.ClientVersion=2.0.5`、CLI 文本/JSON `2.0.5` 与 `gamelink/2`、desktop `wails.json productVersion=0.2.5`、`backend.go appVersion=0.2.5`、`info.json fixed 0.2.5.0` / `0804`+`0409` `FileVersion/ProductVersion=0.2.5`、`package.json`/`package-lock.json 0.2.5`、`deploy/Dockerfile ARG VERSION=0.2.5`、`.github/workflows/ci.yml --build-arg VERSION=0.2.5`。`allowedSpecialIPs` 仅新增 `0.2.5.0` 版本占位并保留 0.1.x–0.2.4.0 历史；协议常量 `ProtocolVersion=2 / ALPN gamelink/2 / DatagramVersion=2 / ConfigVersion=StateVersion=2`、`GLFILE2`、`GLDPAPI2` 严格断言未放宽；`TestQA09_SecretStoreMagicSync`、`OldVersionIncompatible` PASS。
+2. **根质量门**：`pwsh -NoProfile -File scripts/check.ps1` 最终树 **exit 0**（gofmt / go vet / `go test ./...` / go build 全部 ok；测试包 96.815s，墙钟 105.39s）。`TestQA09_RepositoryHygieneAndSecretScan` 最终 PASS：`candidates=368 textScanned=352 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 allowedPublicTestVectorHits=29 distinctIPv4Seen=260`。
+3. **桌面质量门**：`desktop/scripts/check.ps1` exit 0：`tsc --noEmit`、vitest **8 文件 / 72 用例全 PASS**（含 `extensions.test.tsx` 5 个扩展页/VLAN UI 用例，app 19 用例）、vite production build；随后**无缓存** `go test ./... -count=1 -v`（desktop 模块）：desktop + shell 共 **28 顶层 PASS / 0 FAIL**（`TestExtensionRefreshManifestVerifiesOfficialSignature`、`TestExtensionInstallRejectsBadPackages`、`TestExtensionInstallEnableDisableLifecycle`、`TestExtensionUpdateSuccessAndRollback`、`TestOrchestratorHelperReconnectAndShutdownCleanup`、`TestUninstallFailureReportsIncompleteAndKeepsFiles` 及桌面集成/托盘/偏好回归全 PASS）。真实 exe/WebView2 未启动（NOT RUN）。
+4. **产物 exe**：`dist/GameLink.exe` 与 `desktop/build/bin/GameLink.exe` 字节相同（SHA-256 `e95738133452faa6f80c3bc635166672df286fa6de1a54902784813458f36da3`，大小 **16,531,968** 字节，mtime 均 `2026-12-27 01:43:30 +08:00`）；PE 为 MZ/PE（offset 128），`FileVersionInfo` 原始 `FileVersion/ProductVersion=0.2.5`（Major0 Minor2 Build5 Private0 → 固定 0.2.5.0），`ProductName=Game Link（鸽链）`、`FileDescription=Game Link（鸽链）桌面客户端`、`OriginalFilename=GameLink.exe`、`CompanyName=Game Link`，与 `desktop/README.md` §1 完全一致；exe 字节扫描含 `旧版 GLI1 邀请码不兼容 v0.2.5`、`extension-update-badge`、`server-upgrade-notice`、`ext-log-list`，不含 `v0.2.4`/`v0.2.3`/`GLI2-demo`/`gamelink.desktop.mock.v2`/`DESKTOP-7K3Q9M2`。**未启动 exe、未绕过 SmartScreen；exe 未签名。**
+5. **Linux 交叉（仅编译/静态，Windows Go）**：`GOOS=linux GOARCH=amd64 CGO_ENABLED=0` 下 `go build ./...` exit 0、`go vet ./...` exit 0、15 个包 `go test -c` 全部 exit 0（其中 14 个生成 ELF 二进制，tests.test 16,924,185 B、client.test 16,087,839 B、server.test 15,087,939 B、helper.test 6,922,337 B 等；`cmd/gamelink-vlan-helper` 为 `[no test files]` 不产二进制）；`GOARCH=arm64 go build ./...` exit 0。交叉编译只证明可构建，Linux 运行证据见 WSL2 实跑，不等同于外部实机。
+
+### 13.2 官方扩展安全、发布物与本地签名/摘要一致性
+
+1. **独立 QA11 扩展安全测试（新增 `tests/qa_v025_extension_test.go`）**：
+   - `TestQA11_OfficialManifestProductionSignatureAndTamperRejection`：`OfficialPublicKey()` 解析 `5badfdb4…31ddaa` 32 字节 Ed25519 公钥；仓库 `extensions/manifest.json` 经 `VerifyOfficial` 验签成功；`ed25519.Verify(pub, SigningInput(canonical payload), signature)` 为真且 payload 规范；信封严格四字段；`virtual-lan 1.0.0` 的 `release_tag=ext-vlan-v1.0.0`、`asset_name=gamelink-ext-virtual-lan-1.0.0.zip`、`download_url=https://github.com/PaperOfDove/GameLink/releases/download/ext-vlan-v1.0.0/gamelink-ext-virtual-lan-1.0.0.zip`、`min_client/server=0.2.5`、仅 `windows`；`extensions/virtual-lan/extension.json` 与签名条目逐字段 `MatchesExtension` 匹配；三份 schema 均为合法 JSON Schema 对象。
+   - 篡改拒绝：修改已签 payload 的版本号文本 → 拒绝；同长度翻转 signature 一字节 → `ErrInvalidSignature`；追加未签名 `install` 信封字段 → 严格解码拒绝；**合成**（固定 `0x5a` 种子，不使用真实私钥）公钥验证生产签名 → `ErrInvalidSignature`；用合成私钥重签同样 payload 在其合成公钥下可验签、但被生产公钥 `VerifyOfficial` 以 `ErrInvalidSignature` 拒绝；全部拒绝路径后原清单仍验签成功（纯函数无副作用）。
+   - `TestQA11_ExtensionPackageIntegrityAndTamperRejection`：本地候选 `dist/extensions/gamelink-ext-virtual-lan-1.0.0.zip` 大小 **1,998,714**、SHA-256 `cdb3cd3d4c5023e141564b971ef3f21dc9e9f420c484e865e1ba6492f2dff2b3` 与签名清单一致；`VerifyVLANPackage` 通过且 `PackageMetadata` 匹配；同长度翻转中间字节 → `ErrPackageHashMismatch`；截断 → `ErrPackageSizeMismatch`；错误清单 size/hash → 对应错误；**合成恶意 zip**（先把自身 size/SHA-256 写入合成条目，确保不是被摘要检查提前拒绝）缺必选 helper、`../evil.exe` 路径穿越、额外 `notes.txt`、重复 `LICENSE`、`README.txt` 符号链接、`extension.json` 版本与清单不一致六类全部拒绝且不返回元数据；结构/元数据完整、摘要自洽的合成包通过纯校验（不执行/不落盘）。
+   - `TestQA11_ExtensionReleasePipelineStaticAudit`：`.github/workflows/extension-release.yml` 触发段仅 `workflow_dispatch`（无 pull_request/push/workflow_call/repository_dispatch）；build job `contents: read`、release job 仅一处 `contents: write`；`EXT_VLAN_SIGNING_KEY: ${{ secrets.EXT_VLAN_SIGNING_KEY }}` 只作签名步骤 env 并由 `IsNullOrWhiteSpace` 检查，无打印/summary/artifact/命令行参数/`-key-file`；签名工具由 `cmd/gamelink-extsign` 构建并以参数数组调用；签名后用内嵌公钥 `verify -in extensions/manifest.json -asset ...` 验签再 `gh release create/upload --clobber`；`dry_run` 不发布不推提交。`scripts/extension-release-local.ps1` 静态核对只写副本 `manifest.signed.json`、不 `gh release`/`git push`、不输出私钥内容。
+2. **候选包本地重建一致性**：QA 独立运行 `extensions/virtual-lan/scripts/build-package.ps1 -Version 1.0.0 -OutFile .tools/tmp/t9-ext-rebuild/out.zip` **exit 0**：脚本自跑 `go vet`/扩展 Go 测试通过、helper 构建 4,019,712 字节、`wintun.dll` Authenticode **Valid (WireGuard LLC)**、确定性打包 6 文件（LICENSE、README.txt、THIRD_PARTY_NOTICES.txt、extension.json、gamelink-vlan-helper.exe、wintun.dll）→ 重建 `size=1998714 sha256=cdb3cd3d…ff2b3` 与 `dist/extensions/` 候选及签名清单完全一致。设置 `GAMELINK_TEST_EXT_ZIP=<重建 zip>` 运行 provider `TestOfficialManifestFile` PASS（`ok pkg/extmanifest 0.089s`），即生产公钥验签+zip size/SHA-256/结构/元数据一致性通过；重建临时 zip 随后已清理，不进入仓库。
+3. **provider 桌面扩展自动化证据（实际运行）**：`desktop/ext_manager_test.go` 覆盖官方 URL 固定/篡改清单与错误密钥拒绝/非官方重定向拒绝/HTTP 失败清可安装状态；7 类坏包装（SHA-256 不符、大小不符、错误密钥、路径穿越条目、缺失必需文件、下载 HTTP 错误、篡改清单）拒绝且不落版本目录/无 staging/不触发 UAC/helper；安装/启用/停用/卸载状态；成功更新替换并清理旧版、UAC 取消失败保留旧版并回滚新目录/恢复旧服务、已启用拒绝更新；helper 断开/重连/Shutdown 清理与日志原样；卸载部分失败保留文件报告未完成。前端 `extensions.test.tsx` 5 用例覆盖扩展安装/启用/停用/卸载确认与日志、房间创建校验/编辑/删除/自动静态加入/变更静态 IP/离开、角色权限与旧服务端“需要升级服务端”提示；`app.test.tsx` 等 72 用例全 PASS。
+4. **实际 GitHub Actions / Release**：**NOT RUN**。QA 仅静态审计 workflow、离线验证生产公钥签名/候选包/重建 zip/合成密钥与恶意包；没有触发 workflow、创建 Release、上传资产或从 `raw.githubusercontent.com`/GitHub 下载真实扩展包；`scripts/extension-release-local.ps1` 未由 QA 用真实生产私钥端到端执行（私钥不读取/不打印）。
+
+### 13.3 VLAN 服务端/客户端独立 QA 与 helper 自动范围
+
+1. **新增独立 `tests/qa_v025_vlan_test.go`（仅公开 API/真实进程内 server，不复用实现包内部测试）**：
+   - `TestQA12_VLANCapabilitiesRoomsPermissionsAndLeases`：HELLO/`QueryCapabilities` 默认 VLAN 能力/`source=query`/默认限额；访客 `CanManageRooms=false/CanJoin=false/Active=false` 与 `Permissions` 一致；房主创建 R1、管理员创建 R2，四端看到全量房间；玩家/访客创建/更新/删除均 `FORBIDDEN` 且状态不变；本地 `Validate` 与服务端房间字段/子网/池/静态范围/名称/冲突校验（主机位、公网 RFC5737 子网、/30、静态半截、静态与池重叠、池含网络地址、非法名、重名 `VLAN_ROOM_NAME_CONFLICT`、重叠子网 `VLAN_SUBNET_CONFLICT`）；自动租约固定池最低空闲 `.10` 房主、`.11` 玩家且重复加入幂等（同 IP/`assigned_at`）；访客加入/租约请求 `FORBIDDEN`；静态 `.100` 管理员成功、房主请求 `.100` `VLAN_IP_CONFLICT`、静态范围外/保留地址 `.50/.99/.111/.0/.255` `VLAN_IP_NOT_ALLOWED`、玩家静态迁移到 `.103` 成功、管理员再请求 `.103` 冲突；成员看到三租约更新；玩家已持 R1 时加入 R2 `VLAN_ALREADY_JOINED`，离开 R1 后加入 R2 得 `.10`；管理员离开 R1 重自动加入得最低空闲 `.11`；房主在第二网络建房后加入被全局单房间拒绝、R1 租约不变。
+   - `TestQA12_VLANDataPlaneFanoutIsolationAndFiltering`：R1（10.42.0.0/24 host .10/admin .11/player .12）与 R2（10.43.0.0/24 other .10）真实回调交付；单播 host→admin `.11` 元数据/字节一致，同房间玩家/发送者/R2/访客均不收到；1400 B 大包两片重组完整；子网广播 `10.42.0.255` 仅 R1 其他两人收到，发送者/R2/访客不收到；受限广播 `255.255.255.255` 仅 R1 其他两人；组播 mDNS `224.0.0.251` 与 SSDP `239.255.255.250` 仅 R1 其他两人、不回发送者、不跨房间/无租约访客；无出口网关：`203.0.113.10`、`10.42.0.0`、`10.42.0.254`、`240.0.0.1`、`169.254.1.1` 由服务端丢弃且后续合法单播哨兵确定未交付；客户端伪造源地址与坏校验和 `INVALID_ARGUMENT`、`SendRejected` 增加且对端未收到；访客发送 `FORBIDDEN`；R2 成员 `PacketsReceived=0`。
+   - `TestQA12_VLANPersistenceCleanupAndReconnect`：服务端优雅重启后四客户端新 revision 自动重连、VLAN 状态 resync、玩家 `.10`/管理员 `.100` 租约保持且 helper 数据面单播在重启后恢复；管理员→玩家→管理员角色变更租约保持 Active；玩家真实 `Manager.Close` 后同数据目录重开 `StartNetwork` 离线租约保留并恢复 Active/转发；降级访客租约删除并广播、Active=false、`SendVLANPacket` `FORBIDDEN`、管理员租约不受影响；重新提升玩家后可重新加入得 `.10`；新玩家加入得 `.11`，房主 `KickMember` 后终态 KICKED、租约删除、房间保留、其余两租约不变；仅 `DeleteHostNetwork` 后 admin/player/guest 终态 `NETWORK_DELETED`、host 状态/VLAN 状态消失、state 文件不含已删除网络/房间 ID。
+2. **新增独立 `tests/qa_v025_helper_test.go`（Windows helper 可自动验证部分）**：`PrefixMask`（16/24/25/29/0/32 与非法）；`IPv4ConfigureCommands("GameLink VLAN", lease)` 4 条命令：PowerShell 禁用并复核 `ms_tcpip6`，`netsh interface ipv4 set address name=... source=static address=10.42.0.10 mask=255.255.255.0 gateway=none`，MTU `mtu=1400 store=active`、metric `metric=4270 store=active`；所有命令无 `dhcp`/`set dns`/`defaultgateway`/`gateway=0.0.0.0`/`route add`/`new-netroute`；`IPv4ClearCommands` 只 `delete address`（空 IP 无命令、不切回 DHCP）；公网/网络地址/广播地址/非法 MTU/不一致子网配置被拒；`ManagedFirewallRules(false)` 2 条 TCP/UDP Any、`true` 增加 mDNS UDP 5353 与 SSDP UDP 1900，全部 `GameLink-VLAN-*`；`ValidateSIDSyntax` 接受个人 SID `S-1-5-21-…-1001`，拒绝空/宽泛内置主体（Everyone、Authenticated Users、SYSTEM、Administrators、Users、Guests、INTERACTIVE 等）与畸形/越界 SID；`protocol.Encode/Decode/Read/WriteIPCFrame` 与 `ParseIPCRequest/Response/DecodeStatus` 往返，坏版本/保留位/长度不符/未知类型/截断/非 JSON/无效 DATA IPv4 全部 `ErrInvalidIPCFrame`，错误响应 `IPCError` 可提取。**真实系统调用不在本文件执行**：命令只核对生成参数，不运行 netsh/PowerShell/PowerShell 防火墙/Wintun。
+3. **provider 自动化补充实跑**：根全量 `go test ./... -count=1` 全部包 ok；压力：`pkg/extmanifest` + `cmd/gamelink-extsign` `-count=20` PASS（0.229s/0.911s）；`extensions/virtual-lan/helper` + `cmd/vlan-pack` `-count=5` PASS（5.918s/0.955s，Windows 上包含真实命名管道传输/超时/取消与 fake 执行器安装/回滚/防火墙/IPC 状态机测试）；`client -run VLAN -count=5` PASS 53.567s；`server -run VLAN -count=5` PASS 78.845s。客户端旧服务端支持：provider `TestVLANOldServerUnsupportedExplicitAndNonFatal` 覆盖旧服务端 `VLAN_UNSUPPORTED`/`UNSUPPORTED_MESSAGE` 非终态、保留 HELLO 能力、`Source=hello`、不发送 VLAN 请求；桌面扩展页 `服务器不支持时提示需要升级服务端` 用例通过（真实旧服务端双机 NOT RUN）。
+4. **helper 人工清单/脚本核对**：`extensions/virtual-lan/docs/MANUAL_VERIFICATION.md`（23,211 B）含 M1 扩展包与验签安装、M2 命名管道 ACL/握手、M3 Wintun 适配器/IPv4/无出口、M4 防火墙/网络位置/规则清理、M5 双机单播/广播/组播（mDNS/SSDP）、M6 休眠/唤醒与网络变化、M7 崩溃/断开清理与重连、M8 更新/回滚/卸载；`extensions/virtual-lan/scripts/manual-verify.ps1`（10,949 B）PowerShell AST 解析 **0 错误**，只读 `Get-Service/Get-NetAdapter/Get-NetIPAddress/Get-NetRoute/Get-NetConnectionProfile/Get-NetFirewall*` 收集证据（仅可选报告输出时创建父目录，不安装/启停服务或修改策略）。清单 M1–M8 **未在真实环境执行（NOT RUN）**。
+
+### 13.4 静态文案精简核对（与 git HEAD 基线逐行对比）
+
+- 既有 UI 源文件变更范围：`CloseBehaviorDialog/DemoBanner/Sidebar/CreateNetworkModal/ImportInviteModal/InvitesPanel/MembersPanel/NetworkCard/TunnelFormModal/TunnelsPanel/FingerprintConfirmModal/ServerFormModal/AboutPage/LogsPage/NetworksPage/SettingsPage` 共 16 个文案文件，另 `App.tsx +2/-0` 为 t7 扩展入口接线；`LogsPage` 仅页头/空状态/复制成功 toast，不触碰日志行/日志原文/复制格式/清空确认；`api/mock|wails`、`api/types`、`lib`、`hooks`、通用组件未纳入文案精简 diff。
+- 严格 token 扫描（`toast('error'`/`setError`/`errorMessage`/`statusMessage`/`listenErrors`/`relayErrors`/`diagnostics`/`console.`/`ErrorCode`/`variant="error"` 等）**无任何删改**；唯一命中 `TunnelFormModal.tsx` 的 `error={errors.name ?? null}` 属性本身未变（仅同 line hint 文案缩短）。全部 toast diff 仅 `success`/`info`（创建网络、导入成功、邀请复制、撤销/锁定/改角色/更新隧道/复制日志/刷新网络/关闭偏好/重置演示数据），错误 toast 原样；`test/app.test.tsx` 仅同步 7 处非错误 toast 期望。
+- 确认/不可逆语义保留：删除网络/撤销邀请/删除隧道/移出成员/更改角色确认弹窗结构与确认/取消/危险态 props 未删改，精简后仍明确“永久删除/立即断开/全部清除/不可撤销/永久拉黑设备指纹/作废邀请码/删除其隧道/端口与配额释放/已有连接中断/玩家隧道按配额重算”等后果；TOFU/指纹/密钥不回显/隐私/角色限制说明仍在。`tsc --noEmit`、vitest 8 文件 72 用例、vite production build 全 PASS。
+- 后端日志/错误：本报告不把 UI 成功/信息 toast 精简等同于日志/错误改动；Go 侧 `error` 文案、客户端 `ErrorText`、诊断字段由 provider 单测与 QA 回归覆盖，t6/t7 报告未改既有错误码/错误文本（v0.2.5 只新增 VLAN/扩展错误码与文案）。
+
+### 13.5 LN-R024-01、VLAN/扩展与全量实跑矩阵
+
+环境：Windows 11，Go 1.27.5 windows/amd64，`CGO_ENABLED=0`；WSL2 Linux（Ubuntu base，Linux 6.18.40.1-microsoft-standard-WSL2 x86_64，20 vCPU，Go 1.27.5 linux/amd64，gcc/race 可用）。WSL 副本 `/root/qa-v025-t9-final` 为当前最终工作树（无 `.git`/`.tools`/`dist`/`node_modules`，12 MB），所有 WSL 命令在该副本单进程顺序执行，日志写 `/root/qa-v025-t9-logs`（副本外）。
+
+| 实跑项 | 结果 |
+|---|---|
+| 集成树 QA06 定向压力 `TestQA06_AdminAndHostLockRulesClient -count=200 -v`（Windows，含 t8 修复） | **200 PASS / 0 FAIL**，`ok tests 73.002s` |
+| 集成树 QA04 `TestQA04_ClientHostOfflineRestartAndDelete -count=300` / `-count=500`（Windows） | **PASS**：`ok 141.221s` / `ok 242.941s`，0 FAIL |
+| 新增 QA11/12/13 `-run '^TestQA1[123]_' -count=10 -shuffle=on`（Windows） | **70 PASS / 0 FAIL**：QA11 30、QA12 30、QA13 10；`ok tests 34.629s` |
+| 扩展/VLAN provider 压力（Windows） | extmanifest+extsign `-count=20` PASS；helper+vlan-pack `-count=5` PASS；client VLAN `-count=5` PASS（53.567s）；server VLAN `-count=5` PASS（78.845s） |
+| Windows 全量 `tests -count=2 -shuffle=on` 最终树两轮 | 轮1 seed `1798308931500987400` **102 顶层 PASS / 0 FAIL / 0 SKIP**，`ok 209.801s`；轮2 seed `1798309154732865600` **102 PASS / 0 FAIL / 0 SKIP**，`ok 209.487s`（51 顶层×2，含 QA09/10/11/12/13、LN-002、所有旧回归） |
+| Windows 无 `.git` 源码副本（`.tools/tmp/t9-nogit`，368 文件，无 `.git/.tools/.dist/node_modules`）完整 `go test ./tests -count=1 -v` | **exit 0**：`ok 43.021s`，**50 顶层 PASS / 0 FAIL / 1 设计 SKIP**（`TestQA09_SourceCopyWithoutGit` 因副本无 `.tools` Windows 工具链跳过；QA09 卫生扫描 candidates=368 PASS；QA11 合成恶意包/清单检查 PASS，仅真实 `dist` 候选 zip 在本副本不存在而按设计 log 跳过，候选 zip 已在工作区验证） |
+| WSL2 最终副本 `go test ./tests -count=2 -shuffle=on -v` | **PASS**：100 PASS / 0 FAIL / 2 设计 SKIP（`SourceCopyWithoutGit` 非 Windows），seed `1798309435418881716`，`ok 69.328s` |
+| WSL2 `go test -race ./tests -run '^TestQA1[123]_' -count=3 -v` | **21 PASS / 0 FAIL / 0 DATA RACE / 0 panic**：7 用例×3，`ok 12.392s` |
+| WSL2 `go test -race ./pkg/extmanifest ./cmd/gamelink-extsign -count=3` | **PASS**：extmanifest `ok 1.559s`、extsign `ok 1.247s`，0 race |
+| WSL2 `go test -race ./extensions/virtual-lan/... -count=2` | **PASS**：vlan-pack `ok 1.175s`、helper `ok 2.716s`，0 race |
+| WSL2 `go test -race ./client -run VLAN -count=2` / `./server -run VLAN -count=2` | **PASS**：client `ok 25.137s`、server `ok 36.932s`，0 race |
+| WSL2 `-race ./tests -run '^TestQA06_AdminAndHostLockRulesClient$|^TestQA04_ClientHostOfflineRestartAndDelete$' -count=10 -v` | **20 PASS / 0 FAIL / 0 DATA RACE**（各 10），`ok 11.022s` |
+| WSL2 `go test -race ./tests -count=1 -v` | **PASS**：50 顶层 PASS / 0 FAIL / 1 设计 SKIP / **0 DATA RACE / 0 panic**，`ok 55.569s` |
+| WSL2 日志全量 grep `WARNING: DATA RACE` / `^panic:` | **0 命中**（全部 WSL 日志） |
+| 根 `scripts/check.ps1`（最终树） | **exit 0**：gofmt ok、vet ok、go test ./... ok（tests 96.815s）、go build ok；墙钟 105.39s |
+| 桌面 `desktop/scripts/check.ps1` + 无缓存 Go `go test ./... -count=1 -v` | **exit 0 / 0 FAIL**：tsc、vitest 8/72、vite build、Go 28 顶层 PASS（uncached 2.995s + shell 0.085s） |
+| Linux amd64/arm64 交叉（仅编译） | amd64 build/vet exit0、15 包 test -c exit0（14 ELF，含 tests 16,924,185 B）；arm64 build exit0 |
+| exe 产物与 zip 重建 | exe 两处 SHA 相同 `e9573813…f36da3`、16,531,968 B、PE 0.2.5/0.2.5.0；重建 zip `size=1998714 sha256=cdb3cd3d…ff2b3` 与 dist/清单/官方验签一致 |
+
+### 13.6 QA09/QA10/版本与新增测试改动清单
+
+- `tests/qa_repo_review_test.go`：`allowedJSON` 精确放行 5 个只读官方扩展 JSON（`extensions/manifest.json`、`extensions/schema/manifest.schema.json`、`extensions/schema/payload.schema.json`、`extensions/schema/package-metadata.schema.json`、`extensions/virtual-lan/extension.json`）；`allowedSpecialIPs += "0.2.5.0"`（保留历史版本占位）；文本扫描把 `addr.IsMulticast()`（224/4 组播协议常量/示例）与 `qaIsDocRange` 扩展的 IANA 特殊非公网单播范围（100.64/10、169.254/16、240/4 含 255.255.255.255/子网掩码、0/8；保留既有 RFC5737/198.18/192.88.99）视为非主机地址；**未把任何普通公网单播加入全局放行**，改为对 10 个确需测试向量/人工命令示例的文件精确映射 29 次命中（pkg/protocol/vlan_test.go 的 RFC1918 边界 11.0.0.0/172.15.0.0/172.32.0.0/192.169.0.0；server/vlan_test.go、client/vlan_unit_test.go、client/vlan_integration_test.go、client/vlan_data_integration_test.go、cmd/gamelink-client/main_test.go、server/vlan_datapath_test.go、extensions/virtual-lan/helper/netconfig_test.go、dataplane_test.go、docs/MANUAL_VERIFICATION.md 的 8.8.8.x 精确字面量）；`/home/`、`/Users/` 路径正则加标识符边界，消除 `extensions/virtual-lan/README.md` 中“Authenticated Users/Administrators/Users/Guests”英文列表误报（真实绝对路径仍严格命中）；`qaScannerSelfFiles += tests/QA-REPORT-v0.2.4.md`。QA 新增测试全部改用 RFC5737 文档地址（`203.0.113.0/24`/`198.51.100.0/24`），未为自身新增白名单条目。
+- `tests/qa_repo_review_test.go`：QA10 `version_metadata_v024` → `version_metadata_v025`，Dockerfile `ARG VERSION=0.2.5`、desktop `0.2.5`/`0.2.5.0`、client `2.0.5`、server `0.2.5`、CLI help banner `v0.2.5`；协议/ALPN/Datagram v2/GLFILE2/DPAPI 断言不动。
+- 版本同步：`tests/qa_general_test.go`（ClientVersion 2.0.5）、`tests/qa_harness_test.go`（raw HELLO ClientVersion 2.0.5）、`tests/qa_ln002_invite_sync_test.go`（CLI 文本/JSON/日志 2.0.5）、`tests/doc.go`（v0.2.5 测试地图、归档/QA11/12/13 说明）。
+- 新增独立回归：`tests/qa_v025_extension_test.go`（QA11 3 顶层）、`tests/qa_v025_vlan_test.go`（QA12 3 顶层）、`tests/qa_v025_helper_test.go`（QA13 1 顶层）；均只经公开 API/公开常量，不引入内部符号；QA11/12/13 已在 Windows 10 轮 shuffle 与 WSL `-race` 3 轮通过。
+- t8 的 LN-R024-01 修复仍在同一工作树（`tests/qa_locks_quota_test.go`、`qa_profile_tray_test.go`、`qa_permissions_test.go`、`qa_fingerprint_test.go`、`qa_relay_test.go`、`qa_harness_test.go`）：新增 `qaWaitTunnelAdminLock/qaWaitTunnelHostLock/qaWaitTunnelUnlockedDisabled/qaWaitSnapshotView/qaDialTCPReady` 等；本轮集成 v0.2.5 再次 QA06 200/200、QA04 300+500、全量/race 全 PASS。
+- 报告归档：`tests/QA-REPORT-v0.2.4.md` 为修改前 `tests/QA-REPORT.md` 逐字节副本（222,607 字节，SHA-256 `A356927408B27F28825E90B7B880773B708A6E13C7C1AE686B5B003C879821B1`）；当前报告仅更新标题/阅读指引并追加 §13，§0–§12 正文未改。
+- 日志/证据：Windows `.tools/tmp/t9-logs/`（root-check-final、qa06_200_v025、qa04_300/500_v025、full_v025_r1/r2、nogit_win_full、客户端/服务端 VLAN 压力、official_manifest_with_zip、ext-rebuild 等）；WSL `/root/qa-v025-t9-logs/`（summary.txt + 8 个日志）；交叉 `.tools/tmp/t9-cross/amd64` 与 `cross-*.log`；隔离副本 `.tools/tmp/t9-nogit` 与 WSL `/root/qa-v025-t9-final`；均不进入版本库。
+
+### 13.7 未实跑边界（NOT RUN，不得写成已通过）
+
+1. **真实 Windows 内核/系统行为**：Wintun 0.14.1 驱动签名/加载、`GameLink VLAN` 适配器创建/MTU/IPv4 配置实际生效、`GameLinkVlanHelper` 作为 LocalSystem 服务的真实 SCM 安装/启动/停止/卸载、UAC 弹窗/拒绝/取消、防火墙 `New-NetFirewallRule` 实际生效/Profile 切换/规则清理、真实命名管道服务端 ACL 在服务上下文中的运行（仅 Windows provider 单测的真实命名管道传输在测试进程内跑过）、休眠/唤醒恢复与网络变化、桌面崩溃自动清理/重连服务真实场景——**全部 NOT RUN**，仅以 provider fake/策略测试、静态命令与人工清单覆盖。
+2. **真实双机**：两台 Windows 经中继的 IPv4 单播/子网广播/受限广播/mDNS(5353)/SSDP(1900) 发现、实际游戏 LAN 发现、真实网络隔离与慢目标——**NOT RUN**（本机仅真实 server+client 进程内多实例覆盖协议/数据面）。
+3. **真实桌面 exe/WebView2/UI**：未启动 `dist/GameLink.exe`，未做真实窗口目视检查、托盘/关闭行为人工交互、扩展页加载/滚动/UAC 对话框/SmartScreen；exe 未签名，真实 WebView2 GPU/渲染与 Windows 版本差异未测。前端 jsdom+Mock 72 用例不等同真实 UI。
+4. **真实 GitHub Actions / Release / 在线下载**：workflow 实际触发、`EXT_VLAN_SIGNING_KEY` Secret 在 GitHub runner 注入、自动签名/验签/创建或更新独立 Release、上传 zip/清单副本、提交签名清单到 main、真实 `raw.githubusercontent.com` 固定 URL 下载与 GitHub Release 资产下载/重定向——**NOT RUN**（由 captain 发布阶段执行）；本机仅静态审计+离线公钥验签+本地重建 zip 一致性；`scripts/extension-release-local.ps1` 未用真实生产私钥端到端执行；QA 未读取/打印私钥内容。
+5. **外部 Linux/高配云主机/公网/WAN/NAT**：WSL2 是同一开发机上的虚拟化 Linux（真实内核+真实 race detector），不能替代外部独立 Linux/云主机多轮完整 `-race`、长稳/公网/NAT/弱网复测；**Windows 原生 `-race` 未执行**（Windows 工具链默认 `CGO_ENABLED=0`，未用 mingw 强跑；真实 race 证据仅 WSL2 Linux）。
+6. **Docker/systemd 实机**：本机无 `docker` CLI，QA10 记录 `DOCKER-UNAVAILABLE`；未构建/运行镜像、未验证容器健康检查、systemd 服务实机运行、部署升级路径。Linux 交叉仅证明可构建（14 ELF、arm64 build），不证明运行。
+7. **文档/发布阶段边界（截至 QA t9 实跑时）**：`desktop/README.md` 已更新为 v0.2.5 且与 exe/zip 一致；根 `README.md`、`docs/release*.md`、`docs/final-acceptance*.md`、`dist/SHA256SUMS`/v0.2.5 源码归档/复测任务书由 docs-v025（t10）/release（t11）后续处理，QA 未改 docs/dist/desktop/deploy；QA 报告不把尚未更新的根发布说明宣称为已完成。
+8. **真实生产私钥保密性外部审计**：QA 仅验证仓库受跟踪文件不含 `.b64`/私钥/zip/exe、`.tools/` 被 `.gitignore` 忽略、私钥文件只存在 `.tools/keys/` 且被忽略；GitHub Secret 的仓库级权限/分支保护/环境审批、runner 日志脱敏与外部泄露扫描需发布阶段在 GitHub 侧确认（NOT RUN）。
+9. **无 `.git` 副本边界**：Windows 无 `.git` 副本缺 `.tools` 与 `dist`，`TestQA09_SourceCopyWithoutGit` 按设计 SKIP、QA11 真实候选 zip 部分按设计跳过（候选 zip 已在工作区独立验证并通过）；WSL 无 `.git` 副本不含 `dist`，QA11 候选 zip 真实部分同样 log 跳过，其余清单/合成恶意包/签名测试均执行通过。
+
+### 13.8 对 captain / docs-v025 / release-v0.2.5 的输入
+
+1. **可发布证据（本机范围）**：v0.2.5 版本/部署、`scripts/check.ps1` 与 `desktop/scripts/check.ps1`、无缓存桌面 Go 28 PASS、根全量最终两轮 shuffle 102 PASS×2、无 `.git` Windows 副本 50 PASS/1 设计 SKIP、WSL2 全量 shuffle 100 PASS/2 设计 SKIP + 全量 race 50 PASS/1 设计 SKIP + 新 QA race 21 PASS + provider VLAN/ext race 全 PASS（0 DATA RACE）、QA06 200/200、QA04 300/500、新 QA 70/70、provider 压力全 PASS、Linux amd64/arm64 交叉、exe/zip/清单/hash/PE 一致，**未发现本轮实现范围内的阻断缺陷**。
+2. **必须在发布任务书/发布说明保留的边界**：§13.7 全部 NOT RUN，尤其真实 Wintun/双机/发现/防火墙/UAC/休眠、真实 exe/WebView2、GitHub Actions/Release 在线下载、外部 Linux/云主机/公网、Windows 原生 race、Docker/systemd；不得把本地 httptest/fake 执行器/合成密钥/进程内多实例当成真实驱动、UAC 或 GitHub Release 已通过。
+3. **发布前最后步骤**：由 docs-v025 更新根 README/docs release/复测任务书并保持 archive `QA-REPORT-v0.2.4.md` 逐字节不变；由 captain/release 执行 t10/t11、生成 v0.2.5 源码归档与 `dist/SHA256SUMS`、真实 GitHub Actions 签名发布/Release 上传后在 GitHub 侧核验 `extensions/manifest.json` 签名与 Release 资产 size/SHA-256；发布冻结后如需补 QA 证据仅以 append-only evidence_note 追加，不改本报告历史结论。
+
+---
+
+*报告结束（v0.2.5 §13）。§0–§12 为历史原文归档口径；v0.2.5 §13 与新增 `qa_v025_extension_test.go`/`qa_v025_vlan_test.go`/`qa_v025_helper_test.go`、QA09/QA10/版本同步和 `tests/QA-REPORT-v0.2.4.md` 归档为 qa 的 t9（qa-v025）产出；LN-R024-01 测试同步为 qa 的 t8（lnr02401-test-sync）产出。*

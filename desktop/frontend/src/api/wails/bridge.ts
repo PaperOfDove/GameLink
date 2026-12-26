@@ -117,5 +117,23 @@ export function createWailsBridge(): DesktopBridge | null {
     confirmServerFingerprint: (input) => call('ConfirmServerFingerprint', input),
     clearLogs: () => call('ClearLogs'),
     resetDemoData: () => call('ResetDemoData'),
+
+    getExtensionCenter: () => call('GetExtensionCenter'),
+    refreshExtensions: () => call('RefreshExtensions'),
+    installExtension: () => call('InstallExtension'),
+    updateExtension: () => call('UpdateExtension'),
+    enableExtension: () => call('EnableExtension'),
+    disableExtension: () => call('DisableExtension'),
+    uninstallExtension: () => call('UninstallExtension'),
+    cancelExtensionOperation: () => call('CancelExtensionOperation'),
+    clearExtensionLogs: () => call('ClearExtensionLogs'),
+
+    refreshVLAN: (input) => call('RefreshVLAN', input),
+    createVLANRoom: (input) => call('CreateVLANRoom', input),
+    updateVLANRoom: (input) => call('UpdateVLANRoom', input),
+    deleteVLANRoom: (input) => call('DeleteVLANRoom', input),
+    joinVLAN: (input) => call('JoinVLAN', input),
+    requestVLANLease: (input) => call('RequestVLANLease', input),
+    leaveVLAN: (input) => call('LeaveVLAN', input),
   };
 }

@@ -162,6 +162,11 @@ type relayConn struct {
 	ownerUDP    map[ownerUDPKey]*ownerUDPFlow
 	localTCP    map[*net.TCPConn]localTCPEntry
 	reassembler *protocol.Reassembler
+	// VLAN 覆盖层数据面状态（v0.2.5，受 r.mu 保护）：当前活动租约代次、按连接隔离的重组器、
+	// 本连接发送 msg_id 计数器。租约变化/连接关闭时整体清空（旧连接/旧租约的缓冲不会带入新会话）。
+	vlanActive *vlanActiveLease
+	vlanReasm  *protocol.VLANReassembler
+	vlanMsgID  uint32
 	// droppedNets 记录已被 dropNetwork 显式移除的网络：其 rn==nil 属于“已移除”，迟到数据报/流应立即丢弃，
 	// 不得再等待视图同步（避免阻塞同一连接上其他网络的交付）。受 r.mu 保护。
 	droppedNets map[protocol.NetworkID]struct{}
@@ -755,6 +760,9 @@ func (r *relayConn) close() {
 	}
 	r.closed = true
 	close(r.stopCh)
+	r.vlanActive = nil
+	r.vlanReasm = nil
+	r.vlanMsgID = 0
 	var tcpLs []*tcpMapping
 	var udpLs []*udpMapping
 	for _, rn := range r.nets {
@@ -982,6 +990,16 @@ func (r *relayConn) receiveDatagrams() {
 
 func (r *relayConn) handleDatagram(data []byte) {
 	if len(data) > r.maxDatagramSize {
+		return
+	}
+	// 同一 QUIC DATAGRAM 帧按第 1 字节 kind 分用（§9.1）：1=UDP 中继（既有逻辑不变），2=VLAN 覆盖层。
+	switch protocol.PeekDatagramKind(data) {
+	case protocol.DatagramKindVLAN:
+		r.handleVLANDatagram(data)
+		return
+	case protocol.DatagramKindUDP:
+		// 落到下方既有 UDP 中继处理。
+	default:
 		return
 	}
 	h, _, err := protocol.DecodeDatagram(data)

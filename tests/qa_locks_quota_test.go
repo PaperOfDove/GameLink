@@ -18,7 +18,7 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	hostEcho, adminEcho, admin2Echo, playerEcho := startQATCPEcho(t, "HOST"), startQATCPEcho(t, "ADMIN"), startQATCPEcho(t, "ADMIN2"), startQATCPEcho(t, "PLAYER")
 	extH, extA, extB, extP := freeTCPPort(t), freeTCPPort(t), freeTCPPort(t), freeTCPPort(t)
 	hostSID := mustCreateTunnel(t, c.host.mgr, c.nid, client.TunnelInput{Name: "host-tun", Protocol: "tcp", LocalPort: hostEcho.port, ExternalPort: extH})
-	admin, _ := c.joinAs(t, "AdminLockPC", newQAFP("qa/dev", "admin-lock"), protocol.RoleAdmin)
+	admin, adminMID := c.joinAs(t, "AdminLockPC", newQAFP("qa/dev", "admin-lock"), protocol.RoleAdmin)
 	adminSID := mustCreateTunnel(t, admin.mgr, c.nid, client.TunnelInput{Name: "admin-tun", Protocol: "tcp", LocalPort: adminEcho.port, ExternalPort: extA})
 	admin2, _ := c.joinAs(t, "Admin2LockPC", newQAFP("qa/dev", "admin2-lock"), protocol.RoleAdmin)
 	admin2SID := mustCreateTunnel(t, admin2.mgr, c.nid, client.TunnelInput{Name: "admin2-tun", Protocol: "tcp", LocalPort: admin2Echo.port, ExternalPort: extB})
@@ -28,6 +28,9 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	for _, sid := range []string{hostSID, adminSID, admin2SID, playerSID} {
 		qaWaitTunnelOnline(t, guest.mgr, c.nid, sid, 8*time.Second)
 	}
+	// 跨客户端预检屏障：LockTunnel 会按调用者自己的本地快照预检目标存在性与所有者角色。admin 的 LockTunnel(playerSID)
+	// 不能只靠 guest 看到在线来推断 admin 自己的快照已应用 player 新建的隧道（否则可能本地 TUNNEL_NOT_FOUND）。
+	qaWaitTunnelOnline(t, admin.mgr, c.nid, playerSID, 6*time.Second)
 	guestAddrP := loopbackAddr(t, guest.mgr, c.nid, extP)
 	guestAddrA := loopbackAddr(t, guest.mgr, c.nid, extA)
 	tcpEchoTaggedVia(t, guestAddrP, "PLAYER", []byte("before-admin-lock"))
@@ -39,13 +42,10 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 		t.Fatalf("admin LockTunnel(player): %v", err)
 	}
 	pt := mustTunnel(t, st, playerSID)
-	adminMID := qaStatus(t, admin.mgr, c.nid).MyMemberID
 	if pt.Lock == nil || pt.Lock.Level != protocol.LockLevelAdmin || pt.Lock.ActorRole != protocol.RoleAdmin || pt.Lock.ActorID.String() != adminMID || !pt.Enabled || pt.Online {
 		t.Fatalf("admin lock state wrong: %+v lock=%+v", pt, pt.Lock)
 	}
-	qaWaitTunnel(t, player.mgr, c.nid, playerSID, 6*time.Second, "player sees admin lock", func(tt protocol.Tunnel) bool {
-		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelAdmin && tt.Enabled && !tt.Online
-	})
+	qaWaitTunnelAdminLock(t, player.mgr, c.nid, playerSID, 6*time.Second, "player sees admin lock", adminMID)
 	// 请求者映射撤销：访客不能连接被锁隧道。
 	tcpExpectNoListener(t, guestAddrP, 4*time.Second)
 	// 所有者不能启用被锁隧道（客户端预检/服务端强制 TUNNEL_LOCKED）；可停用（enabled=false）但仍离线。
@@ -65,6 +65,11 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	// 管理员不能直接启停他人隧道；其他管理员可解 admin 级锁；锁清除后 enabled 仍为 false（不自动恢复）。
 	_, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, true)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
+	// 跨客户端预检屏障：admin2 的 UnlockTunnel 按自己的快照判断“是否有锁/锁级别”。若 admin2 尚未应用 admin 施加的
+	// admin 级锁，会本地返回 TUNNEL_NOT_LOCKED（而不是服务端成功解锁）；先等其公开快照看到该锁（此时玩家已停用，故只核对锁元数据）。
+	qaWaitTunnel(t, admin2.mgr, c.nid, playerSID, 6*time.Second, "admin2 snapshot sees admin lock before unlock", func(tt protocol.Tunnel) bool {
+		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelAdmin && tt.Lock.ActorRole == protocol.RoleAdmin && tt.Lock.ActorID.String() == adminMID
+	})
 	st, err = admin2.mgr.UnlockTunnel(qaOpCtx(t), c.nid, playerSID)
 	if err != nil {
 		t.Fatalf("admin2 UnlockTunnel(admin-level lock): %v", err)
@@ -73,6 +78,9 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	if pt.Lock != nil || pt.Enabled || pt.Online {
 		t.Fatalf("after admin unlock: lock must clear but enabled stays false/offline: %+v", pt)
 	}
+	// 跨客户端预检屏障：解锁是 admin2 的操作；player 自己的快照可能仍带旧 admin 锁（且 enabled=false），此时直接
+	// SetTunnelEnabled(true) 会被本地预检以 TUNNEL_LOCKED 拒绝。等 player 公开快照 Lock=nil、enabled=false、离线后再启用。
+	qaWaitTunnelUnlockedDisabled(t, player.mgr, c.nid, playerSID, 6*time.Second, "player snapshot sees admin2 unlock (lock=nil, enabled=false) before re-enable")
 	// 所有者重新启用 → 在线、映射重建、可回显。
 	if _, err = player.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, playerSID, true); err != nil {
 		t.Fatalf("owner re-enable after unlock: %v", err)
@@ -81,6 +89,9 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	tcpEchoTaggedVia(t, guestAddrP, "PLAYER", []byte("after-admin-unlock"))
 
 	// ---- 管理员不能锁管理员/房主/自己的隧道 ----
+	// 跨客户端预检屏障：admin 的 LockTunnel(admin2SID) 按自己的快照先查隧道存在性/所有者角色；admin2 的隧道由另一客户端新建，
+	// 必须等 admin 自己看到它在线（Enabled && Online 蕴含无锁、非配额禁用、非访客保留），否则可能本地 TUNNEL_NOT_FOUND。
+	qaWaitTunnelOnline(t, admin.mgr, c.nid, admin2SID, 6*time.Second)
 	if _, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, admin2SID); err == nil {
 		t.Fatal("admin locked another admin's tunnel")
 	} else {
@@ -98,6 +109,9 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	}
 
 	// ---- 房主锁管理员隧道（host 级）----
+	// 跨客户端预检屏障：host 的 LockTunnel(adminSID) 按自己的快照预检目标存在、所有者角色（admin）与锁状态；
+	// 等 host 自己看到 admin 的隧道 Enabled&&Online&&无锁（admin 已被提升并建隧道）。
+	qaWaitTunnelOnline(t, c.host.mgr, c.nid, adminSID, 6*time.Second)
 	st, err = c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID)
 	if err != nil {
 		t.Fatalf("host LockTunnel(admin): %v", err)
@@ -108,6 +122,13 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	}
 	tcpExpectNoListener(t, guestAddrA, 4*time.Second)
 	// 管理员所有者不能启用；管理员不能解锁/覆盖房主锁；管理员仍可停用自己的被锁隧道。
+	// 跨客户端预检屏障（LN-R024-01 根因）：房主锁由另一客户端施加；必须等 admin 自己的公开快照应用 host 级锁
+	// （level=host、actor_role=host、actor_id 零值、enabled=true、offline）后再执行依赖快照的断言。否则旧快照
+	// （无锁且 enabled=true）会让 SetTunnelEnabled(true) 走幂等 no-op 返回 nil；UnlockTunnel/LockTunnel 也会按旧锁状态误判。
+	ql := qaWaitTunnelHostLock(t, admin.mgr, c.nid, adminSID, 6*time.Second, "admin snapshot sees host lock before owner/admin assertions")
+	if ql.Lock.Level != protocol.LockLevelHost || ql.Lock.ActorRole != protocol.RoleHost || !ql.Lock.ActorID.IsZero() || !ql.Enabled || ql.Online {
+		t.Fatalf("admin snapshot host lock metadata wrong: %+v lock=%+v", ql, ql.Lock)
+	}
 	_, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, true)
 	qaExpectErrCode(t, err, protocol.CodeTunnelLocked)
 	_, err = admin.mgr.UnlockTunnel(qaOpCtx(t), c.nid, adminSID)
@@ -115,6 +136,9 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	_, err = admin.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
 	// 另一管理员也不能解锁房主锁/覆盖。
+	// 跨客户端预检屏障：admin2 的 UnlockTunnel 按自己的快照判断锁是否存在/级别；等它应用 host 级锁后再断言 FORBIDDEN，
+	// 避免旧快照无锁时本地返回 TUNNEL_NOT_LOCKED（或旧 admin 锁时请求到服务端）造成与预期不同的错误码。
+	qaWaitTunnelHostLock(t, admin2.mgr, c.nid, adminSID, 6*time.Second, "admin2 snapshot sees host lock before unlock/relock assertions")
 	_, err = admin2.mgr.UnlockTunnel(qaOpCtx(t), c.nid, adminSID)
 	qaExpectErrCode(t, err, protocol.CodeForbidden)
 	_, err = admin2.mgr.LockTunnel(qaOpCtx(t), c.nid, adminSID)
@@ -135,6 +159,9 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	if at = mustTunnel(t, st, adminSID); at.Lock != nil || at.Enabled || at.Online {
 		t.Fatalf("after host unlock state wrong: %+v", at)
 	}
+	// 跨客户端预检屏障：解锁是房主的操作；admin 自己的快照仍可能是“host 锁 + enabled=false”，直接启用会被本地
+	// 预检以 TUNNEL_LOCKED 拒绝。等 admin 公开快照 Lock=nil、enabled=false、离线后再由所有者重新启用。
+	qaWaitTunnelUnlockedDisabled(t, admin.mgr, c.nid, adminSID, 6*time.Second, "admin snapshot sees host unlock (lock=nil, enabled=false) before re-enable")
 	if _, err = admin.mgr.SetTunnelEnabled(qaOpCtx(t), c.nid, adminSID, true); err != nil {
 		t.Fatalf("admin re-enable after host unlock: %v", err)
 	}
@@ -178,6 +205,12 @@ func TestQA06_AdminAndHostLockRulesClient(t *testing.T) {
 	if tres.Action != "none" || len(tres.Items) != 0 || tres.SucceededCount != 0 || tres.FailedCount != 0 || tres.SkippedCount != 0 {
 		t.Fatalf("guest toggle on retained-only tunnels must be no-op: %+v", tres)
 	}
+	// 跨客户端预检屏障：gSID 由 guest 创建并随后被房主降为访客保留；admin 的 LockTunnel/DeleteTunnel 按自己的快照
+	// 预检目标存在性、所有者角色与 GuestRetained。等 admin 自己看到 gSID 进入访客保留状态（!Enabled&&!Online&&
+	// GuestRetained，且非配额禁用）后再断言 FORBIDDEN/删除成功，避免旧快照尚无该隧道时本地 TUNNEL_NOT_FOUND。
+	qaWaitTunnel(t, admin.mgr, c.nid, gSID, 6*time.Second, "admin snapshot sees gSID guest-retained before lock/delete assertions", func(tt protocol.Tunnel) bool {
+		return tt.GuestRetained && !tt.Enabled && !tt.Online && !tt.QuotaDisabled
+	})
 	// 房主/管理员不能锁访客保留隧道。
 	if _, err := c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, gSID); err == nil {
 		t.Fatal("host locked guest-retained tunnel")
@@ -328,13 +361,16 @@ func TestQA06_PlayerQuotaDemotionDeletionRecoveryClient(t *testing.T) {
 	}
 
 	// ---- 管理员锁定免配额隧道 pt2：保持离线但仍免配额；pt1 仍 quota_disabled ----
-	admin, _ := c.joinAs(t, "QuotaAdminPC", newQAFP("qa/dev", "quota-admin"), protocol.RoleAdmin)
+	admin, adminMID := c.joinAs(t, "QuotaAdminPC", newQAFP("qa/dev", "quota-admin"), protocol.RoleAdmin)
+	// 跨客户端预检屏障：新加入的管理员按自己的快照预检 LockTunnel(pt2) 的目标存在性/所有者角色/无 host 锁；
+	// 等 admin 自己看到 pt2 Enabled&&Online&&无锁（属于当前玩家成员）后再锁定。
+	qaWaitTunnel(t, admin.mgr, c.nid, pt2, 6*time.Second, "quota admin snapshot sees pt2 enabled/online/unlocked before lock", func(tt protocol.Tunnel) bool {
+		return tt.Enabled && tt.Online && tt.Lock == nil && tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == mid
+	})
 	if _, err := admin.mgr.LockTunnel(qaOpCtx(t), c.nid, pt2); err != nil {
 		t.Fatalf("admin lock pt2: %v", err)
 	}
-	t2 := qaWaitTunnel(t, member.mgr, c.nid, pt2, 6*time.Second, "pt2 admin-locked offline", func(tt protocol.Tunnel) bool {
-		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelAdmin && !tt.Online
-	})
+	t2 := qaWaitTunnelAdminLock(t, member.mgr, c.nid, pt2, 6*time.Second, "member snapshot sees pt2 admin-locked offline", adminMID)
 	if t2.QuotaDisabled {
 		t.Fatalf("locked newest tunnel should stay quota-free: %+v", t2)
 	}

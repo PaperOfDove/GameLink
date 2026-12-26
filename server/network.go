@@ -52,13 +52,14 @@ func (s *Server) handleNetworkCreate(c *conn, f protocol.Frame) {
 			nickname:   nickname,
 			lastSeenAt: now,
 		},
-		host:    c,
-		members: make(map[protocol.MemberID]*memberRec),
-		tunnels: make(map[protocol.ServiceID]*protocol.Tunnel),
-		invites: make([]config.PersistedInviteRecord, 0),
-		banned:  make(map[protocol.DeviceFingerprintHash]config.PersistedBannedFingerprint),
-		streams: make(map[*relayStream]struct{}),
-		routes:  make(map[*route]struct{}),
+		host:      c,
+		members:   make(map[protocol.MemberID]*memberRec),
+		tunnels:   make(map[protocol.ServiceID]*protocol.Tunnel),
+		invites:   make([]config.PersistedInviteRecord, 0),
+		banned:    make(map[protocol.DeviceFingerprintHash]config.PersistedBannedFingerprint),
+		streams:   make(map[*relayStream]struct{}),
+		routes:    make(map[*route]struct{}),
+		vlanRooms: make(map[protocol.VLANRoomID]*vlanRoomState),
 	}
 	s.initNetworkBucketsLocked(n)
 	s.networks[n.id] = n
@@ -212,14 +213,18 @@ func (s *Server) handleNetworkDelete(c *conn, f protocol.Frame) {
 		c.sendFail(protocol.TypeNetworkDelete, req.ID, protocol.CodeNetworkNotFound, "network not found or not opened on this connection")
 		return
 	}
-	// 原子清除：从全局/绑定移除，回收该网络全部活动 TCP 中继流（RelayErrNetworkDeleted）与 UDP 路由。
+	// 原子清除：从全局/绑定移除，回收该网络全部活动 TCP 中继流（RelayErrNetworkDeleted）与 UDP 路由；
+	// VLAN（v0.2.5）：一并清除该网络的全部房间/租约（后续持久化不再含 vlan），不广播网络已删除的 VLAN 事件。
+	oldVLANRooms := n.vlanRooms
+	n.vlanRooms = make(map[protocol.VLANRoomID]*vlanRoomState)
 	n.deleted = true
 	delete(c.hostNets, n.id)
 	delete(s.networks, n.id)
 	n.host = nil
 	s.dropNetworkRelaysLocked(n, relayTerm{requesterCode: protocol.RelayErrNetworkDeleted, ownerCode: protocol.RelayErrNetworkDeleted})
 	if err := s.persistLocked(); err != nil {
-		// 落盘失败：恢复内存中的网络与房主绑定（已回收的中继流不恢复），返回 INTERNAL。
+		// 落盘失败：恢复内存中的网络、VLAN 房间与房主绑定（已回收的中继流不恢复），返回 INTERNAL。
+		n.vlanRooms = oldVLANRooms
 		n.deleted = false
 		n.host = c
 		s.networks[n.id] = n
@@ -227,6 +232,13 @@ func (s *Server) handleNetworkDelete(c *conn, f protocol.Frame) {
 		s.mu.Unlock()
 		c.sendFailInternal(protocol.TypeNetworkDelete, req.ID)
 		return
+	}
+	// 丢弃仍在线的房主/成员连接的未完成 VLAN 重组条目（旧网络分片不得再被使用）。
+	resetConnVLANReassemblyLocked(c)
+	for _, m := range n.members {
+		if m.conn != nil {
+			resetConnVLANReassemblyLocked(m.conn)
+		}
 	}
 	// 对每个当前在线成员会话发送 EVENT_NETWORK_DELETED 后以 ConnErrNetworkDeleted 关闭；离线成员直接丢弃。
 	var ev protocol.Frame

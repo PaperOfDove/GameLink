@@ -1,4 +1,5 @@
 # Game Link（鸽链）v0.2.4 最终集成验收报告
+> **历史存档注记（v0.2.5 时添加，2026-12-27）**：本报告是 **v0.2.4** 最终集成验收原文（`t7/release-v024`），仅作历史记录。文中的结论（PASS 仅限 Windows 可执行范围 + 本机 WSL2 Linux 真实 `-race` 证据范围）、版本号（`0.2.4`/`2.0.4`/`0.2.4.0`）、exe 大小/SHA-256（15,796,736 字节 / `f182…bf3ca`）、质量门与独立 QA 数字、未实跑边界及发布冻结交接**均对应 v0.2.4，不适用于 v0.2.5**；其中引用的 `release.md` 现已更新为 v0.2.5 发布候选清单，`release-v0.2.4.md`/`server-retest-v0.2.4.md` 已加 v0.2.5 历史注记。**当前 v0.2.5**（功能版本：官方扩展框架与扩展页、Windows 虚拟局域网扩展、服务端可选 VLAN 能力、LN-R024-01 测试同步修复、静态文案精简；协议仍 `gamelink/2`；服务端 `0.2.5`、客户端核心/CLI `2.0.5`、桌面 `0.2.5`）见 [`release-v0.2.5.md`](release-v0.2.5.md)、[`release.md`](release.md)、[`server-retest-v0.2.5.md`](server-retest-v0.2.5.md)、[`extensions-vlan-guide.md`](extensions-vlan-guide.md) 与 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13；`final-acceptance-v0.2.5.md` 待 `t11/release-v025` 产出。下文正文保留 v0.2.4 原文。
 
 > **当前版本：v0.2.4（已由 captain 冻结发布）**　**协议：`gamelink/2`（ProtocolVersion=2、ALPN `gamelink/2`，未改）**　**验收日期：2026-12-25（Asia/Shanghai）**　**任务：`t7 [release-v024]`**（Timeline `tree-1fa1251c78b3cf92`）　**执行：`architect`（集成架构师）**
 >

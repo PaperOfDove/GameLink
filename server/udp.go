@@ -102,7 +102,25 @@ func (c *conn) datagramLoop() {
 	}
 }
 
-// handleDatagram 处理一个 QUIC DATAGRAM 应用载荷（一个完整的 UDP 分片数据报），多所有者语义：
+// handleDatagram 是每连接 QUIC DATAGRAM 的统一入口（含 panic 恢复边界）：按应用层载荷第 1 字节 kind 分用——
+//   - DatagramKindUDP(1)：既有 UDP 中继数据报（handleUDPRelayDatagram，语义完全不变）；
+//   - DatagramKindVLAN(2)：v0.2.5 可选 VLAN 覆盖层分片（handleVLANDatagram）；
+//   - 其他/过短载荷：静默丢弃（旧端/未知 kind 不影响既有中继）。
+func (s *Server) handleDatagram(c *conn, pkt []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.logger.Error("datagram handler panic recovered", "conn", c.seq)
+		}
+	}()
+	switch protocol.PeekDatagramKind(pkt) {
+	case protocol.DatagramKindVLAN:
+		s.handleVLANDatagram(c, pkt)
+	case protocol.DatagramKindUDP:
+		s.handleUDPRelayDatagram(c, pkt)
+	}
+}
+
+// handleUDPRelayDatagram 处理一个 QUIC DATAGRAM 应用载荷（一个完整的 UDP 分片数据报），多所有者语义：
 //
 // 服务端不重组、不缓存分片内容：只校验 40 字节头与长度/分片计数上限，按 (network_id, service_id)
 // 查找隧道并比较其所有者是否为发送连接来区分方向：
@@ -114,12 +132,7 @@ func (c *conn) datagramLoop() {
 //
 // 任何非法/超限/限速/所有者离线/跨网络/未授权/自请求一律静默丢弃。route_id 在所有者连接内唯一，
 // 与请求者 flow_id 空间隔离。
-func (s *Server) handleDatagram(c *conn, pkt []byte) {
-	defer func() {
-		if r := recover(); r != nil {
-			s.logger.Error("datagram handler panic recovered", "conn", c.seq)
-		}
-	}()
+func (s *Server) handleUDPRelayDatagram(c *conn, pkt []byte) {
 	limit := s.limits.MaxDatagramSize
 	if len(pkt) < protocol.DatagramHeaderSize || len(pkt) > limit {
 		return

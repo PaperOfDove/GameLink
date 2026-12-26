@@ -97,17 +97,17 @@ export function FingerprintConfirmModal({ server, fingerprint, onClose, onConfir
         <div>
           <strong>为什么要核对指纹？</strong>
           <ul>
-            <li>首次连接中继服务器前核对指纹，可以防止中间人冒充服务器窃取建房密钥或中继流量。</li>
+            <li>首次连接前核对指纹，可防止中间人冒充服务器窃取建房密钥或中继流量。</li>
             <li>
-              请让服务器管理员查看部署时 <code>gamelink-server init</code> 输出或服务端日志中的 SHA-256 指纹，逐字核对以上 32 组十六进制字符。
+              请让服务器管理员提供部署时 <code>gamelink-server init</code> 输出或服务端日志中的 SHA-256 指纹，逐字核对以上 32 组字符。
             </li>
-            <li>确认后本机会固定该指纹；如果之后服务器证书发生变化，客户端会拒绝连接并提示风险，而不会自动信任新证书。</li>
+            <li>确认后本机会固定该指纹；若之后服务器证书变化，客户端会拒绝连接并提示风险，不会自动信任新证书。</li>
           </ul>
         </div>
       </div>
       <p className="modal-footnote">
         <Fingerprint size={14} aria-hidden="true" />
-        <span>指纹文本可直接选中复制，便于与服务器管理员提供的指纹逐字比较。</span>
+        <span>可直接选中复制指纹，便于与管理员提供的指纹逐字核对。</span>
       </p>
     </Modal>
   );

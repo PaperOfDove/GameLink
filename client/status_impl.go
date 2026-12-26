@@ -109,6 +109,8 @@ func (m *Manager) statusForProfileLocked(p config.NetworkProfile) NetworkStatus 
 		st.State = StateStopped
 	}
 	st.OwnInvite = m.ownInviteInfoLocked(p, m.runtime[p.NetworkID])
+	vlan := m.vlanStatusLocked(p, m.runtime[p.NetworkID])
+	st.VLAN = &vlan
 	st.Permissions = permissionsForStatus(st)
 	st.StatusMessage = statusMessageFor(st)
 	if st.StatusMessage == "" && st.State == StateError {

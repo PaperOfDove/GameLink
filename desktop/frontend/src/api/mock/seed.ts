@@ -8,6 +8,7 @@
  *  - 自己的 active 邀请码（含明文，仅演示）、已替换 / 已撤销 / 已过期 / 已失效记录。
  */
 import type {
+  ExtensionLogEntry,
   InviteRecord,
   LogEntry,
   LogLevel,
@@ -19,6 +20,10 @@ import type {
   Role,
   ServerProfile,
   Tunnel,
+  VLANCapability,
+  VLANLease,
+  VLANRoom,
+  VLANStatus,
 } from '../types';
 import { ROLE_ADMIN, ROLE_GUEST, ROLE_HOST, ROLE_PLAYER } from '../types';
 import { hostKeyHint } from '../../lib/validators';
@@ -36,6 +41,37 @@ export interface MockState {
   networks: Network[];
   logs: LogEntry[];
   importedCodes: string[];
+  /** v0.2.5 演示用扩展管理状态（官方清单/安装/启用/日志）；由桥接模拟，不触网。 */
+  extensions?: MockExtensionsState;
+}
+
+/** 演示模式的扩展管理状态（真实安装/helper 仅由 Go 后端执行）。 */
+export interface MockExtensionsState {
+  manifestStatus: 'idle' | 'ok' | 'error';
+  manifestCheckedAt?: number;
+  manifestError?: string;
+  installedVersion: string | null;
+  installedAt?: number;
+  enabled: boolean;
+  serviceInstalled: boolean;
+  stage: string;
+  stageMessage?: string;
+  progressReceived?: number;
+  progressTotal?: number;
+  lastError?: string;
+  logs: ExtensionLogEntry[];
+  helperError?: string;
+}
+
+export function defaultMockExtensions(): MockExtensionsState {
+  return {
+    manifestStatus: 'idle',
+    installedVersion: null,
+    enabled: false,
+    serviceInstalled: false,
+    stage: 'idle',
+    logs: [],
+  };
 }
 
 const DAY = 86400;
@@ -177,6 +213,98 @@ function mkOwnInvite(rec: InviteRecord, code: string): OwnInvite {
     ttlSeconds: rec.ttlSeconds,
     expiresAt: rec.expiresAt,
     createdAt: rec.createdAt,
+  };
+}
+
+/* ------------------------------ v0.2.5 演示用虚拟局域网房间/租约 ------------------------------ */
+
+export const MOCK_VLAN_CAPABILITY: VLANCapability = {
+  version: 1,
+  maxRoomsPerNetwork: 8,
+  maxLeasesPerRoom: 32,
+  mtu: 1400,
+  maxPacketSize: 1500,
+  maxDatagramSize: 1200,
+  maxFragments: 4,
+  packetsPerSecondPerConn: 1000,
+  packetsPerSecondPerRoom: 5000,
+  bytesPerSecondPerConn: 4 * 1024 * 1024,
+  bytesPerSecondPerRoom: 32 * 1024 * 1024,
+};
+
+function mkVLANRoom(
+  seq: number,
+  networkId: string,
+  name: string,
+  subnet: string,
+  poolStart: string,
+  poolEnd: string,
+  staticStart: string | undefined,
+  staticEnd: string | undefined,
+  ts: number,
+): VLANRoom {
+  return {
+    roomId: hexID('4', seq),
+    networkId,
+    name,
+    subnet,
+    poolStart,
+    poolEnd,
+    ...(staticStart ? { staticStart } : {}),
+    ...(staticEnd ? { staticEnd } : {}),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function mkVLANLease(
+  room: VLANRoom,
+  ownerType: 'host' | 'member',
+  ownerId: string,
+  ip: string,
+  mode: 'auto' | 'static',
+  ts: number,
+): VLANLease {
+  return {
+    networkId: room.networkId,
+    roomId: room.roomId,
+    ownerType,
+    ownerId: ownerType === 'host' ? '' : ownerId,
+    ip,
+    mode,
+    assignedAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function mkVLANStatus(
+  networkId: string,
+  rooms: VLANRoom[],
+  leases: VLANLease[],
+  myLease: VLANLease | null,
+  canManageRooms: boolean,
+  canJoin: boolean,
+  now: number,
+): VLANStatus {
+  const myRoom = myLease ? (rooms.find((r) => r.roomId === myLease.roomId) ?? null) : null;
+  const active = Boolean(myLease && myRoom && canJoin);
+  return {
+    networkId,
+    connected: true,
+    capabilityKnown: true,
+    supported: true,
+    capabilities: ['vlan'],
+    capability: { ...MOCK_VLAN_CAPABILITY },
+    synced: true,
+    stateKnown: true,
+    active,
+    rooms,
+    leases,
+    myLease,
+    myRoom,
+    canManageRooms,
+    canJoin,
+    updatedAt: now,
   };
 }
 
@@ -463,6 +591,15 @@ export function createSeedState(nowMs: number = Date.now()): MockState {
     createdAt: now - 7 * DAY,
     updatedAt: now - 120,
     latencyMs: 28,
+    vlan: (() => {
+      const main = mkVLANRoom(1, NET_HOST, '周末主房间', '10.42.0.0/24', '10.42.0.10', '10.42.0.20', '10.42.0.100', '10.42.0.110', now - 2 * DAY);
+      const spare = mkVLANRoom(2, NET_HOST, '备用房间', '10.43.0.0/24', '10.43.0.10', '10.43.0.15', undefined, undefined, now - DAY);
+      const leases = [
+        mkVLANLease(main, 'member', admin1.memberId, '10.42.0.10', 'auto', now - 4 * HOUR),
+        mkVLANLease(main, 'member', player1.memberId, '10.42.0.11', 'auto', now - 2 * HOUR),
+      ];
+      return mkVLANStatus(NET_HOST, [main, spare], leases, null, true, true, now);
+    })(),
   };
 
   /* ============================================================================
@@ -682,6 +819,12 @@ export function createSeedState(nowMs: number = Date.now()): MockState {
     createdAt: now - 10 * DAY,
     updatedAt: now - 60,
     latencyMs: 35,
+    vlan: (() => {
+      const room = mkVLANRoom(3, NET_ADMIN, '独立游戏房间', '10.44.0.0/24', '10.44.0.10', '10.44.0.20', '10.44.0.100', '10.44.0.110', now - 3 * DAY);
+      const selfLease = mkVLANLease(room, 'member', SELF_ADMIN_ID, '10.44.0.10', 'auto', now - 5 * HOUR);
+      const leases = [selfLease, mkVLANLease(room, 'member', mei.memberId, '10.44.0.11', 'auto', now - 3 * HOUR)];
+      return mkVLANStatus(NET_ADMIN, [room], leases, selfLease, true, true, now);
+    })(),
   };
 
   /* ============================================================================
@@ -843,6 +986,12 @@ export function createSeedState(nowMs: number = Date.now()): MockState {
     createdAt: now - 15 * DAY,
     updatedAt: now - 120,
     latencyMs: 41,
+    vlan: (() => {
+      const room = mkVLANRoom(4, NET_PLAYER, '泰拉瑞亚局域网', '10.45.0.0/24', '10.45.0.10', '10.45.0.30', '10.45.0.100', '10.45.0.120', now - 5 * DAY);
+      const selfLease = mkVLANLease(room, 'member', SELF_PLAYER_ID, '10.45.0.10', 'auto', now - 6 * HOUR);
+      const leases = [selfLease, mkVLANLease(room, 'member', wangPlayer.memberId, '10.45.0.11', 'auto', now - 4 * HOUR)];
+      return mkVLANStatus(NET_PLAYER, [room], leases, selfLease, false, true, now);
+    })(),
   };
 
   /* ============================================================================
@@ -946,6 +1095,14 @@ export function createSeedState(nowMs: number = Date.now()): MockState {
     createdAt: now - 25 * DAY,
     updatedAt: now - 2 * HOUR,
     latencyMs: 52,
+    vlan: (() => {
+      const room = mkVLANRoom(5, NET_GUEST, '星露谷房间', '10.46.0.0/24', '10.46.0.10', '10.46.0.20', '10.46.0.100', '10.46.0.110', now - 6 * DAY);
+      const leases = [
+        mkVLANLease(room, 'host', '', '10.46.0.10', 'auto', now - DAY),
+        mkVLANLease(room, 'member', huaAdmin.memberId, '10.46.0.11', 'auto', now - 12 * HOUR),
+      ];
+      return mkVLANStatus(NET_GUEST, [room], leases, null, false, false, now);
+    })(),
   };
 
   const networks = [hostNetwork, adminNetwork, playerNetwork, guestNetwork];
@@ -958,7 +1115,7 @@ export function createSeedState(nowMs: number = Date.now()): MockState {
     makeLog(now - 3 * HOUR, 'info', guestNetwork, '已加入网络「小周的星露谷牧场」，加入身份为访客'),
     makeLog(now - 4 * HOUR, 'info', adminNetwork, '已连接到中继服务器 198.51.100.24:443（演示）'),
     makeLog(now - 5 * HOUR, 'warn', playerNetwork, '玩家「小明」的邀请码将在 10 分钟后过期（演示提示）'),
-    makeLog(now - 6 * HOUR, 'info', null, 'Game Link v0.2.4 已启动（演示模式，不发起真实连接）'),
+    makeLog(now - 6 * HOUR, 'info', null, 'Game Link v0.2.5 已启动（演示模式，不发起真实连接）'),
   ];
 
   return {
@@ -969,5 +1126,6 @@ export function createSeedState(nowMs: number = Date.now()): MockState {
     networks,
     logs,
     importedCodes: [],
+    extensions: defaultMockExtensions(),
   };
 }

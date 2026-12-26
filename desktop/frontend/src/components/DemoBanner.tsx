@@ -12,7 +12,7 @@ export function DemoBanner({ children }: { children?: ReactNode }) {
         {children ?? (
           <>
             <strong>演示模式</strong>
-            <span>当前界面使用本地模拟数据，不会连接任何真实服务器；你在这里的每一步操作都可以放心体验。</span>
+            <span>当前使用本地模拟数据，不会连接真实服务器，可放心体验。</span>
           </>
         )}
       </div>

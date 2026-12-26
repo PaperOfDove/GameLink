@@ -521,7 +521,7 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	h1 := mustCreateTunnel(t, c.host.mgr, c.nid, client.TunnelInput{Name: "host-1", Protocol: "tcp", LocalPort: e1.port, ExternalPort: x1})
 	h2 := mustCreateTunnel(t, c.host.mgr, c.nid, client.TunnelInput{Name: "host-2", Protocol: "tcp", LocalPort: e2.port, ExternalPort: x2})
 	guest, _ := c.joinAs(t, "TrayGuestPC", newQAFP("qa/dev", "tray-guest"), protocol.RoleGuest)
-	admin, _ := c.joinAs(t, "TrayAdminPC", newQAFP("qa/dev", "tray-admin"), protocol.RoleAdmin)
+	admin, adminMID := c.joinAs(t, "TrayAdminPC", newQAFP("qa/dev", "tray-admin"), protocol.RoleAdmin)
 	qaWaitTunnelOnline(t, guest.mgr, c.nid, h1, 8*time.Second)
 	qaWaitTunnelOnline(t, guest.mgr, c.nid, h2, 8*time.Second)
 	tcpEchoTaggedVia(t, loopbackAddr(t, guest.mgr, c.nid, x1), "H1", []byte("h1-before-toggle"))
@@ -605,12 +605,15 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 	a1 := mustCreateTunnel(t, admin.mgr, c.nid, client.TunnelInput{Name: "admin-1", Protocol: "tcp", LocalPort: a1Echo.port, ExternalPort: ax1})
 	a2 := mustCreateTunnel(t, admin.mgr, c.nid, client.TunnelInput{Name: "admin-2", Protocol: "tcp", LocalPort: a2Echo.port, ExternalPort: ax2})
 	// 房主锁管理员的一条隧道（host 级）。
+	// 跨客户端预检屏障：host 的 LockTunnel(a2) 按自己的快照预检目标存在性、所有者角色（admin）与锁状态；
+	// a2 由 admin 刚创建，必须等 host 自己看到它 Enabled&&Online&&无锁且属于 admin，否则可能本地 TUNNEL_NOT_FOUND。
+	qaWaitTunnel(t, c.host.mgr, c.nid, a2, 6*time.Second, "host snapshot sees admin's a2 enabled/online/unlocked before host lock", func(tt protocol.Tunnel) bool {
+		return tt.Enabled && tt.Online && tt.Lock == nil && tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == adminMID
+	})
 	if _, err := c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, a2); err != nil {
 		t.Fatalf("host LockTunnel(admin a2): %v", err)
 	}
-	qaWaitTunnel(t, admin.mgr, c.nid, a2, 6*time.Second, "admin sees own tunnel host-locked", func(tt protocol.Tunnel) bool {
-		return tt.Lock != nil && tt.Lock.Level == protocol.LockLevelHost && tt.Enabled && !tt.Online
-	})
+	qaWaitTunnelHostLock(t, admin.mgr, c.nid, a2, 6*time.Second, "admin sees own tunnel a2 host-locked before tray state/disable")
 	ai := admin.mgr.TunnelSwitchState()
 	if !ai.CanToggle || !ai.WillDisable || ai.Action != "disable" || ai.OwnTunnelCount != 2 || ai.EnabledCount != 2 || ai.Label != "关闭所有隧道" {
 		t.Fatalf("admin tray state before disable wrong: %+v", ai)
@@ -660,10 +663,15 @@ func TestQA08_TrayToggleAndCloseBackend(t *testing.T) {
 		return ev.Type == client.EventTray && ev.Tray != nil && ev.Tray.WillDisable && ev.Tray.EnabledCount == 1
 	})
 	// 房主再锁定 a1：管理员两条均被锁且停用 → 无可启用者，菜单置灰，Toggle 为 no-op。
+	// 跨客户端预检屏障：a1 由 admin 刚通过托盘重新启用（并经访客真实回显）；host 的 LockTunnel(a1) 仍按自己的快照预检，
+	// 等 host 自己看到 a1 Enabled&&Online&&无锁且属于 admin 后再锁，否则可能本地 TUNNEL_NOT_FOUND。
+	qaWaitTunnel(t, c.host.mgr, c.nid, a1, 6*time.Second, "host snapshot sees admin's a1 re-enabled/online/unlocked before host lock", func(tt protocol.Tunnel) bool {
+		return tt.Enabled && tt.Online && tt.Lock == nil && tt.OwnerType == protocol.OwnerTypeMember && tt.OwnerID.String() == adminMID
+	})
 	if _, err := c.host.mgr.LockTunnel(qaOpCtx(t), c.nid, a1); err != nil {
 		t.Fatalf("host LockTunnel(a1): %v", err)
 	}
-	qaWaitTunnel(t, admin.mgr, c.nid, a1, 6*time.Second, "a1 locked offline", func(tt protocol.Tunnel) bool { return tt.Lock != nil && !tt.Online && tt.Enabled })
+	qaWaitTunnelHostLock(t, admin.mgr, c.nid, a1, 6*time.Second, "admin sees a1 host-locked offline before tray disable")
 	ares, err = admin.mgr.ToggleAllTunnels(qaOpCtx(t)) // 当前 a1 仍 enabled=true → disable 它
 	if err != nil {
 		t.Fatalf("admin ToggleAllTunnels(disable a1): %v", err)

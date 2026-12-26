@@ -24,6 +24,7 @@ type testServer struct {
 	t       *testing.T
 	dir     string
 	cfg     config.ServerConfig
+	srvOpts server.Options
 	srv     *server.Server
 	addr    string
 	fp      protocol.Fingerprint
@@ -31,6 +32,11 @@ type testServer struct {
 }
 
 func newTestServer(t *testing.T, mutate func(cfg *config.ServerConfig)) *testServer {
+	return newTestServerWithOptions(t, mutate, server.Options{FlushDelay: 5 * time.Millisecond})
+}
+
+// newTestServerWithOptions 与 newTestServer 相同，但允许注入服务端 Options（例如 VLANCapability 覆盖限额/分片能力）。
+func newTestServerWithOptions(t *testing.T, mutate func(cfg *config.ServerConfig), opts server.Options) *testServer {
 	t.Helper()
 	dir := t.TempDir()
 	cert, err := transport.GenerateSelfSignedCert("game-link-client-test", time.Now(), time.Hour)
@@ -74,7 +80,7 @@ func newTestServer(t *testing.T, mutate func(cfg *config.ServerConfig)) *testSer
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	e := &testServer{t: t, dir: dir, cfg: cfg, fp: cert.Fingerprint, hostKey: hostKey}
+	e := &testServer{t: t, dir: dir, cfg: cfg, srvOpts: opts, fp: cert.Fingerprint, hostKey: hostKey}
 	e.start()
 	t.Cleanup(func() {
 		if e.srv != nil {
@@ -89,7 +95,7 @@ func newTestServer(t *testing.T, mutate func(cfg *config.ServerConfig)) *testSer
 
 func (e *testServer) start() {
 	e.t.Helper()
-	srv, err := server.New(&e.cfg, server.Options{FlushDelay: 5 * time.Millisecond})
+	srv, err := server.New(&e.cfg, e.srvOpts)
 	if err != nil {
 		e.t.Fatalf("server.New: %v", err)
 	}

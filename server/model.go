@@ -49,6 +49,9 @@ type network struct {
 	streams map[*relayStream]struct{}
 	routes  map[*route]struct{}
 
+	// vlanRooms 是 v0.2.5 可选 VLAN 扩展的房间/租约运行时状态（键为 room_id；空/无数据时无持久化 vlan 字段）。
+	vlanRooms map[protocol.VLANRoomID]*vlanRoomState
+
 	dgramBucket *tokenBucket // 网络数据报速率
 	bytesBucket *tokenBucket // 网络中继字节速率（TCP+UDP）
 }

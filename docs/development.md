@@ -1,7 +1,7 @@
 # Game Link（鸽链）开发与测试指南
 
-> 适用于 **v0.2.4（协议 `gamelink/2`）**。面向贡献者与想从源码构建、运行测试的人。用户使用说明见 [README.md](../README.md)，协议契约见 [protocol.md](protocol.md)，客户端核心 API 见 [client-v2-api.md](client-v2-api.md)，实现要点见 [protocol-v2-notes.md](protocol-v2-notes.md)，发布与验证边界见 [release.md](release.md) 与 [`release-v0.2.4.md`](release-v0.2.4.md)。
-> **v0.2.4 是 v0.2.3 的测试可靠性补丁**：协议/数据契约、角色权限、加密、端口方案与客户端/桌面功能与 v0.2.3 相同，服务端 `0.2.4`（`server/` 产品代码零改动，仅版本字符串/注释）、客户端核心/CLI `2.0.4`（仅版本元数据/注释）、桌面 `0.2.4`（仅版本元数据/文案/测试期望并重建 exe）。**唯一缺陷修复 LN-R023-01 在 `tests/`**：v0.2.3 外部 Linux 复测中 `TestQA04_ClientHostOfflineRestartAndDelete -count=200` 出现 1/200 次 `PORT_CONFLICT`，根因是旧夹具 `freeTCPPort`/`freeUDPPort` 连续 bind-close 后 OS 复用同一端口使同测试的外部端口重名（服务端按 `(协议, 外部端口)` 唯一规则正确拒绝）；v0.2.4 新增按**顶层测试作用域**隔离的 `qaTestPorts`（`tests/qa_port_allocator_test.go`：父/子测试共享、`t.Cleanup` 引用计数释放、TCP/UDP/排除项统一已用集合、命中已用/排除即重试、耗尽 `qaPortAllocMaxAttempts=1024` 明确报错、不长期占位；候选端口取自非临时范围 `[20000, 29999]`，随机起点顺序探测并逐个真实 `bind 127.0.0.1:<port>` 验证空闲、跳过忙/wildcard 候选），`freeTCPPort`/`freeUDPPort`/`freeUDPPortNotIn`/`reserveUDPAddr` 全部经分配器（保留签名；既有 28 行调用点 / 40 次语法调用自动覆盖），新增 **7 个 `TestPortAllocator*` 顶层回归（9 个子测试）**；**未弱化 `PORT_CONFLICT` 断言、未删除/跳过测试、未减少轮次、未新增固定 sleep、未放宽回显超时**。独立 QA 在 `tests/` 同步强化：`qaWaitTunnelsReady`/`qaTunnelStatusText`/`qaTunnelDiag`；QA04 四端各自快照全部 5 条隧道 `Enabled&&Online` 且无 `ListenErrors`、`admin StopNetwork→StartNetwork` 后 admin+guest 的 TCP+UDP 两项就绪；`QA05_MultiOwnerUDP` 四请求者各等 3 条 UDP 隧道；`udpEchoVia` 保持 8s/350ms/60ms 仅加 attempts/诊断；`udpRoundTripVia` 改为 `err != nil` 或 `!ok` 均 fatal（严格化）。**LN-R023-02（v0.2.4 记录的低风险产品边界/已知限制，非阻断、运行时未改）**：Linux 上若 `external_port` 落在 OS 临时端口范围，所有者重连新建的 QUIC wildcard socket 可能抢占刚释放的端口，使请求者回环监听 `bind: address already in use`；Windows 未复现；建议 `external_port` 避开临时范围（见 `release-v0.2.4.md` §6、`faq.md` G4）。**继承与外部关闭证据**：v0.2.3 的客户端运行时修复 LN-R022-01（`client/relay_session.go` 所有者侧重连就绪等待，`syncCh`/`signalSyncedLocked`/`relayOwnerSyncWait=2s`/`droppedNets`，6s/300ms/60ms 未放宽）已由外部独立 Linux 真实 `-race` 关闭（完整 `-race ./...` **8/8**、定向压力全过，详见 `release-v0.2.4.md` §1.1）；v0.2.4 未改 `client/` 运行时逻辑，继承该修复与 v0.2.2 的 LN-R021-01（测试同步，保持关闭）、v0.2.1 的 LN-001（`GLFILE2` 测试/文档同步）、LN-002（邀请列表初始同步）、LN-003（QA04 测试夹具屏障）（三项 v0.2.3 外部复测均 PASS）。未改 `gamelink/2`、`GLI2`、v2 配置/状态、`GLFILE2` 或 `GLDPAPI2` 格式。v0.2.0/v0.2.1/v0.2.2/v0.2.3 可与 `0.2.4` 保数据原地替换（v0.2.3 外部 B4/C-upgrade v0.2.0→v0.2.3 已 PASS），建议服务端与客户端一起升级；v0.1.x 仍不兼容。完整发布说明见 [`release-v0.2.4.md`](release-v0.2.4.md)，v0.2.3/v0.2.2/v0.2.1/v0.2.0 基线归档见 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release-v0.2.2.md`](release-v0.2.2.md)、[`release-v0.2.1.md`](release-v0.2.1.md)、[`release-v0.2.0.md`](release-v0.2.0.md)。
+> 适用于 **v0.2.5（协议 `gamelink/2`；功能版本：官方扩展框架与扩展页、Windows 虚拟局域网扩展、服务端可选 VLAN 能力、测试同步修复 LN-R024-01、静态界面文案精简）**。面向贡献者与想从源码构建、运行测试的人。用户使用说明见 [README.md](../README.md) 与[扩展与虚拟局域网用户手册](extensions-vlan-guide.md)，协议契约见 [protocol.md](protocol.md)，客户端核心 API 见 [client-v2-api.md](client-v2-api.md)，实现要点见 [protocol-v2-notes.md](protocol-v2-notes.md)，扩展/VLAN 技术契约见 [extensions.md](extensions.md) 与 [virtual-lan.md](virtual-lan.md)，发布与验证边界见 [release.md](release.md) 与 [`release-v0.2.5.md`](release-v0.2.5.md)。
+> **v0.2.5 相对 v0.2.4 的变化**：协议仍为 `gamelink/2`（`ProtocolVersion=2`、ALPN `gamelink/2`、`DatagramVersion=2`），`GLI2`、v2 配置/状态、`GLFILE2`/`GLDPAPI2`、既有端口映射/TCP/UDP 中继/角色/邀请/锁定/配额语义、Docker `8443/udp` 与 systemd `443/udp` 默认端口均保持。新增：① `pkg/protocol/vlan*.go`、`pkg/config` 可选 `PersistedVLAN`（`state_file` v2 可选 `vlan` 字段，无数据时省略）；② 服务端 `server/vlan*.go`（默认启用的可选 `"vlan"` 能力、房间/租约控制面/权限/持久化、kind=2 QUIC DATAGRAM 重组/校验/IPv4 房间内转发/隔离/入向限速与有界资源）；③ 客户端核心/CLI `2.0.5`（`client/vlan*.go`：能力查询/旧服务端非致命回退、VLAN 状态/事件、房间/租约 API、覆盖层分片发送/重组/回调；CLI 命令表不变，新能力在 `client.Manager` API，见 `client-v2-api.md` §20）；④ `pkg/extmanifest`、`cmd/gamelink-extsign`、已签名 `extensions/manifest.json`、三份 schema、`.github/workflows/extension-release.yml` 与 `scripts/extension-release-local.ps1`（Ed25519 签名清单/规范载荷/SHA-256/包校验与自动签名发布）；⑤ `extensions/virtual-lan/`（独立 Windows helper/服务 `GameLinkVlanHelper`、Wintun L3 TUN、受保护命名管道、IPv4/防火墙/网络位置、UAC 安装/更新/回滚/卸载、确定性打包、人工清单）；⑥ 桌面 `0.2.5`（扩展管理器/编排器/运行时、扩展页与 VLAN UI、Wails/TS/Mock 同步、`0.2.5` 重建单 exe）；⑦ `tests/` 的 LN-R024-01 交叉客户端快照同步修复（不改产品运行时、不弱化断言）与新增 QA11/12/13；⑧ 16 个既有 UI 文件静态文案精简（日志/错误/诊断与确认原样）。**验证边界**：本机/WSL2 证据见 [tests/QA-REPORT.md](../tests/QA-REPORT.md) §13；真实 GitHub Actions/Release 在线发布/下载、真实 Wintun/SCM/UAC/防火墙/双机发现/休眠、真实 exe/WebView2、外部 Linux/云主机/公网、Docker/systemd 实机、Windows 原生 `-race` 均为 **NOT RUN**（见 [release.md](release.md) §5 与 [server-retest-v0.2.5.md](server-retest-v0.2.5.md)）。v0.2.0–v0.2.4 可与 `0.2.5` 保数据原地替换；回退旧服务端前注意含 `vlan` 状态可能丢弃 VLAN 数据；v0.1.x 仍不兼容。历史发布说明见 [`release-v0.2.4.md`](release-v0.2.4.md) 及更早归档。
 > 本文所有命令都在仓库根目录执行；示例只使用占位符、回环地址与合成数据，不包含任何真实的服务器地址、域名、密钥或个人路径。
 
 ## 1. 环境要求
@@ -64,7 +64,7 @@ go vet ./...
 go build ./...
 go build -trimpath -ldflags "-s -w" -o bin/gamelink-server ./cmd/gamelink-server
 go build -trimpath -ldflags "-s -w" -o bin/gamelink-client ./cmd/gamelink-client
-./bin/gamelink-server version         # gamelink-server 0.2.4 (protocol v2)
+./bin/gamelink-server version         # gamelink-server 0.2.5 (protocol v2)
 ./bin/gamelink-client --version       # gamelink-client 2.0.4 (gamelink/2, ALPN gamelink/2)
 ```
 
@@ -77,7 +77,7 @@ GitHub Actions 工作流位于 [`.github/workflows/ci.yml`](../.github/workflows
 | `go` | `ubuntu-latest` | `actions/setup-go`（`go-version-file: go.mod`）→ `gofmt -l`（根模块全部包目录）→ `go vet ./...` → `go test -count=1 ./...` → 以 `-trimpath -ldflags "-s -w"` 构建 `bin/gamelink-server` 与 `bin/gamelink-client` 并打印版本 |
 | `race` | `ubuntu-latest` | `go test -race -count=1 ./...`（补足 Windows 开发机无法运行竞态检测的缺口） |
 | `desktop` | `windows-latest` | Node 22 + Go（`desktop/go.mod`）→ `go install .../wails@v2.17.4` → 前端 `npm ci`/`npm test`/`npm run build` → 桌面 `gofmt`/`go vet`/`go test` → `wails build -clean -platform windows/amd64 -o GameLink.exe -s -skipbindings -trimpath -v 1` → 复制到 `dist/GameLink.exe` 并上传未签名 CI 产物（保留 7 天） |
-| `docker` | `ubuntu-latest` | `docker build --build-arg VERSION=0.2.4 -f deploy/Dockerfile -t gamelink-server:ci .` 并 `docker run --rm gamelink-server:ci version`（期望 `gamelink-server 0.2.4 (protocol v2)`；只构建验证，不推送。Dockerfile 默认 `ARG VERSION=0.2.4`，模板默认监听 `8443/udp`，见 [`deploy-docker.md`](deploy-docker.md)） |
+| `docker` | `ubuntu-latest` | `docker build --build-arg VERSION=0.2.4 -f deploy/Dockerfile -t gamelink-server:ci .` 并 `docker run --rm gamelink-server:ci version`（期望 `gamelink-server 0.2.5 (protocol v2)`；只构建验证，不推送。Dockerfile 默认 `ARG VERSION=0.2.4`，模板默认监听 `8443/udp`，见 [`deploy-docker.md`](deploy-docker.md)） |
 
 工作流文件仅在本地做 YAML/静态检查；**本机无法运行 GitHub Actions，首次实际运行结果以 GitHub Actions 为准**。`desktop/` 是独立 module，根模块的 `go test ./...`、`go build ./...` 不覆盖它。
 
@@ -85,57 +85,55 @@ GitHub Actions 工作流位于 [`.github/workflows/ci.yml`](../.github/workflows
 
 ```text
 .
-├── go.mod / go.sum                 根模块（基础架构师维护，依赖变更需协调；quic-go 固定，x/sys 直接依赖）
-├── README.md                       中文总览（v0.2.4）
+├── go.mod / go.sum                 根模块（quic-go 固定；v0.2.5 未新增外部依赖）
+├── README.md                       中文总览（v0.2.5，保持简洁；扩展/VLAN 入口链接到 docs）
+├── SECURITY.md                     支持版本/漏洞报告/安全模型要点（v0.2.5）
 ├── docs/                           中文文档
-│   ├── protocol.md                 gamelink/2 协议与共享基础规范 v0.2（权威契约，architect 维护）
-│   ├── protocol-v2-notes.md        契约冻结点与实现要点速查
-│   ├── client-v2-api.md            客户端核心 v2 稳定 API 契约（client-dev 维护）
-│   ├── architecture.md             架构说明（持久化网络/角色/邀请/指纹/锁配额/多所有者）
-│   ├── deploy-docker.md            Docker / Compose 部署（默认 8443/udp，无 cap_add；含 v0.2.0/v0.2.1/v0.2.2/v0.2.3→v0.2.4 保数据升级、v0.1.x 全新初始化与 `external_port` 避开临时范围建议）
-│   ├── deploy-systemd.md           systemd 部署（默认 443/udp；含 v0.2.0/v0.2.1/v0.2.2/v0.2.3→v0.2.4 保数据升级、v0.1.x 全新初始化与 `external_port` 避开临时范围建议）
-│   ├── security.md                 安全说明、指纹隐私/可伪造边界与加固清单
+│   ├── protocol.md                 gamelink/2 协议与共享基础规范（含 v0.2.5 VLAN 章节；architect 维护）
+│   ├── protocol-v2-notes.md        契约冻结点与实现要点速查（§12 v0.2.5 增补）
+│   ├── client-v2-api.md            客户端核心 v2 稳定 API 契约（§20 v0.2.5 VLAN/扩展 API；client-dev 维护）
+│   ├── extensions.md               官方扩展框架/签名/包校验/安装行为/发布流水线技术契约（architect 维护）
+│   ├── virtual-lan.md              虚拟局域网协议/权限/租约/数据面/helper IPC 技术契约（architect 维护）
+│   ├── extensions-vlan-guide.md    官方扩展与虚拟局域网用户手册/故障排查/人工验证摘要（v0.2.5）
+│   ├── architecture.md             架构说明（v0.2.5；§14 扩展信任链与 VLAN 数据面）
+│   ├── deploy-docker.md            Docker / Compose 部署（默认 8443/udp，无 cap_add；v0.2.5 升级与 v0.1.x 全新初始化）
+│   ├── deploy-systemd.md           systemd 部署（默认 443/udp；v0.2.5 升级与 v0.1.x 全新初始化）
+│   ├── security.md                 安全说明、威胁模型、扩展/VLAN 安全边界与加固清单（v0.2.5）
 │   ├── development.md              本文件
-│   ├── faq.md                      常见问题（v0.2.4 语义与错误码）
-│   ├── release.md                  发布清单与发布说明（当前 v0.2.4 最终集成候选；`t7/release-v024` 已回填最终证据，captain 冻结待执行）
-│   ├── release-v0.2.4.md           v0.2.4 简版发布说明与升级指南（当前，最终集成候选，captain 冻结待执行）
-│   ├── release-v0.2.3.md           v0.2.3 简版发布说明与升级指南（历史归档）
-│   ├── final-acceptance-v0.2.4.md  v0.2.4 最终集成验收报告（`t7/release-v024` 已产出，当前）
-│   ├── final-acceptance-v0.2.3.md  v0.2.3 最终集成验收报告（历史归档；v0.2.3 已冻结）
-│   ├── release-v0.2.2.md           v0.2.2 简版发布说明与升级指南（历史归档）
-│   ├── final-acceptance-v0.2.2.md  v0.2.2 最终集成验收报告（历史归档）
-│   ├── release-v0.2.1.md           v0.2.1 简版发布说明与升级指南（历史归档）
-│   ├── server-retest-v0.2.2.md     v0.2.2 Linux 多轮 -race 与兼容升级复测任务书（历史归档）
-│   ├── release-v0.2.0.md           v0.2.0 简版发布说明与升级指南（历史基线，顶部加注）
-│   ├── server-retest-v0.2.4.md     v0.2.4 Linux 多轮 -race 与兼容升级复测任务书（当前）
-│   ├── server-retest-v0.2.1.md     v0.2.1 Linux 聚焦复测任务书（历史归档）
-│   ├── server-retest-v0.2.0.md     v0.2.0 Linux 复测任务书（历史基线）
-│   ├── release-v0.1.1.md           v0.1.1 简版发布说明（历史存档）
-│   ├── release-v0.1.1-checklist.md v0.1.1 完整发布清单原文（历史存档）
-│   ├── release-v0.1.0.md           v0.1.0 发布清单与说明（历史存档）
-│   ├── final-acceptance-v0.2.1.md  v0.2.1 最终集成验收报告（历史归档）
-│   ├── final-acceptance-v0.2.0.md  v0.2.0 最终集成验收报告（历史存档）
-│   ├── final-acceptance.md         v0.1.0 最终集成验收报告（历史）
-│   ├── final-acceptance-v0.1.1.md  v0.1.1 最终集成验收报告（历史）
-│   ├── server-test-agent-brief.md  v0.1.0 Linux 实机测试任务书（历史）
-│   └── server-retest-v0.1.1.md     v0.1.1 Linux 聚焦复测任务书（历史）
+│   ├── faq.md                      常见问题（v0.2.5 语义、错误码、扩展/VLAN 与升级问答）
+│   ├── release-v0.2.5.md           v0.2.5 简版发布说明与升级指南（当前候选已最终集成；冻结/发布由 captain）
+│   ├── release.md                  发布清单与候选核对记录（当前 v0.2.5；t11/release-v025 已回填）
+│   ├── server-retest-v0.2.5.md     v0.2.5 Linux 聚焦复测任务书（当前；含 Windows 人工清单）
+│   ├── final-acceptance-v0.2.5.md  v0.2.5 最终集成验收报告（已产出；t11/release-v025）
+│   ├── release-v0.2.4.md           v0.2.4 简版发布说明与升级指南（历史归档，顶部 v0.2.5 注记）
+│   ├── final-acceptance-v0.2.4.md  v0.2.4 最终集成验收报告（历史归档）
+│   ├── server-retest-v0.2.4.md     v0.2.4 Linux 复测任务书（历史归档）
+│   ├── release-v0.2.3.md / final-acceptance-v0.2.3.md / server-retest-v0.2.3.md   历史归档（顶部历史注记）
+│   ├── release-v0.2.2.md / final-acceptance-v0.2.2.md / server-retest-v0.2.2.md   历史归档
+│   ├── release-v0.2.1.md / final-acceptance-v0.2.1.md / server-retest-v0.2.1.md   历史归档
+│   ├── release-v0.2.0.md / final-acceptance-v0.2.0.md / server-retest-v0.2.0.md   历史归档
+│   ├── release-v0.1.1.md / release-v0.1.1-checklist.md / release-v0.1.0.md        历史存档
+│   ├── final-acceptance-v0.1.1.md / final-acceptance.md / server-test-agent-brief.md / server-retest-v0.1.1.md  历史
 ├── pkg/
 │   ├── zbase32/                    z-base-32 编解码
-│   ├── protocol/                   帧、消息、ID、错误码、角色权限辅助（roles.go）、昵称宽度（nickname.go）、密钥签名/指纹哈希、限额、数据报与重组器
+│   ├── protocol/                   帧、消息、ID、错误码、角色权限辅助、昵称宽度、密钥签名/指纹哈希、限额、数据报与重组器；v0.2.5 vlan*.go（能力/房间/租约消息、VLAN 数据报头/分片/重组、IPv4 解析/分类、IPC 帧与 JSON）
 │   ├── invite/                     GLI2 邀请码编解码、校验和、有效期（GLI1 → ErrUnsupportedVersion）
-│   ├── config/                     ServerConfig v2、ClientConfig v2、ClientSecrets、RateLimits、ServerState v2（state.go）与原子读写
+│   ├── config/                     ServerConfig v2、ClientConfig v2、ClientSecrets、RateLimits、ServerState v2（state.go + 可选 PersistedVLAN）与原子读写
+│   ├── extmanifest/                v0.2.5 官方扩展清单 Ed25519 验签/规范 JSON/包校验/生产公钥常量（official_key.go）与测试向量
 │   └── transport/                  自签证书、固定指纹 TLS、TOFU、QUIC 参数（ALPN gamelink/2）
-├── server/                         服务端实现（conn/init/invite/limits/member/model/network/owner_*/relay/server/state/tunnel/udp 等）
-├── cmd/gamelink-server/            服务端入口（init / run / healthcheck / version）
-├── client/                         客户端核心 v2（client/fingerprint*/host/manager*/member/relay*/secret*/session/status*/store）
-├── cmd/gamelink-client/            客户端核心测试 CLI（2.0.4）
-├── desktop/                        Windows 图形客户端（Wails v2.17.4，独立 Go module desktop/go.mod；前端在 desktop/frontend）
-├── deploy/                         Dockerfile（ARG VERSION=0.2.4）、Dockerfile.dockerignore、docker-compose.yml、gamelink-server.service、server.example.json（v2 占位）、data/（运行期卷，忽略生成物）
-├── tests/                          v0.2.4 独立 QA 测试与报告：既有 qa_harness_test.go、qa_ln002_invite_sync_test.go、qa_permissions_test.go、qa_invites_test.go、qa_fingerprint_test.go、qa_persistence_test.go、qa_relay_test.go、qa_locks_quota_test.go、qa_profile_tray_test.go、qa_general_test.go、qa_repo_review_test.go、qa_v023_udp_recovery_test.go（v0.2.3）+ 新增 qa_port_allocator_test.go（v0.2.4 端口分配器与 7 个回归）；QA-REPORT.md（§12 为 v0.2.4；QA-REPORT-v0.2.3.md、QA-REPORT-v0.2.2.md、QA-REPORT-v0.2.1.md、QA-REPORT-v0.2.0.md 与 QA-REPORT-v0.1.1.md 归档）
-├── scripts/                        bootstrap-go.ps1、go.ps1、check.ps1
-├── .github/workflows/ci.yml        四个作业（Linux go / race、Windows desktop、Docker build VERSION=0.2.4）
-├── LICENSE / SECURITY.md           MIT 许可证与安全披露策略（0.2.x 支持线）
-├── .tools/                         本地工具链与缓存（被忽略，不提交）
+├── server/                         服务端实现（conn/init/invite/limits/member/model/network/relay/server/state/tunnel/udp + v0.2.5 vlan.go/vlan_control.go/vlan_datapath.go 及 vlan*_test.go）
+├── cmd/gamelink-server/            服务端入口（init / run / healthcheck / version；默认版本 0.2.5）
+├── cmd/gamelink-client/            客户端核心测试 CLI（2.0.5；命令表同 v0.2.4）
+├── cmd/gamelink-extsign/           v0.2.5 离线扩展签名/验签/密钥生成 CLI（keygen/sign/verify；从不打印密钥）
+├── client/                         客户端核心（host/manager*/member/relay*/secret*/session/status* + v0.2.5 vlan*.go：能力/状态/房间租约 API/覆盖层数据通道及测试）
+├── desktop/                        Windows 图形客户端（Wails v2.17.4，独立 module；v0.2.5 扩展管理器/编排器/运行时/live_extensions/app_extensions、扩展页与 VLANRoomModal、Mock/测试同步）
+├── extensions/                     官方扩展目录（README.md、manifest.json、schema/×3、virtual-lan/：helper/service/IPC/Wintun/netconfig/firewall/install/src、cmd/vlan-pack、scripts/build-package.ps1、scripts/manual-verify.ps1、docs/MANUAL_VERIFICATION.md、third_party/）
+├── deploy/                         Dockerfile（ARG VERSION=0.2.5）、Dockerfile.dockerignore、docker-compose.yml、gamelink-server.service、server.example.json（v2 占位）、data/（运行期卷，忽略生成物）；v0.2.5 未改部署模板/加固项
+├── tests/                          v0.2.5 独立 QA 与回归：既有 QA 套件 + t8 LN-R024-01 同步修复 + 新增 qa_v025_extension_test.go（QA11）/qa_v025_vlan_test.go（QA12）/qa_v025_helper_test.go（QA13）；QA09/QA10/版本断言同步；QA-REPORT.md（§13 为 v0.2.5；§0–§12 为 v0.2.4 及更早历史原文）+ QA-REPORT-v0.2.4.md（归档）等
+├── scripts/                        bootstrap-go.ps1、go.ps1、check.ps1、extension-release-local.ps1（v0.2.5 本地等价发布演练）
+├── .github/workflows/              ci.yml（Linux go/race、Windows desktop、Docker build VERSION=0.2.5）与 extension-release.yml（v0.2.5 手动触发官方扩展自动签名/发布）
+├── LICENSE / SECURITY.md           MIT 许可证与安全披露策略（0.2.x 支持线；v0.2.5）
+├── .tools/                         本地工具链/缓存/私钥（被忽略，不提交；私钥仅 .tools/keys/ 与 GitHub Secret）
 └── .agent-teams/                   协作状态（被忽略，不提交）
 ```
 
@@ -150,15 +148,15 @@ GitHub Actions 工作流位于 [`.github/workflows/ci.yml`](../.github/workflows
 
 ### 5.1 测试分层
 
-| 层 | 位置 | 覆盖（v0.2.4） |
+| 层 | 位置 | 覆盖（v0.2.5） |
 |---|---|---|
-| 共享包单元测试 | `pkg/*` | z-base-32；帧编码/上限（控制帧默认 131072、硬上限 1 MiB）；消息 JSON golden；v2 域分离的密钥派生/签名与指纹哈希向量；`GLI2` 已知答案、GLI1 拒绝、TTL 策略；角色枚举/权限矩阵全组合；昵称宽度（CJK/全角/emoji/ZWJ/VS16/组合/控制字符/字节上限）；配置默认值/校验与 v1 拒绝；`ServerState` v2 校验/排序/拒绝/原子读写/配额不变量；证书指纹固定与 TOFU；回环 QUIC ALPN `gamelink/2` 与错误 ALPN 拒绝 |
-| 服务端测试 | `server/*_test.go` | 72 个测试函数（t2 交付）：持久化网络/房主离线/接管/显式删除；state v2 重启恢复、v1/损坏拒绝且不覆盖；四级角色权限矩阵与校验顺序；每成员邀请生命周期/TTL/可见性/历史 128/明文边界；指纹绑定/唯一/永久拉黑/踢人；访客保留；管理员/房主锁与解锁；玩家配额降级与恢复；多所有者 TCP/UDP 中继（route/flow 改写与隔离、重置码、限流/限额/空闲回收）；事件广播/过滤；资源上限；部署静态断言（`deploy_test.go`） |
-| 客户端核心测试 | `client/*_test.go` | 配置/DPAPI v2 与旧版拒绝；设备指纹绑定/变化作废/拉黑终态；昵称/设备名；角色/成员/权限辅助；邀请生成/刷新/撤销/失效/明文清理；**LN-002 回归**（`invite_sync_ln002_test.go`：初始 `INVITE_LIST` 在 `WaitReady`/上线前同步应用、重试/事件代次/角色变化重拉、`Status.Invites` 按当前角色二次过滤、`RefreshNetwork` 错误不静默）；**v0.2.2 LN-R021-01 测试同步**（`lifecycle_restart_test.go` 在 `LockTunnel` 前经 `waitForTunnelInSnapshot` 等待房主公开快照含 `AliceLocked` 且所有权/角色/启用/未锁就绪；`testenv_test.go` 快照等待助手与 `roles_invites_test.go`、`tray_test.go`、`tunnels_test.go` 的跨客户端操作前同类等待）；**v0.2.3 LN-R022-01 客户端 UDP/TCP 重连恢复**（`relay_session.go` 所有者侧等待首个网络视图登记；`relay_owner_ready_test.go` 确定性钩子回归 `TestOwnerRelayDeliversDuringAuthSnapshotWindow`；`relay_integration_test.go`/`lifecycle_restart_test.go` 多所有者 UDP/重启回显点改用 `waitTunnelsReady`/`udpEchoThroughDiag`，6s/300ms/60ms 未放宽；server 新增 `udp_lifecycle_test.go` 4 个 UDP 路由生命周期定向/并发压测）；自建隧道 CRUD/启停/锁/配额/保留；多所有者 TCP/UDP 回环映射与错误码；房主离线成员隧道；托盘 `TunnelSwitchState`/`ToggleAllTunnels`；真实退出/重启恢复；真实 server v2 联调；**v0.2.4 未改 `client/` 运行时逻辑**；LN-R022-01 已由 v0.2.3 外部独立 Linux 真实 `-race` 关闭（8/8 完整轮、定向压力全过），v0.2.4 继承；v0.2.4 自身按 `server-retest-v0.2.4.md` A3 回归。 |
-| 客户端 CLI 测试 | `cmd/gamelink-client/*_test.go` | 命令/帮助/`--json`/退出码、TOFU 退出码 3、真实 server E2E；`invite list` 同步 `RefreshNetwork` 并返回完整可见历史（一次性进程回归见 QA）；真实二进制流程亦可按 `server-retest-v0.2.4.md` 手工复跑 |
-| 服务端入口测试 | `cmd/gamelink-server/*_test.go` | 版本输出、init/run/healthcheck/rotate 行为与 v1 拒绝 |
-| 独立 QA | `tests/`（`qa_*_test.go`） | **44 个顶层测试**（v0.2.4：既有 37 个 + 新增 7 个 `TestPortAllocator*`，9 个子测试）：原始协议客户端 + 真实 `client.Manager` 双驱动 + 仓库/部署静态审查。验收域：权限矩阵、邀请码、指纹、持久化/房主离线/接管、多所有者中继 TCP/UDP、锁/配额/访客保留、昵称/设备名、托盘/关闭后端、旧版不兼容/畸形/上限限流/无 `.git` 副本/敏感扫描、QA10 部署静态审查；v0.2.1 引入 `TestQA09_SecretStoreMagicSync`（`GLFILE2` 防漂移）与 `TestQA02_LN002...`（真实 Manager 32 轮 + 真实 CLI 一次性子进程回归），QA04 使用确定性重启屏障；v0.2.3 新增公开 API 回归 `TestQA05_V023MemberReconnectUDPRecovery`（Bob 成员 3 轮真实关闭/同目录重开 + 服务端重启后立即 UDP/TCP 回显），并完成测试稳定性审计（8 处同步用途 sleep 改为事件/真实流量屏障、长测试共享起始 deadline 改为逐操作 `qaOpCtx(t)`、9 个测试 110 处操作改为单次操作 10s 上限；UDP 回显超时与负向断言未放宽）；**v0.2.4**：`qa_port_allocator_test.go` 按顶层测试作用域分配 TCP/UDP 端口（统一已用集合、真实 bind 探测、非临时范围 `20000–29999`、不长期占位、耗尽明确报错），`freeTCPPort`/`freeUDPPort`/`freeUDPPortNotIn`/`reserveUDPAddr` 全部经分配器（保留签名；28 行调用点/40 次语法调用）；`qa_harness_test.go` 新增 `qaWaitTunnelsReady`/`qaTunnelStatusText`/`qaTunnelDiag`，QA04 四端全部 5 条隧道与 `QA05_MultiOwnerUDP` 四请求者屏障、`udpRoundTripVia` 严格 `err != nil` 或 `!ok`（未放宽回显超时/负向断言）；版本断言为 server `0.2.4`/client `2.0.4`/desktop `0.2.4`（`version_metadata_v024`、`allowedSpecialIPs += 0.2.4.0`），未放宽 `GLFILE2`/`GLDPAPI2` 断言。详见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12（§11 为 v0.2.3 历史原文，归档于 `tests/QA-REPORT-v0.2.3.md`） |
-| 桌面端 | `desktop/` | 前端 vitest 7 文件 67 用例（昵称/校验/权限/托盘/Mock 桥/Wails 桥/界面）；Go `desktop/shell`（关闭状态机、托盘菜单模型、偏好读写）与 `desktop`（托盘/App 桥/关闭偏好/自动连接、**3 个真实 server/client 集成测试**：`FullFlow`、`CloseReleaseAndRestart` 与 v0.2.1 引入、v0.2.2/v0.2.3/v0.2.4 沿用的 `MemberInviteHistoryAtOnline`/LN-002 回归（集成自构建真实 `gamelink-server 0.2.4` 子进程 + `client.Manager 2.0.4`））；详见 [`desktop/README.md`](../desktop/README.md) |
+| 共享包单元测试 | `pkg/*` | z-base-32；帧编码/上限；消息 JSON golden；v2 域分离密钥派生/签名/指纹哈希；`GLI2` 已知答案与 GLI1 拒绝；角色枚举/权限矩阵；昵称宽度；v2 配置与 v1 拒绝；`ServerState` v2 校验/排序/拒绝/原子读写/配额不变量；证书指纹固定/TOFU；QUIC ALPN。**v0.2.5**：`pkg/protocol/vlan*_test.go`（能力默认值/校验、房间规划/子网/池/静态范围、消息编解码、VLAN 数据报头/分片/重组、IPv4 校验/分类、IPC 帧）、`pkg/config/state_vlan_test.go`（持久化/规范化/不变量/旧状态无 `vlan` 兼容）、`pkg/extmanifest/*_test.go`（规范 JSON 向量、信封/验签/篡改/错误密钥、包校验/恶意 zip、生产公钥与 `TestOfficialManifestFile`）+ `cmd/gamelink-extsign/*_test.go` |
+| 服务端测试 | `server/*_test.go` | 既有 72 个测试函数（持久化网络/接管/删除、state v2 恢复/v1 拒绝、四角色权限/校验顺序、每成员邀请/TTL/可见性/历史、指纹绑定/拉黑/踢出、访客保留、锁/配额、多所有者 TCP/UDP 中继、事件、资源上限、部署静态断言）。**v0.2.5** 新增 `vlan_test.go`/`vlan_datapath_test.go`/`vlan_lifecycle_test.go`/`vlan_control_test.go`：默认能力通告/`CAPABILITY_QUERY`、房间 CRUD 权限与校验/冲突/上限、自动最小空闲/静态冲突/幂等、全局单房间、租约生命周期（离线保留/降级访客/踢出/删房校正/删网）、持久化重启恢复/加载不变量、数据面 kind=2 重组/单播/子网广播/受限广播/组播/无出口/伪造源/限速/隔离；`server -run VLAN -count=5` 已 PASS（WSL2 `-race` 亦 PASS） |
+| 客户端核心测试 | `client/*_test.go` | 既有测试（配置/DPAPI v2/GLFILE2、指纹绑定/变化/拉黑、昵称/设备名、角色/权限、邀请生命周期、LN-002 邀请初始同步、LN-R021-01 测试同步、LN-R022-01 所有者侧重连就绪、自建隧道/多所有者 TCP/UDP 回环、房主离线、托盘、真实退出/重启、真实 server 联调）。**v0.2.5** 新增 `vlan_unit_test.go`（版本常量/错误码映射/快照请求映射/输入校验/租约选项）、`vlan_integration_test.go`（能力/访客状态、房间 CRUD 权限/校验/冲突、加入/自动静态租约/全局单房间、跨网络房主单房间、能力覆盖/分片协商）、`vlan_lifecycle_integration_test.go`（重启/成员重连恢复、降级/踢出/重加清理、房间更新校正/删除、成员删网清理、并发创建、`Close` 竞态）、`vlan_data_integration_test.go`（真实服务端单播/广播/组播/过滤/无出口/隔离、1400B 两片重组、伪造源/坏校验和拒绝）、`vlan_oldserver_test.go`（旧服务端 `VLAN_UNSUPPORTED`/`UNSUPPORTED_MESSAGE` 非终态、HELLO 能力保留、`Source=hello`、不发 VLAN 请求）。`client -run VLAN -count=5`、WSL2 `-race` 已 PASS；既有中继/重连运行时语义未改 |
+| 客户端 CLI 测试 | `cmd/gamelink-client/*_test.go` | 命令/帮助/`--json`/退出码、TOFU 退出码 3、真实 server E2E、`invite list` 同步 `RefreshNetwork` 与完整可见历史（LN-002 一次性回归）；v0.2.5 版本/help/JSON 断言升 `2.0.5`；新增 VLAN CLI 端到端测试（真实 server + 两客户端经 CLI/Manager API 完成能力/房间/租约/数据面），CLI 未新增 VLAN 子命令 |
+| 服务端入口测试 | `cmd/gamelink-server/*_test.go` | 版本输出 `0.2.5`、init/run/healthcheck/rotate 行为、v1 拒绝、部署断言同步；VLAN 不新增命令行参数/监听端口 |
+| 独立 QA | `tests/`（`qa_*_test.go`） | **v0.2.5**：既有 QA 套件 + t8 的 LN-R024-01 快照同步修复（`qaWaitTunnelAdminLock`/`qaWaitTunnelHostLock`/`qaWaitTunnelUnlockedDisabled`/`qaWaitSnapshotView`/`qaDialTCPReady` 等；QA06/QA04/QA08/QA01/QA03/QA05 等，不改产品、不弱化断言）+ 新增 `qa_v025_extension_test.go`（QA11 3 顶层：生产公钥验签与篡改/错误密钥拒绝、候选 zip 摘要/结构/恶意 zip 六类拒绝、release workflow 静态审计）、`qa_v025_vlan_test.go`（QA12 3 顶层：真实 server+client 独立 API 的能力/权限/房间校验/自动静态租约/全局单房间、单播/广播/组播/无出口/隔离/过滤、持久化/重启/降级/踢出/删网/重连）、`qa_v025_helper_test.go`（QA13：`PrefixMask`、IPv4 配置命令、防火墙规则 2/4 条、SID 校验、IPC 帧/错误往返；只核对生成参数/编解码，不执行真实 netsh/PowerShell/Wintun）。QA09 放行 5 个只读官方扩展 JSON、`allowedSpecialIPs += 0.2.5.0`、组播/保留范围与 10 文件精确 29 次测试向量白名单（未放宽 GLFILE2/DPAPI/协议 v2）；QA10 `version_metadata_v025`。Windows 10 轮 shuffle 70/70 PASS；WSL2 `-race` 3 轮 21 PASS；全量 `tests -count=2 -shuffle=on` 102 PASS×2（Windows）/100 PASS+2 SKIP（WSL2），WSL2 全量 `-race` 50 PASS+1 SKIP/0 DATA RACE。详见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13（§0–§12 为 v0.2.4 历史原文） |
+| 桌面端 | `desktop/` | 前端 **vitest 8 文件 72 用例**（原 7 文件 67 + 新增 `test/extensions.test.tsx` 5 用例：扩展安装/启用/停用/卸载确认/日志、房主房间 CRUD/校验/自动/静态加入/变更静态 IP/离开、管理员/玩家/访客可见性、旧服务端「需要升级服务端」提示、可更新/停用后可更新、原始错误/日志原样）；Go `desktop`/`desktop/shell` 无缓存 `go test ./... -count=1 -v` 共 **28 顶层 PASS**（含 `ext_manager_test.go`：官方签名验签/篡改/错误密钥/非官方重定向拒绝、7 类坏包拒绝、安装/启用/停用/卸载生命周期、更新成功与 UAC 失败回滚、已启用拒绝更新、卸载部分失败保留文件并报告、helper 重连/退出清理、原始日志事件；以及既有真实 `gamelink-server 0.2.5` + `client.Manager 2.0.5` 集成测试 `FullFlow`、`CloseReleaseAndRestart`、`MemberInviteHistoryAtOnline` 等）。真实 exe/WebView2/真实 helper 服务联调未实跑（NOT RUN） |
 
 运行全部根模块测试（含 QA）并禁用测试缓存：
 
@@ -175,7 +173,7 @@ pwsh -NoProfile -File scripts/go.ps1 test ./server/... -run TestName -v
 pwsh -NoProfile -File scripts/go.ps1 test ./tests/ -run 'TestQA03_' -count=1 -v   # 按验收域（见 QA 报告 §7）
 ```
 
-QA 测试使用 `t.TempDir()` 生成合成证书/密钥/配置/状态，不读写真实用户数据目录、不使用真实凭据；同机多客户端实例用 `client.Options.LoopbackBase` 分配独立 `127.77.<n>.0/24` 段；`TestQA09_SourceCopyWithoutGit` 会复制候选源文件到临时目录并运行 `pkg/server/client/cmd` 测试（约 25–35 秒，无 `.tools/go` 时跳过）；`TestQA09_RuntimeArtifactsContainNoKeys` 在 Windows 上严格断言 DPAPI `GLDPAPI2`/`secrets.dat`，非 Windows 测试回退断言 `secrets.json` 为 0600 且魔数 **`GLFILE2`**（LN-001 已同步；`TestQA09_SecretStoreMagicSync` 静态防漂移，且这些非 Windows 断言仅在真实 Linux 运行才实跑，Windows 上只做静态/交叉编译核对）；`TestQA09_RepositoryHygieneAndSecretScan` 只精确放行协议文档/测试中的合成向量（详见 QA 报告 §3.9 与 §9）。
+QA 测试使用 `t.TempDir()` 生成合成证书/密钥/配置/状态，不读写真实用户数据目录、不使用真实凭据；同机多客户端实例用 `client.Options.LoopbackBase` 分配独立 `127.77.<n>.0/24` 段；`TestQA09_SourceCopyWithoutGit` 会复制候选源文件到临时目录并运行 `pkg/server/client/cmd` 测试（约 25–35 秒，无 `.tools/go` 时跳过）；`TestQA09_RuntimeArtifactsContainNoKeys` 在 Windows 上严格断言 DPAPI `GLDPAPI2`/`secrets.dat`，非 Windows 测试回退断言 `secrets.json` 为 0600 且魔数 **`GLFILE2`**（`TestQA09_SecretStoreMagicSync` 静态防漂移）；`TestQA09_RepositoryHygieneAndSecretScan` 只精确放行协议/测试中的合成向量与 v0.2.5 的 5 个只读扩展 JSON、组播/保留特殊范围及 10 个指定文件的 29 次测试向量（详见 QA 报告 §13.6）。运行测试时**日志/诊断写到源码副本之外**，否则副本内新增 `*.log`/运行态会被 QA09 判为禁止产物（非产品失败）。`TestQA11_ExtensionPackageIntegrityAndTamperRejection` 的真实候选 zip 校验优先读 `GAMELINK_TEST_EXT_ZIP`，否则读 `dist/extensions/gamelink-ext-virtual-lan-1.0.0.zip`；在无 `dist` 的归档副本中该真实候选部分按设计跳过（合成恶意包/清单检查仍执行）。
 
 ### 5.2 命令行速查与本地联调
 
@@ -188,13 +186,13 @@ QA 测试使用 `t.TempDir()` 生成合成证书/密钥/配置/状态，不读�
 | `init` | `--config`（默认 `server.json`）、`--cert`（`certs/server.crt.pem`）、`--key`（`certs/server.key.pem`）、`--state`（`data/state.json`）、`--no-state`、`--listen`（二进制默认 `0.0.0.0:443`；Docker 流程必须显式 `--listen 0.0.0.0:8443`）、`--server-name`（`Game Link Relay`）、`--force`、`--rotate-host-key` | 生成建房密钥、v2 派生公钥、自签 Ed25519 证书与 **`version: 2`** 配置；stdout 打印指纹、`host_key_id` 与建房密钥（仅此一次），不落盘建房密钥；首次 `init` 写出配置 `0644`、证书 `0644`、私钥 `0600`，自动创建 `certs/` 目录，不写状态文件；新建文件属主/属组为执行者。路径相对进程工作目录（可用绝对路径）。目标已存在时默认拒绝：`--force` 重写配置/证书/私钥（**不动状态文件**，自定义 limits/rate_limits 重置）；`--rotate-host-key --config <配置>` 只更新 `host_public_key`（不动证书/私钥/状态；与 `--force` 及其他显式旗标互斥；现有配置必须是合法 v2，v1 会被拒绝）。覆盖写已有文件时**保留原权限位**（读不到时回退 `0644`）；Unix 上若能保留属主/属组则保留，否则 **fail-closed：报错退出（退出码 1）、清理临时文件且不替换原文件**；Windows 不保留 POSIX 属主。`--no-state` 为纯内存模式（v0.2 下重启丢全部网络/成员/邀请/封禁，仅测试/临时用途） |
 | `run` | `--config`（默认 `server.json`）、`--listen`、`--log-level`（`debug`/`info`/`warn`/`error`） | 前台运行服务端；加载 v2 配置与 `state_file`（v1/损坏明确拒绝启动且不覆盖）；`SIGINT`/`SIGTERM` 优雅停机（通知已认证会话 `EVENT_GOING_AWAY{reason:"server shutdown"}`、落盘 v2 状态后退出码 0）。日志走 stderr |
 | `healthcheck` | `--config`、`--addr`（默认由 `listen` 推导回环地址+同端口）、`--timeout`（默认 `5s`） | 用配置证书指纹固定 TLS 连本机 QUIC 做 `HELLO(protocol=2)`+`PING`，成功退出 0，否则非 0；供容器 `HEALTHCHECK` 与运维使用 |
-| `version` | — | 输出 `gamelink-server 0.2.4 (protocol v2)`（`-X main.version` 可覆盖前半版本） |
+| `version` | — | 输出 `gamelink-server 0.2.5 (protocol v2)`（`-X main.version` 可覆盖前半版本） |
 
-**`gamelink-client` 2.0.4**（全局旗标 `--data-dir DIR`、`--json`、`--timeout 秒` 必须写在子命令前；退出码：`0` 成功、`1` 失败、`2` 用法错误、`3` 指纹待确认。完整帮助以 `gamelink-client --help` 为准）
+**`gamelink-client` 2.0.5**（全局旗标 `--data-dir DIR`、`--json`、`--timeout 秒` 必须写在子命令前；退出码：`0` 成功、`1` 失败、`2` 用法错误、`3` 指纹待确认。完整帮助以 `gamelink-client --help` 为准）
 
 | 命令 | 用法与要点 |
 |---|---|
-| `version` / `help` | `gamelink-client --version` → `gamelink-client 2.0.4 (gamelink/2, ALPN gamelink/2)` |
+| `version` / `help` | `gamelink-client --version` → `gamelink-client 2.0.5 (gamelink/2, ALPN gamelink/2)`（`--help` 首行含 `v0.2.5`；`--json version` 报 `version=2.0.5`/`protocol=2`/`alpn=gamelink/2`） |
 | `profile show` / `profile nickname` | 查看全局昵称、只读设备名、当前设备指纹哈希（仅哈希）；`profile nickname <昵称>` 设置并同步所有在线身份，`--clear` 清空 |
 | `host list` / `host rename` / `host rm` | 列出服务器概览（固定状态、掩码、关联网络）；`--server ADDR --name 备注`；`--server ADDR` 移除未被房主网络引用的服务器 |
 | `host add` | `host add --server ADDR --host-key <建房密钥>`：添加/更新服务器与建房密钥（仅加密保存、仅显示掩码；**不接受 `--fingerprint`**）；返回后若未固定会提示执行 `host trust` |
@@ -205,7 +203,7 @@ QA 测试使用 `t.TempDir()` 生成合成证书/密钥/配置/状态，不读�
 | `network refresh` | `network refresh --network ID`：主动 `NETWORK_GET` + `INVITE_LIST` 刷新快照与可见邀请列表 |
 | `network delete` / `network remove` | `delete`：仅房主，显式永久删除服务端网络（`NETWORK_DELETE`；成员/邀请/隧道/封禁清除，在线成员终态）；`remove`：仅从本机移除档案与本地密钥（成员“忘记网络”；不向服务端发送删除） |
 | `member list` / `member role` / `member kick` | `member list --network ID`（成员数组：`member_id/role/device_name/nickname/online/joined_at/last_seen_at`）；`member role --network ID --member ID --role admin\|player\|guest`；`member kick --network ID --member ID`（拉黑指纹、删隧道、作废邀请、断开） |
-| `invite new` / `invite refresh` / `invite show` / `invite list` / `invite revoke` | `invite new --network ID [--ttl 1d\|3d\|7d\|never\|600\|600s]`（房主/管理员 1d/3d/7d/never；玩家只能 600；`--json` 返回 `code`/`invite_id`/`ttl_seconds`/`inviter_role`/`expires_at` 等；`code` 为仅自己的完整 `GLI2-...`）；`invite refresh --network ID`（玩家固定 600；房主/管理员沿用当前 TTL，默认 1d）；`invite show --network ID` 显示自己当前可分享的明文；`invite list --network ID` 先同步刷新 `RefreshNetwork` 再列出可见记录元数据（v0.2.1 引入、v0.2.2/v0.2.3/v0.2.4 沿用的 LN-002：一次性 CLI 进程也会立即得到完整可见历史，不会因初始 `INVITE_LIST` 未到而返回空/遗漏；同步失败不再静默，取消/超时按 CANCELED/TIMEOUT 报告）；`invite revoke --network ID --invite ID` |
+| `invite new` / `invite refresh` / `invite show` / `invite list` / `invite revoke` | `invite new --network ID [--ttl 1d\|3d\|7d\|never\|600\|600s]`（房主/管理员 1d/3d/7d/never；玩家只能 600；`--json` 返回 `code`/`invite_id`/`ttl_seconds`/`inviter_role`/`expires_at` 等；`code` 为仅自己的完整 `GLI2-...`）；`invite refresh --network ID`（玩家固定 600；房主/管理员沿用当前 TTL，默认 1d）；`invite show --network ID` 显示自己当前可分享的明文；`invite list --network ID` 先同步刷新 `RefreshNetwork` 再列出可见记录元数据（v0.2.1 引入、v0.2.2–v0.2.5 沿用的 LN-002：一次性 CLI 进程也会立即得到完整可见历史，不会因初始 `INVITE_LIST` 未到而返回空/遗漏；同步失败不再静默，取消/超时按 CANCELED/TIMEOUT 报告）；`invite revoke --network ID --invite ID` |
 | `tunnel list` / `tunnel create` / `tunnel update` | `tunnel list --network ID`；`tunnel create --network ID --name N --protocol tcp\|udp --local-port P --external-port P [--service-id ID]`；`tunnel update --network ID --service ID --name N --protocol tcp\|udp --local-port P --external-port P` |
 | `tunnel enable` / `disable` / `delete` / `lock` / `unlock` | `--network ID --service ID`：所有者启停/删除自己的；`lock`/`unlock` 按角色与锁级别（管理员仅锁玩家 `admin` 级/仅解 `admin` 级；房主可锁管理员/玩家为 `host` 级、可解任意级别） |
 | `tunnel toggle` / `tunnel check-port` | `tunnel toggle`：托盘语义跨所有在线网络切换自有非保留隧道，逐项打印 ok/skipped/failed；`tunnel check-port --network ID --protocol tcp\|udp --external-port P [--exclude-service ID]` 预检端口占用 |
@@ -226,6 +224,7 @@ QA 测试使用 `t.TempDir()` 生成合成证书/密钥/配置/状态，不读�
 - 成员/角色/邀请：`Members`、`SetMemberRole`、`KickMember`、`GenerateInvite`、`RefreshInvite`、`CurrentInvite`、`Invites`、`RevokeInvite`、`PreviewInvite`、`ImportInvite`。v0.2.1 引入、v0.2.2/v0.2.3/v0.2.4 沿用（LN-002）：`WaitReady` 返回/网络进入在线时初始 `INVITE_LIST` 已同步并应用，`Status().Invites` 立即包含当前角色可见的完整历史（含 `replaced`/`invalid` 等终态记录）；读取时按当前角色二次过滤，角色变化主动重拉。`RefreshNetwork` 不再静默吞邀请同步错误。完整契约见 [`client-v2-api.md`](client-v2-api.md)。
 - 自建隧道：`Tunnels/OwnTunnels`、`CreateTunnel/UpdateTunnel/SetTunnelEnabled/DeleteTunnel`、`LockTunnel/UnlockTunnel`、`CheckExternalPort`。
 - 托盘/状态/事件：`Status(id)`、`Statuses()`、`TunnelSwitchState()`、`ToggleAllTunnels(ctx)`、`Subscribe()/Unsubscribe(ch)`。
+- **v0.2.5 VLAN/扩展 API（client-v2-api.md §20；仅 Manager API，CLI 未新增子命令）**：能力 `QueryCapabilities(ctx,nid)`（`ServerCapabilities{Capabilities,VLANSupported,VLAN,Source:"query"|"hello",UnsupportedReason}`；旧服务端回退 HELLO、`VLANSupported=false`）；状态 `VLANStatus(nid)`、`NetworkStatus.VLAN`、`Permissions.CanManageVLANRooms/CanJoinVLAN`、`Event.Type=EventVLAN`；房间/租约 `RefreshVLAN`、`CreateVLANRoom`、`UpdateVLANRoom`、`DeleteVLANRoom`、`JoinVLAN`（+`JoinVLANAuto/JoinVLANStatic`）、`LeaveVLAN`、`RequestVLANLease`（+Auto/Static）、只读 `VLANRooms/VLANRoomDetail`、`VLANRoomInput.Validate()`；数据面 `SetVLANPacketHandler(func(VLANPacket))`、`SendVLANPacket(nid,ipPacket)`（源=租约 IP、≤`min(1500,cap.MaxPacketSize)`、按 `min(1200,cap.MaxDatagramSize,limits.MaxDatagramSize)` 分片，非阻塞/有界/UDP 语义）。全部业务方法成功返回最新 `(VLANStatus,error)`；超时/取消 `TIMEOUT/CANCELED`、关闭 `CLOSED`、旧服务端/未启用非终态 `VLAN_UNSUPPORTED`；13 个 VLAN 错误码 `ErrorText` 已映射中文。VLAN 数据面不修改既有 TCP/UDP 中继语义。
 
 **本地联调示例（思路；临时数据只放在被忽略的 `.tools/tmp/`，密钥用完即弃；所有命令在仓库根执行）**
 
@@ -291,26 +290,25 @@ pwsh -NoProfile -File scripts/check.ps1
 
 `check.ps1` 只覆盖根模块（`gofmt`、`go vet`、`go test ./...`、`go build ./...`），其中 `go test ./...` 包含 `tests/` 的独立 QA 套件（较慢，Windows 约 60–130 秒）。若修改了 `desktop/`，还需单独运行 `desktop/scripts/check.ps1`。CI 会运行同样的检查（根模块在 Linux，桌面在 Windows）。
 
-**当前验证边界（v0.2.4，如实披露）**：
+**当前验证边界（v0.2.5，如实披露；证据详见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13 与 [`release.md`](release.md) §3.3/§5）**：
 
-- **已在 Windows 开发机与本机 WSL2 Linux 实际执行（v0.2.4，独立 QA `t5/qa-verify-024`；详见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §12）**：根 `scripts/check.ps1` exit 0（72.4s：gofmt、vet、`go test ./...`、build）；`desktop/scripts/check.ps1` exit 0（`tsc --noEmit`、vitest 7 文件 67 用例、vite 生产构建 `index-ChNllan4.js` 361.58 kB / gzip 112.13 kB、Go gofmt/vet/test）；桌面 Go 无缓存 `go test ./... -count=1 -v` exit 0（`desktop` 含 `FullFlow`、`CloseReleaseAndRestart`、`MemberInviteHistoryAtOnline` 三个真实 `gamelink-server 0.2.4` + `client.Manager 2.0.4` 集成测试 + 6 个单测；`desktop/shell` 13 用例；**22 顶层 PASS + 3 子测试 PASS / 0 FAIL**，`Boot.About.Version=="0.2.4"`）；`dist/GameLink.exe` 发布候选 **15,796,736 字节（约 15.06 MB）/ SHA-256 `f182ae3069c13be3d8b3e0edebee3c404069c6458f391ba274bed411e00bf3ca`、PE `0.2.4`/`0.2.4.0`、mtime `2026-12-25 19:57:47 +08:00`**（`t4/desktop-v024` 重建，`t5` 只读复核一致且与 `desktop/README.md` 相符，未启动）。**Windows 原生（非 `-race`）**：QA04 `-count=300` **PASS 114.508s**、`-count=500` **PASS 199.691s**（0 FAIL / 0 PORT_CONFLICT）；`TestPortAllocator* -count=1` PASS 0.313s、`-count=50` PASS 13.049s；端口密集子集 `-run 'TestQA04|TestPort|TestQA05|TestQA06|TestQA07|TestQA08|TestQA01|TestQA03' -count=10` **PASS 191.826s**；`tests -count=2 -shuffle=on` **PASS 128.423s**（44 顶层×2）；Windows 无 `.git` 副本（270 文件、无 `.tools`）`go test ./tests/ -count=1 -v` **43 顶层 PASS + 1 SKIP / 0 FAIL，子测试 70 PASS**（唯一 SKIP 为按设计不递归的 `TestQA09_SourceCopyWithoutGit`）；QA09/QA10/SecretStoreMagicSync/OldVersionIncompatible/LN-002 全 PASS（`version_metadata_v024`；`candidates=267 textScanned=252 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 distinctIPv4Seen=37`）。**本机 WSL2 Ubuntu 24.04.5（Linux 6.18 系列内核（WSL2，microsoft-standard-WSL2），20 vCPU，Go 1.27.5，gcc 可用，`CGO_ENABLED=1`，最终工作树无 `.git` 副本 270 文件，单进程顺序）真实 Linux `-race`/Linux 运行**：QA04 `-count=500` 连续 **3/3 PASS**（131.481s / 136.753s / 133.169s；0 FAIL、0 PORT_CONFLICT、0 bind 错误、0 8s 超时）；`TestPortAllocator* -count=1` PASS 0.033s（Linux 上 wildcard 忙候选子断言实际执行通过）、`-race -count=3` PASS、定向 `-race -run '^TestPortAllocator|^TestQA04_ClientHostOfflineRestartAndDelete$' -count=10` PASS 7.002s；全量 `tests -count=2 -shuffle=on` PASS 57.226s；全量 `go test -race ./tests/ -count=1` **PASS 37.738s**（exit 0，0 FAIL，0 DATA RACE/panic）。**注意**：WSL2 的 `-race` 仅覆盖 `tests` 包，且 WSL2 是同一开发机上的虚拟化 Linux；**Windows 原生未启用 `-race`，不得称 Windows `-race` 通过**。负向对照/诊断（非最终代码）：旧分配序列 500,000 次回放 TCP 重名 232/UDP 重名 14；旧临时范围 `syncfix_a` 在 `qa_persistence_test.go:549` 捕获 guest `admin-udp` listener `bind: address already in use`（LN-R023-02 根因），最终夹具下不再出现。**历史外部证据（v0.2.3，继承）**：外部独立 Linux 完整 `-race ./...` 8/8、定向压力全过、LN-R022-01 closed，B1–B4/C1–C4 实机 PASS（含 B4/C-upgrade v0.2.0→v0.2.3）。**v0.2.4 自身的完整 `-race ./...` 多轮、外部 A5 与 Docker/systemd 0.2.4 实机仍待外部复测**；最终数字与命令证据见 QA 报告 §12、[`release.md`](release.md) 与 [`release-v0.2.4.md`](release-v0.2.4.md)。**`t7/release-v024` 最终集成复跑（2026-12-25，Windows 原生非 `-race`；日志 `.tools/tmp/release-v024/`，详见 [`final-acceptance-v0.2.4.md`](final-acceptance-v0.2.4.md) §4）**：根 `scripts/check.ps1` exit 0（73.4s）；`desktop/scripts/check.ps1` exit 0（13.6s，vitest 7 文件 67/67、`index-ChNllan4.js` 361.58 kB）；桌面无缓存 Go **22 顶层 + 3 子测试 PASS / 0 FAIL**（3.9s）；`tests -count=2 -shuffle=on -v` **88 PASS / 0 FAIL / 0 SKIP**（135.5s，44 顶层×2，seed `1798206589113774200`）；`TestPortAllocator* -count=50` **350 顶层 + 200 命名子测试 PASS / 0 FAIL**；QA04 `-count=300` **300/300 PASS**（94.212s）、`-count=500` **500/500 PASS**（171.734s），共 800 PASS / 0 FAIL / 0 PORT_CONFLICT / 0 bind 错误 / 0 超时；最终文档后 QA09/QA10 exit 0（QA09 `candidates=270 textScanned=255 binaryScanned=8 syntheticHostKeyHits=2 syntheticInviteVectorHits=3 distinctIPv4Seen=37`，QA10 全子测试 PASS）、文档自检 exit 0（41 Markdown / 37 目标 / 1220 链接 / 248 表格 / 0 违规）；无 `.git` 副本 270 文件（`hasGitDir=False`）`go build` exit 0（1.3s）+ 完整 `tests` **43 顶层 PASS + 1 SKIP / 0 FAIL，子测试 70 PASS**（墙钟 32.4s、`ok …/tests 31.669s`；唯一 SKIP 为按设计不递归的 `TestQA09_SourceCopyWithoutGit`）；Linux 交叉 build/vet/10 包 `test -c`/arm64 build 全 exit 0（16.0s，仅编译）；Windows `-race` 尝试因无 gcc 构建失败（exit 1）。`t7` 已清理旧 v0.2.3 `dist/` 文件与临时残留，当前 `dist/` 仅 `GameLink.exe` 候选。
-- **未在外部真实环境执行（需外部按 [`server-retest-v0.2.4.md`](server-retest-v0.2.4.md) 复测）**：**v0.2.4 自身的外部独立 Linux 主机 A5（最高优先）**——QA04 `-count=200`、`-count=300`（建议 `-count=500`）全部 PASS/0 FAIL/0 PORT_CONFLICT（关闭 LN-R023-01 的直接依据）、`TestPortAllocator*` 回归、其它端口密集/restart 多轮与整体 `tests`；**A3 多轮完整 `CGO_ENABLED=1 go test -race -count=1 ./...` 连续至少 5 轮（建议 8 轮）**全部 exit 0/0 DATA RACE/0 FAIL + `client -race -run '^TestMultiOwnerTCPAndUDP$' -count=100 -v`、owner-ready `-race -count=100`、restart `-race -count=20/50`、同步 3 测试 `-race -count=20`、client 全包 `-race -count=3 -shuffle=on`、`TestQA05_V023MemberReconnectUDPRecovery -race -count=50`、`TestPortAllocator* -race`、Unix 属主回归（v0.2.3 已 8/8 PASS，v0.2.4 改了 `tests/` 端口分配器须重新回归）；A2/A4.4/A4.6。**v0.2.4 自身的 Docker 8443/udp 与 systemd 443/udp 0.2.4 实机冒烟**（本机 Docker 不可用、QA10 仅静态审查并记录 `DOCKER-UNAVAILABLE`；v0.2.3 外部 B1–B4/C1–C4 已 PASS，但 0.2.4 版本字符串须自行冒烟；可选 B4/C-upgrade v0.2.0→v0.2.4 仅附带 compat 时，已无必跑升级缺口）。**LN-R023-02 产品运行时未修复**（仅测试侧规避与文档指引；Windows 未复现）。**历史外部证据**：v0.2.3 外部独立 Linux 已完成完整 `-race` 8/8、定向压力全过（LN-R022-01 closed）与 B1–B4/C1–C4 实机 PASS（含 B4/C-upgrade v0.2.0→v0.2.3）；这些不替代 v0.2.4 自身复验。
-- **其它未实跑**：Windows 开发机原生 `-race` 未运行（本机 `CGO_ENABLED=0` 无 gcc；真实 `-race` 证据来自 WSL2 Linux，且 WSL2 不是外部独立主机）；真实硬件（`MachineGuid`+SMBIOS UUID）指纹采集与“换硬件后变化”未在真实硬件上验证（测试经 `Options.FingerprintFunc` 注入合成哈希）；真实公网/WAN、跨 NAT、路径 MTU（阶段 D 需真实云测试机 + 第二台外网主机；4 vCPU VM 足以做功能/正确性验证但不能替代公网第二主机）；真实 Windows 通知区托盘点击/动态菜单刷新、WebView2 窗口隐藏/恢复、关闭询问弹窗、`WM_QUERYENDSESSION` 关机放行、任务栏最小化与托盘隐藏差异、SmartScreen/代码签名（需交互式桌面人工按 `desktop/README.md` 第 7 节复核；`t4`/`t5` 未启动 v0.2.4 release exe）；真实 Windows 人工复核按 `server-retest-v0.2.4.md` 阶段 W 如实标 `NOT RUN`，直到有人在实际桌面会话完成；GitHub Actions 实际运行、第三方供应链审计未做；**captain 冻结尚未执行**：v0.2.4 源码归档、新版 `dist/SHA256SUMS`、`RETEST-HANDOFF-v0.2.4.md`、可选 `dist/compat/` 兼容输入与 annotated `v0.2.4` 标签待 captain 在最终提交上生成；`t7/release-v024` 已完成最终集成并产出 [`final-acceptance-v0.2.4.md`](final-acceptance-v0.2.4.md)，已清理旧 v0.2.3 `dist/` 文件，当前 `dist/` 仅含 `GameLink.exe` 候选（无 v0.2.4 归档或校验文件）。
-- 根模块与桌面模块的既有 v1 测试已按 v2 语义重写；旧报告 [`tests/QA-REPORT-v0.2.0.md`](../tests/QA-REPORT-v0.2.0.md) 与 [`tests/QA-REPORT-v0.1.1.md`](../tests/QA-REPORT-v0.1.1.md) 仅作历史。
+- **已在 Windows 开发机与本机 WSL2 Linux 实际执行（v0.2.5，`t9/qa-v025`）**：根 `scripts/check.ps1` exit 0（gofmt/vet/`go test ./...`/build；tests 96.815s）；`desktop/scripts/check.ps1` exit 0（`tsc --noEmit`、vitest **8 文件 72 用例**、vite 生产构建）；桌面无缓存 `go test ./... -count=1 -v` **28 顶层 PASS / 0 FAIL**（含 `ext_manager_test.go` 扩展 fake 流程与真实 server 集成）；`dist/GameLink.exe` 候选 **16,531,968 B / SHA-256 `e95738133452faa6f80c3bc635166672df286fa6de1a54902784813458f36da3` / PE `0.2.5`/`0.2.5.0`**（与 `desktop/build/bin/GameLink.exe` 字节一致；未启动、未签名）；扩展候选 zip **1,998,714 B / `cdb3cd3d4c5023e141564b971ef3f21dc9e9f420c484e865e1ba6492f2dff2b3`** 与签名清单/生产公钥验签一致。provider：`pkg/extmanifest`+`cmd/gamelink-extsign -count=20`、`extensions/virtual-lan/... -count=5`（Windows 真实命名管道）、`client -run VLAN -count=5`、`server -run VLAN -count=5` 全 PASS。QA：QA06 `-count=200` **200/200**；QA04 `-count=300`/`-count=500` PASS；QA11/12/13 `-count=10 -shuffle=on` **70/70**；Windows 全量 `tests -count=2 -shuffle=on` 两轮各 **102 PASS / 0 FAIL**；无 `.git` Windows 副本 `50 PASS / 1 设计 SKIP`；WSL2 全量 shuffle **100 PASS / 2 设计 SKIP**、全量 `-race ./tests -count=1` **50 PASS / 1 设计 SKIP / 0 DATA RACE**、QA11/12/13 `-race -count=3` **21 PASS**、extmanifest/extsign、扩展、client/server VLAN、QA06/QA04 定向 `-race` 全 PASS、日志 0 DATA RACE/0 panic；Linux amd64 `build`/`vet`/15 包 `test -c` 与 arm64 `build` 交叉 exit 0（仅编译）。
+- **尚未执行的外部/实机项（NOT RUN；需外部按 [`server-retest-v0.2.5.md`](server-retest-v0.2.5.md) 与人工清单复核）**：真实 GitHub Actions/Release 在线签名发布与在线下载（Secret 注入、`EXT_VLAN_SIGNING_KEY`、创建/更新 `ext-vlan-v1.0.0`、签名清单推送/在线 `raw.githubusercontent.com` 获取；由 captain 发布阶段核验）；真实 Wintun 驱动加载/适配器创建/IPv4/MTU/IPv6 绑定禁用、`GameLinkVlanHelper` 真实 SCM 安装/启动/停止/升级/卸载、UAC 弹窗/取消、防火墙规则/Private 网络位置实际生效与清理、服务上下文管道 ACL 跨用户隔离、休眠/唤醒恢复、桌面崩溃自动清理/重连；真实双机单播/子网广播/受限广播/mDNS(5353)/SSDP(1900)/游戏局域网发现；真实 `dist/GameLink.exe` 启动、WebView2 渲染、扩展页/UAC 对话框/托盘/关闭弹窗人工交互与 SmartScreen（exe 未签名）；外部独立 Linux/云主机多轮完整 `CGO_ENABLED=1 go test -race ./...`、长稳/公网/WAN/NAT（WSL2 是同一开发机虚拟化 Linux，不是外部主机）；Docker/systemd 0.2.5 镜像/服务实机与 v0.2.4→v0.2.5 升级冒烟（本机无 Docker/systemd，QA10 记 `DOCKER-UNAVAILABLE`）；Windows 原生 `-race`（工具链默认 `CGO_ENABLED=0`）；最终 `t11/release-v025` 的差异审计/最终快照/归档 `dist/SHA256SUMS`/`final-acceptance-v0.2.5.md` 与 `git archive` 归档。**未执行前不得写成已通过。**
+- **历史证据**：v0.2.3 外部独立 Linux 的完整 `-race` 8/8、B1–B4/C1–C4 与 v0.2.0→v0.2.3 保数据升级、v0.2.4 的 LN-R023-01 关闭均为历史；v0.2.5 未回退这些修复（LN-R023-02 产品运行时未改，见 [`faq.md`](faq.md) G4），但外部结论须以 v0.2.5 自身任务书结果为准。`-race` 仅 Linux（WSL2/外部主机）；Windows 原生 race 未跑。
 
 ## 6. 图形客户端（`desktop/`）
 
-`desktop/` 是独立的 Wails v2.17.4 工程（独立 Go module `github.com/game-link/game-link/desktop`，通过 `replace github.com/game-link/game-link => ../` 引用根模块的 `client` 包；`desktop/wails.json` 的 `name`/`outputfilename` 为 `GameLink`，`productVersion=0.2.4`；前端位于 `desktop/frontend`，Vite + React 19），负责：
+`desktop/` 是独立的 Wails v2.17.4 工程（独立 Go module `github.com/game-link/game-link/desktop`，通过 `replace github.com/game-link/game-link => ../` 引用根模块的 `client` 包；`desktop/wails.json` 的 `name`/`outputfilename` 为 `GameLink`，`productVersion=0.2.5`；前端位于 `desktop/frontend`，Vite + React 19），负责：
 
 > 界面功能、命令、截图与真实模式细节以 [`desktop/README.md`](../desktop/README.md) 为准；本节为开发文档视角的摘要。
 
-- **界面**：暗色中文，侧边栏「网络 / 隧道、日志、设置、关于」；网络页筛选「我创建的 / 我加入的」、右上角「导入邀请码」「创建网络」；网络卡片含状态开关、**隧道面板**（添加隧道/编辑/启停/锁定/解锁/删除，所有者双层显示、角色徽标、状态标签与锁定者说明、上限/配额提示）、**成员面板**（角色徽标、昵称/设备名双层显示、在线/离线、加入时间、最近在线、角色调整/移出）、**邀请码面板**（「我的邀请码」生成/更换/撤销/复制、时长选项：房主/管理员 1 日/3 日/7 日/长期、玩家固定 600 秒无时长控件；可见记录表与撤销）；「删除网络」为房主显式永久删除。
+- **界面**：暗色中文，侧边栏「网络 / 隧道、扩展、日志、设置、关于」（v0.2.5 新增「扩展」入口，可在有更新版本时显示「更新」徽标；扩展页含官方扩展卡片/系统服务与虚拟网卡状态/扩展日志/虚拟局域网房间与租约/加入与变更/离开；`VLANRoomModal` 本地预检房间名称/子网/池/静态范围，后端错误原样显示；访客只读不渲染管理/加入/编辑入口；既有页面静态文案精简，日志/错误/诊断与安全确认不变）；网络页筛选「我创建的 / 我加入的」、右上角「导入邀请码」「创建网络」；网络卡片含状态开关、**隧道面板**（添加隧道/编辑/启停/锁定/解锁/删除，所有者双层显示、角色徽标、状态标签与锁定者说明、上限/配额提示）、**成员面板**（角色徽标、昵称/设备名双层显示、在线/离线、加入时间、最近在线、角色调整/移出）、**邀请码面板**（「我的邀请码」生成/更换/撤销/复制、时长选项：房主/管理员 1 日/3 日/7 日/长期、玩家固定 600 秒无时长控件；可见记录表与撤销）；「删除网络」为房主显式永久删除。
 - **设置页**：「个人资料」（全局昵称 + 只读设备名）；「启动时自动连接已启用的网络」；「关闭主窗口时」（每次询问/最小化到托盘/直接退出）；「中继服务器与建房密钥」（添加/编辑/删除，掩码 `glhost_••••<末4位>`；未固定指纹的服务器有「验证指纹」→「确认服务器指纹」对话框展示完整 SHA-256 →「确认并固定指纹」；被房主网络引用的服务器不可改址/删除）；「数据与安全」（凭据存储 DPAPI `secrets.dat`、内存日志、回环、版本说明）。日志页：级别/范围/关键词筛选、复制、清空（二次确认）。关于页：版本/运行时/存储说明、「复制诊断信息」。
-- **真实后端**：`desktop/live_backend.go` 把 `Backend` 接口映射到真实 `client.Manager` v2（`Statuses/Status` → DTO，`CreateHostNetwork+GenerateInvite`、`DeleteHostNetwork`、`ImportInvite`、`SetMemberRole/KickMember`、`GenerateInvite/RevokeInvite`、隧道 CRUD/启停/锁/解锁、`ToggleAllTunnels`、`HostInfo*/Add/Rename/Remove/ChangeAddress/Probe/Confirm`、`Close`、`Subscribe` 事件循环）；`App` 维护关闭状态机、托盘控制器（`TunnelSwitchState` 驱动菜单）、`autoConnect` 与 `desktop.json` 偏好叠加、`gamelink:event` 事件桥（`state-changed`/`toast`/`close-requested`）。错误经 `*client.Error.Message` 本地化为中文。原 Go Mock 后端已删除；生产前端构建（`__GAMELINK_ALLOW_MOCK__=false`）裁剪 TS Mock 与演示种子，exe 内不含演示存储键/邀请码/演示设备名；浏览器 `npm run dev` 与 vitest 仍用 Mock/测试夹具，仅供界面预览与前端测试，不代表真实核心（缺失 Wails 绑定的生产 dist 会明确报错而不是回退演示）。
+- **真实后端**：`desktop/live_backend.go` 把 `Backend` 接口映射到真实 `client.Manager` v2（`Statuses/Status` → DTO，`CreateHostNetwork+GenerateInvite`、`DeleteHostNetwork`、`ImportInvite`、`SetMemberRole/KickMember`、`GenerateInvite/RevokeInvite`、隧道 CRUD/启停/锁/解锁、`ToggleAllTunnels`、`HostInfo*/Add/Rename/Remove/ChangeAddress/Probe/Confirm`、`Close`、`Subscribe` 事件循环；v0.2.5 新增 `ext_manager.go` 官方清单验签/下载校验/原子安装/更新回滚/卸载/状态与日志、`vlan_orchestrator.go` 按权威租约对齐 helper `enable/update_lease/disable` 与双向数据帧、`vlan_ipc.go`/`vlan_runtime_windows.go` + 非 Windows stub、`live_extensions.go`/`app_extensions.go` 导出扩展与 VLAN 方法；长耗时扩展操作不持 `App.mu`；`Close` 先 `Shutdown` helper 再 `Manager.Close`）；`App` 维护关闭状态机、托盘控制器（`TunnelSwitchState` 驱动菜单）、`autoConnect` 与 `desktop.json` 偏好叠加、`gamelink:event` 事件桥（`state-changed`/`toast`/`close-requested`）。错误经 `*client.Error.Message` 本地化为中文。原 Go Mock 后端已删除；生产前端构建（`__GAMELINK_ALLOW_MOCK__=false`）裁剪 TS Mock 与演示种子，exe 内不含演示存储键/邀请码/演示设备名；浏览器 `npm run dev` 与 vitest 仍用 Mock/测试夹具，仅供界面预览与前端测试，不代表真实核心（缺失 Wails 绑定的生产 dist 会明确报错而不是回退演示）。
 - **托盘**：`desktop/tray.go`/`tray_windows.go`（`github.com/energye/systray v1.0.3`，纯 Go Win32 通知区，无 cgo、无额外运行时；应用图标内嵌）；`desktop/shell/tray.go` 为平台无关菜单状态模型（文案/置灰/动态更新）。左键单击/双击显示窗口；右键「显示主窗口 / 动态 开启或关闭所有隧道 / 退出 Game Link」；退出直退。隐藏窗口不调用任何 `Manager` 方法。
 - **关闭偏好**：`desktop/shell/close.go` 三态 `ask/tray/quit`（未知/空归一为 `ask`）；`OnBeforeClose` 对 Ask 阻止关闭并发 `close-requested`（前端 `CloseBehaviorDialog`：默认焦点「最小化到托盘」、Esc=最小化、未勾选不保存、勾选才记住），对 Tray 仅 `runtime.WindowHide` 并阻止关闭，对 Quit/显式退出放行；`OnShutdown` 才停止托盘/关机监听并 `backend.Close()`（`Manager.Close` 幂等并发安全）；`shutdown_windows.go` 监听 `WM_QUERYENDSESSION`/`WM_ENDSESSION` 后一律放行。`desktop.json` 原子写入（`version`、`closeBehavior`、可选 `autoConnect`；0600；兼容读取旧版 v1 文件）。
-- **真实集成测试**：`desktop/integration_v2_test.go` 自构建并启动真实 `gamelink-server` v2 子进程（合成证书/密钥/`127.0.0.1` 临时端口）+ 真实 `client.Manager` v2，经 App 绑定层覆盖服务器 TOFU/编辑、建房/邀请替换撤销、访客入网/GLI1 拒绝、昵称双向同步、访客→玩家→管理员及越权拒绝、玩家配额/端口冲突/管理员锁/房主锁升级/解锁/删除恢复、房主与管理员的隧道边界、托盘 toggle（房主关闭/开启；锁定管理员置灰不绕过；玩家启用 1 跳过 1 摘要）、踢出（终态 `KICKED`/拉黑/日志）、删除网络（`NETWORK_DELETED`）、真实退出释放（房主离线成员与成员隧道仍在线）、幂等 `Close`、同数据目录重启恢复与 `StartAutoConnect` 自动上线。v0.2.1 引入、v0.2.2/v0.2.3/v0.2.4 沿用的 `desktop/invite_sync_ln002_test.go`（`TestDesktopIntegrationV2MemberInviteHistoryAtOnline`）：真实 server 0.2.4 子进程 + 真实 client.Manager 2.0.4，管理员生成/替换邀请码后桌面快照含 replaced+active 完整历史且不含房主；真实退出 + 同数据目录重启后 `WaitReady` 返回立即 `GetBootstrap`（无 sleep/轮询）及首份 `online` 的 `state-changed` 推送都含完整历史与恢复的当前 GLI2 明文；降为玩家后仅自己历史且明文清除。
-- **构建产物**：Wails 原始输出 `desktop/build/bin/GameLink.exe`，`desktop/scripts/build.ps1` 复制到仓库根 `dist/GameLink.exe`。**v0.2.4 发布候选**：**15,796,736 字节 / 约 15.06 MB**，SHA-256 **`f182ae3069c13be3d8b3e0edebee3c404069c6458f391ba274bed411e00bf3ca`**（`t4/desktop-v024` 重建并覆盖 `dist/GameLink.exe`；`dist` 与 `desktop/build/bin` 字节一致、同哈希、同 mtime `2026-12-25 19:57:47`（+08:00）；独立 QA `t5` 只读复核一致、未启动；最终以冻结后 Release 附件随附 `SHA256SUMS` 与实际文件为准），PE `FileVersion`/`ProductVersion=0.2.4`（固定版本 `0.2.4.0`）、`FileDescription=Game Link（鸽链）桌面客户端`、`ProductName=Game Link（鸽链）`；`go version -m` 含 dep `github.com/game-link/game-link => ../ (devel)`；exe 字节扫描含「旧版 GLI1 邀请码不兼容 v0.2.4」、不含 v0.2.3/v0.2.2 及演示标记；单文件内嵌前端与图标，无安装器。v0.2.4 桌面仅版本元数据、版本相关文案/测试期望与重建，未改依赖/协议/DTO/前端业务逻辑。**历史 v0.2.3 产物**：15,796,736 字节 / `d08f2316a7c91aceb722e42ccc82bf98409f750151a74d8667363e2022a5c9fc`（PE `0.2.3`/`0.2.3.0`），仅作历史记录，**不是 v0.2.4 的校验值**（与 v0.2.4 字节数相同但哈希不同，必须用新 SHA-256 校验）。**历史 v0.2.2 产物**：15,794,176 字节 / `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`（PE `0.2.2`/`0.2.2.0`）。**历史 v0.2.1 产物**：15,794,176 字节 / `e2ba25a36b740e3d4f4bbfac99ca8c0887b5bb18cf3f3e6b771cc6d660bd7434`（PE `0.2.1`/`0.2.1.0`）。**历史 v0.2.0 产物**：15,782,400 字节 / `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`（PE `0.2.0`/`0.2.0.0`）；v0.1.1（15,242,752 字节 / `a456476f…2bb748`）与 v0.1.0（`e7cef248…ebdf90`）亦仅作历史，见归档的 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release-v0.2.2.md`](release-v0.2.2.md)、[`release-v0.2.1.md`](release-v0.2.1.md)、[`release-v0.2.0.md`](release-v0.2.0.md)、[`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.0.md`](release-v0.1.0.md)。`desktop/screenshots/mock-preview/` 若存在，是浏览器 TS Mock 界面设计预览（带演示模式字样与虚构数据），不是真实 exe 运行截图。
+- **真实集成测试**：`desktop/integration_v2_test.go` 自构建并启动真实 `gamelink-server` v2 子进程（合成证书/密钥/`127.0.0.1` 临时端口）+ 真实 `client.Manager` v2，经 App 绑定层覆盖服务器 TOFU/编辑、建房/邀请替换撤销、访客入网/GLI1 拒绝、昵称双向同步、访客→玩家→管理员及越权拒绝、玩家配额/端口冲突/管理员锁/房主锁升级/解锁/删除恢复、房主与管理员的隧道边界、托盘 toggle（房主关闭/开启；锁定管理员置灰不绕过；玩家启用 1 跳过 1 摘要）、踢出（终态 `KICKED`/拉黑/日志）、删除网络（`NETWORK_DELETED`）、真实退出释放（房主离线成员与成员隧道仍在线）、幂等 `Close`、同数据目录重启恢复与 `StartAutoConnect` 自动上线。v0.2.1 引入、v0.2.2/v0.2.3/v0.2.4 沿用的 `desktop/invite_sync_ln002_test.go`（`TestDesktopIntegrationV2MemberInviteHistoryAtOnline`）：真实 server 0.2.5 子进程 + 真实 client.Manager 2.0.5，管理员生成/替换邀请码后桌面快照含 replaced+active 完整历史且不含房主；真实退出 + 同数据目录重启后 `WaitReady` 返回立即 `GetBootstrap`（无 sleep/轮询）及首份 `online` 的 `state-changed` 推送都含完整历史与恢复的当前 GLI2 明文；降为玩家后仅自己历史且明文清除。
+- **构建产物**：Wails 原始输出 `desktop/build/bin/GameLink.exe`，`desktop/scripts/build.ps1` 复制到仓库根 `dist/GameLink.exe`。**v0.2.5 发布候选**：**16,531,968 字节 / 约 15.77 MB**，SHA-256 **`e95738133452faa6f80c3bc635166672df286fa6de1a54902784813458f36da3`**（`t7/desktop-extension-v025` 重建并复制到 `dist/GameLink.exe`；`dist` 与 `desktop/build/bin` 字节一致、同哈希、同 mtime `2026-12-27 01:43:30`（+08:00）；独立 QA `t9` 只读复核一致、未启动；最终以冻结后 Release 附件随附 `SHA256SUMS` 与实际文件为准），PE `FileVersion`/`ProductVersion=0.2.5`（固定版本 `0.2.5.0`）、`FileDescription=Game Link（鸽链）桌面客户端`、`ProductName=Game Link（鸽链）`；`go version -m` 含 dep `github.com/game-link/game-link => ../ (devel)`；内嵌生产前端 `index-CjP1W7Ek.js` 390.88 kB / gzip 119.26 kB、`index-B8WyJglK.css` 98.30 kB；exe 字节扫描含「旧版 GLI1 邀请码不兼容 v0.2.5」、`extension-update-badge`、`server-upgrade-notice`、`ext-log-list` 等标记，不含 `v0.2.4`/`v0.2.3`/演示存储键/演示邀请码/演示设备名；单文件内嵌前端与图标，无安装器。**v0.2.5 桌面真实改动**：扩展管理/编排/运行时/UI 与版本元数据，未改依赖/协议常量。**历史 v0.2.4 产物**：15,796,736 字节 / `f182ae3069c13be3d8b3e0edebee3c404069c6458f391ba274bed411e00bf3ca`（PE `0.2.4`/`0.2.4.0`），仅历史，不是 v0.2.5 校验值。**历史 v0.2.3 产物**：15,796,736 字节 / `d08f2316a7c91aceb722e42ccc82bf98409f750151a74d8667363e2022a5c9fc`（PE `0.2.3`/`0.2.3.0`），仅作历史记录，**不是 v0.2.4 的校验值**（与 v0.2.4 字节数相同但哈希不同，必须用新 SHA-256 校验）。**历史 v0.2.2 产物**：15,794,176 字节 / `c321aa3e0b500514a18ba1edb02650ed5dd49879c5016ae20a3a59767ef2e71b`（PE `0.2.2`/`0.2.2.0`）。**历史 v0.2.1 产物**：15,794,176 字节 / `e2ba25a36b740e3d4f4bbfac99ca8c0887b5bb18cf3f3e6b771cc6d660bd7434`（PE `0.2.1`/`0.2.1.0`）。**历史 v0.2.0 产物**：15,782,400 字节 / `ab228e5b2a6cfe3be38d721f4b411796e642ae258803d6ae6f63a15ee74da6a2`（PE `0.2.0`/`0.2.0.0`）；v0.1.1（15,242,752 字节 / `a456476f…2bb748`）与 v0.1.0（`e7cef248…ebdf90`）亦仅作历史，见归档的 [`release-v0.2.3.md`](release-v0.2.3.md)、[`release-v0.2.2.md`](release-v0.2.2.md)、[`release-v0.2.1.md`](release-v0.2.1.md)、[`release-v0.2.0.md`](release-v0.2.0.md)、[`release-v0.1.1.md`](release-v0.1.1.md)、[`release-v0.1.0.md`](release-v0.1.0.md)。`desktop/screenshots/mock-preview/` 若存在，是浏览器 TS Mock 界面设计预览（带演示模式字样与虚构数据），不是真实 exe 运行截图。
 
 **构建与运行要求**
 
@@ -329,29 +327,29 @@ cd desktop/frontend
 npm ci
 npm run build      # tsc --noEmit && vite build（生产构建，__GAMELINK_ALLOW_MOCK__=false，裁剪 Mock 与演示种子）
 npm run dev        # http://127.0.0.1:5173，仅开发预览使用 TS Mock 数据
-npm test           # vitest run：7 个文件 67 项（nickname/validators/permissions/tray/mock bridge/wails bridge/app UI）
+npm test           # vitest run：8 个文件 72 项（既有 nickname/validators/permissions/tray/mock bridge/wails bridge/app UI + v0.2.5 extensions 扩展页/VLAN UI）
 ```
 
 - 桌面开发热重载：`pwsh -NoProfile -File desktop/scripts/dev.ps1`（`wails dev`，需要可用的桌面会话）。
 - 桌面质量门：`pwsh -NoProfile -File desktop/scripts/check.ps1`（前端 typecheck + test + build；Go `gofmt` + `vet` + `test`，含真实集成），与根模块的 `scripts/check.ps1` 相互独立。仅 Go：`cd desktop; pwsh -NoProfile -File ..\scripts\go.ps1 test ./... -count=1`。
 - 运行要求：Windows 10 2004 (19041) 及以上或 Windows 11 x64；需要 Microsoft Edge WebView2 Runtime（Windows 11 通常自带）；普通用户权限即可，无需管理员。exe 未做代码签名，首次运行可能触发 Windows SmartScreen「未知发布者」提示，不要承诺无警告。
-- **数据目录与文件（v0.2.4）**：默认 `%APPDATA%\GameLink`（`client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（隔离测试/便携运行；核心以 `0700` 创建）。目录内：`secrets.dat`（建房密钥/自己的邀请密钥明文/设备种子；`GLDPAPI2` 前缀 + DPAPI `CryptProtectData` 当前用户作用域 + v2 entropy 的密文，无明文；旧 `GLDPAPI1` 不兼容）、`config.json`（`version: 2` 非敏感档案：全局昵称、服务器、网络档案含成员 ID/当前角色/指纹哈希/设备名/自建隧道登记/自己的邀请摘要）、`state.json`（v2 客户端终态/回退设备名）、`desktop.json`（`closeBehavior`、`autoConnect`）。桌面日志仅在内存环形缓冲（最多 500 条，重启清空，不落盘、不上传）；桌面后端不读写明文密钥，只显示核心返回的掩码。集成/QA 断言 `secrets.dat` 以 `GLDPAPI2` 开头且不含 `glhost_`/`GLI2-`/邀请哈希/载荷明文；`config.json`/`state.json`/`desktop.json`/日志同样不含明文密钥，重启同目录后成功解密取回同一邀请码。
-- **旧版数据不兼容**：v0.2.4 的 `client.NewManager` 遇到 v1 `config.json` 返回明确版本错误（启动页/CLI 显示）；需清空旧数据目录或改用新目录，重新配置服务器/建房密钥（来自 v0.2.4 `init`）并导入新的 `GLI2` 邀请码。
+- **数据目录与文件（v0.2.5）**：默认 `%APPDATA%\GameLink`（`client.DefaultDataDir()`；首次启动按需创建），可用环境变量 `GAMELINK_DATA_DIR` 覆盖（隔离测试/便携运行；核心以 `0700` 创建）。目录内：`secrets.dat`（建房密钥/自己的邀请密钥明文/设备种子；`GLDPAPI2` 前缀 + DPAPI `CryptProtectData` 当前用户作用域 + v2 entropy 的密文，无明文；旧 `GLDPAPI1` 不兼容）、`config.json`（`version: 2` 非敏感档案：全局昵称、服务器、网络档案含成员 ID/当前角色/指纹哈希/设备名/自建隧道登记/自己的邀请摘要）、`state.json`（v2 客户端终态/回退设备名）、`desktop.json`（`closeBehavior`、`autoConnect`）。**v0.2.5 扩展新增**：`%APPDATA%\GameLink\extensions\virtual-lan\<version>\`（经验证解压的官方扩展文件）、`%APPDATA%\GameLink\extensions-state.json`（启用偏好/安装版本/摘要），以及经 UAC 安装的 `%ProgramFiles%\GameLink\Extensions\virtual-lan\<version>\`、`GameLinkVlanHelper` 服务与 `HKLM\SOFTWARE\GameLink\VlanHelper`。桌面日志仅在内存环形缓冲（最多 500 条，重启清空，不落盘、不上传）；扩展管理日志 `extension-center.logs` 保留最近 300 条原始消息（含 helper 事件，原文不改写），供扩展页展示。桌面后端不读写明文密钥，只显示核心返回的掩码。集成/QA 断言 `secrets.dat` 以 `GLDPAPI2` 开头且不含 `glhost_`/`GLI2-`/邀请哈希/载荷明文；`config.json`/`state.json`/`desktop.json`/日志同样不含明文密钥，重启同目录后成功解密取回同一邀请码。
+- **旧版数据不兼容**：v0.2.5 的 `client.NewManager`（与 v0.2.4 相同）遇到 v1 `config.json` 返回明确版本错误（启动页/CLI 显示）；需清空旧数据目录或改用新目录，重新配置服务器/建房密钥（来自 v0.2.5 `init`）并导入新的 `GLI2` 邀请码。
 - **注意事项**：不要在 `desktop/` 源码、前端资源或截图中写入真实服务器地址、建房密钥、邀请码、真实指纹或本机用户名/路径；测试只注入合成指纹/设备名。前端构建产物（`desktop/frontend/dist/`）、`node_modules/`、`dist/`、`build/bin/`、`*.exe` 等都在 `.gitignore` 中，不要提交；`desktop/build/` 下需跟踪的图标/manifest/版本资源不忽略，发布/归档以当前仓库实际文件为准。根模块的 `scripts/check.ps1` 不覆盖 `desktop/`；改动绑定层时请同时运行 `desktop/` 自己的检查与根模块检查。
 
-## 7. 编码约定（v0.2.4）
+## 7. 编码约定（v0.2.5）
 
 - **格式**：`gofmt` 必须无差异；导出标识符写清文档注释（中文即可，与现有代码风格一致）。
 - **错误语义**：控制响应只依赖 `error.code`（`protocol.Code*`），不要依赖 `message` 文本；连接关闭用 `protocol.ConnErr*`（含 `ConnErrNetworkDeleted`）；中继流用 `protocol.RelayErr*`（`0x2001–0x200C`，含 `OWNER_OFFLINE/TUNNEL_DISABLED/TUNNEL_LOCKED/QUOTA_DISABLED/GUEST_RETAINED`）。客户端自有错误码见 `client.ErrCode*` 与 [client-v2-api.md](client-v2-api.md) §2。新增/修改错误码先改协议文档与 `pkg/protocol`。
 - **角色与权限**：角色是 `uint8` 枚举 1..4，JSON 中为整数；服务端每次请求读成员当前角色并用 `pkg/protocol/roles.go` 的 `Can*` 辅助强制；客户端/界面用同一套规则预检，不复制出第二套矩阵。任何权限检查都以服务端为准。
-- **指纹与隐私**：原始硬件标识只允许出现在平台采集函数局部变量；跨函数/跨层只传 `protocol.DeviceFingerprintHash`。日志、错误信息、`message`、事件、快照、`state_file` 元数据中**禁止**出现原始分量、邀请密钥明文、建房密钥、设备种子、签名、中继负载；`state_file` 仅保存哈希与元数据。非 Windows 的合成指纹/文件密钥存储必须保持“仅测试”语义，不放宽 Windows 断言；当前 `client/secret_other.go` 的测试回退容器魔数是 **`GLFILE2`**（`secrets.json`，0600，`file-test-fallback`），v0.2.1 的 LN-001 已让测试/文档与实现同步，v0.2.3 与 v0.2.4 均未改动 `client/secret_*.go`；不要改回旧魔数或写成生产格式。Windows 生产始终是 `GLDPAPI2`/`secrets.dat`。
-- **状态/持久化**：v2 状态变更遵循协议不变量（锁 actor 约定、玩家配额/访客保留标记、active 邀请唯一/角色一致/邀请者有效、`key_hash` 全记录唯一、`expires_at=created_at+ttl`、历史上限 128、隧道 `online` 不持久化）。每次成功变更先原子落盘再回成功；失败不得半应用。启动拒绝 v1/损坏状态且不覆盖旧文件。`ServerState.Validate` 过严先报告 architect，不要绕过。
+- **指纹与隐私**：原始硬件标识只允许出现在平台采集函数局部变量；跨函数/跨层只传 `protocol.DeviceFingerprintHash`。日志、错误信息、`message`、事件、快照、`state_file` 元数据中**禁止**出现原始分量、邀请密钥明文、建房密钥、设备种子、签名、中继负载；`state_file` 仅保存哈希与元数据。非 Windows 的合成指纹/文件密钥存储必须保持“仅测试”语义，不放宽 Windows 断言；当前 `client/secret_other.go` 的测试回退容器魔数是 **`GLFILE2`**（`secrets.json`，0600，`file-test-fallback`），v0.2.1 的 LN-001 已让测试/文档与实现同步，v0.2.3、v0.2.4 与 v0.2.5 均未改动 `client/secret_*.go`（v0.2.5 新增 VLAN 不改密钥存储）；不要改回旧魔数或写成生产格式。Windows 生产始终是 `GLDPAPI2`/`secrets.dat`。日志/错误事件新增限制：不得记录 VLAN IPv4 载荷、扩展下载内容、helper 凭据；`extension-center.logs` 只原样保留既有错误/日志文本。
+- **状态/持久化**：v2 状态变更遵循协议不变量（锁 actor 约定、玩家配额/访客保留标记、active 邀请唯一/角色一致/邀请者有效、`key_hash` 全记录唯一、`expires_at=created_at+ttl`、历史上限 128、隧道 `online` 不持久化）。每次成功变更先原子落盘再回成功；失败不得半应用。启动拒绝 v1/损坏状态且不覆盖旧文件。**v0.2.5 VLAN 不变量**（`protocol.VLANRoom`/`VLANLease`/`PersistedVLAN`/`ServerState.Validate`）：`vlan` 可选，无房间且无租约时省略；房间/租约规范排序；子网 RFC1918 `/16../29`、自动池/静态范围合法且不重叠、同网络名称唯一/子网不重叠；租约指向本网络现有房间、IP 符合模式/房间规划、同房间 IP 唯一、同房间参与者唯一、成员租约角色不得为访客、`owner_type=host` 时 `owner_id` 全零、**全局单房间**（跨网络参与者键唯一）；违反 `ErrInvalidState` 拒绝启动且不覆盖旧文件。新增字段/默认值/错误码先改 `pkg/protocol` 与 `docs/virtual-lan.md`/`docs/extensions.md`（技术契约由 architect 维护，其他角色发现偏差先报告，不要私改契约）。
 - **并发写**：同一控制流上的并发写入必须经 `protocol.FrameWriter` 串行化；每个连接/协程要有 recover 或等价边界，写操作有截止时间。客户端本地快照与邀请事件应用已有串行化保护（`applyMu`/`inviteMu`），新增并发路径需说明锁顺序；`Manager.Close` 幂等/并发安全，重新退出需等待清理完成。
 - **长度上限**：读帧前不得按未校验的 `length` 预分配；控制帧按通告的 `max_control_payload`（默认 128 KiB、硬上限 1 MiB），认证前 ≤4096，流前导 ≤1024，数据报按协商/配置上限。
 - **随机数**：密钥、nonce、ID、令牌只用 `crypto/rand`；不要用 `math/rand`。
 - **时限与清理**：断线、退出、被移出、角色变更、锁定、隧道删除、网络删除、服务端停机时关闭本地套接字/流/路由并释放计数，避免 goroutine 泄漏或跨测试端口残留。`LoopbackBase` 仅供测试注入独立回环段，正式客户端自动唯一分配。
 - **依赖**：根模块只保留 `quic-go` 与必要的 `golang.org/x/sys`（直接依赖，用于 Windows 注册表/系统 API）；`desktop/` 新增 `energye/systray v1.0.3`；引入其它第三方依赖需先评估并协调，`go.sum` 一并提交。
-- **兼容性**：协议变更遵循 [`protocol.md`](protocol.md)；v2 的固定标签（`gamelink/v2/*`）、角色整数、TTL、错误码、状态版本不可静默改动。破坏性变更必须升协议版本并通知全队；v0.1.x 数据不迁移是 v0.2.0 的明确决定，v0.2.1、v0.2.2、v0.2.3 与 v0.2.4 沿用且不改变协议/状态格式（v0.2.3 的客户端修复不涉及协议/状态；v0.2.4 仅改 `tests/` 与版本元数据，也不涉及协议/状态）。
+- **兼容性**：协议变更遵循 [`protocol.md`](protocol.md)；v2 的固定标签（`gamelink/v2/*`）、角色整数、TTL、错误码、状态版本不可静默改动。破坏性变更必须升协议版本并通知全队；v0.1.x 数据不迁移是 v0.2.0 的明确决定，v0.2.1–v0.2.5 沿用。**v0.2.5 只在 `gamelink/2` 内新增可选能力 `"vlan"` 与向后可读的可选 `state_file.vlan` 字段**，不升协议/ALPN/数据报版本，不放宽 `GLFILE2`/`GLDPAPI2`/v2 配置/权限断言；旧客户端/旧服务端与新端互操作按 `docs/virtual-lan.md` §2（新客户端把旧服务端 `UNSUPPORTED_MESSAGE` 视为不支持 VLAN 的非终态）。**新增第三方依赖需先评估并协调**：v0.2.5 未新增根/桌面 Go 依赖（helper 仅用已有 `golang.org/x/sys` 与 Windows 标准库、动态加载官方 Wintun DLL；`go.mod`/`go.sum` 未变）。
 
 ## 8. 安全开发规则
 
@@ -361,6 +359,7 @@ npm test           # vitest run：7 个文件 67 项（nickname/validators/permi
 4. 测试只能在回环地址上启动监听（`127.0.0.1`、`127.77.0.0/16`），不得绑定公网接口或向外部主机发起真实连接。指纹测试只用合成分量或 `Options.FingerprintFunc`，不读取真实 `MachineGuid`/SMBIOS 写进夹具。
 5. 复现问题时对日志脱敏：替换真实地址、成员名、设备名、指纹哈希、邀请码与密钥；优先用合成环境复现。不要对真实 `%APPDATA%\GameLink` 跑本地联调（CLI 默认会读它；始终显式 `--data-dir` 指向隔离临时目录）。
 6. 真实密钥一旦曾进入 git 历史或公开渠道，仅删除文件不够：必须轮换该密钥/证书/邀请码，并评估是否重写历史。
+7. **v0.2.5 扩展/VLAN 专项**：生产扩展私钥只允许存在被忽略的 `.tools/keys/`（本机）与 GitHub Actions Secret `EXT_VLAN_SIGNING_KEY`；不得在日志/报告/聊天/文档/测试输出中打印种子、私钥或 Secret，不得通过命令行参数传递私钥；`cmd/gamelink-extsign` 只读 `-key-file`/`-key-env`。仓库内测试只用固定合成种子与合成清单/zip；不要手工编辑已签名 `extensions/manifest.json`（必须由签名工具重签）。扩展包/`wintun.dll`/`*.exe` 不入库（`dist/` 被忽略）；不要从非官方来源下载/替换 `wintun.dll` 或 helper。VLAN 新增测试/文档中的 IP 仅用回环、RFC1918 私网（VLAN 示例）、RFC5737 文档段或组播/保留示例；不要在日志/错误事件/测试夹具中写入真实载荷、真实设备名或本机绝对路径。Wintun/SCM/UAC/防火墙的真实行为只能由人工清单在真实 Windows 环境验证，自动化 fake/命令生成不得写成真实通过。
 
 ### 提交前自查
 
@@ -377,13 +376,13 @@ git grep -nI -e '-----BEGIN' -- ':!docs' -- ':!tests/QA-REPORT*'   # 仓库中�
 ## 9. 文档约定
 
 - 语言：简体中文；术语与 [`protocol.md`](protocol.md) 一致：**网络**（不再用“房间”指代持久化 Network；历史文档保留原词）、房主、管理员、玩家、访客、成员、隧道（不再用“服务”指代端口映射；历史归档保留原词）、所有者、请求者、建房密钥、设备指纹哈希、邀请码、回环映射、`state_file`。
-- 版本标注：当前文档统一写 **v0.2.4 / 协议 `gamelink/2`**（服务端 `0.2.4`、客户端核心/CLI `2.0.4`、桌面 `0.2.4`）；v0.1.0/v0.1.1、v0.2.0、v0.2.1、v0.2.2 与 v0.2.3 的发布/验收/复测文档只作历史存档并在顶部注明，不适用于当前 v0.2.4。当前测试回退容器魔数为 `GLFILE2`；不要在新文档中保留 `gamelink/1`、`GLI1`（旧码被拒绝的说明除外）、`ROOM_*`、`DEVICE_REVOKED`、`ROOM_CLOSED`、`InviteInvalidGrace`、`GLDPAPI1`（作为 v1 旧格式说明除外）或旧回退魔数（仅历史归档原文除外）作为当前行为。
+- 版本标注：当前文档统一写 **v0.2.5 / 协议 `gamelink/2`**（服务端 `0.2.5`、客户端核心/CLI `2.0.5`、桌面 `0.2.5`、官方扩展 `virtual-lan 1.0.0`）；v0.1.0/v0.1.1、v0.2.0–v0.2.4 的发布/验收/复测文档只作历史存档并在顶部注明，不适用于当前 v0.2.5。当前测试回退容器魔数为 `GLFILE2`、Windows 生产密文为 `GLDPAPI2`；不要在新文档中保留 `gamelink/1`、`GLI1`（旧码被拒绝的说明除外）、`ROOM_*`、`DEVICE_REVOKED`、`ROOM_CLOSED`、`InviteInvalidGrace`、`GLDPAPI1`（作为 v1 旧格式说明除外）或旧回退魔数作为当前行为。
 - 占位符：`<YOUR_SERVER_IP>`、`relay.example.com`、`/var/lib/gamelink`、`/etc/gamelink`、`<建房密钥>`、`<邀请码>`、`<64hex>`、`<BACKUP_DIR>`、`%APPDATA%\GameLink` 等；绝不放真实值或本机用户名/绝对路径。
 - 命令：以实际二进制 `--help` 与脚本为准；每处改动后可运行文档中可执行的检查（链接/围栏/表格/敏感扫描/QA09/QA10）。无法在当前环境执行的（Docker、systemd、真实桌面托盘、`-race` 等）要明确标注「未实跑」，不得宣称已验证。归档校验值以随交付的 `SHA256SUMS` 为准，不把归档自身哈希写进会被打进同一归档的文档。
 - 链接：文档间使用相对链接；提及仓库文件时链接到对应路径（根 README 指向 `docs/...`，`docs/` 内指向同目录或 `../tests/QA-REPORT.md`）。归档文件的链接语义已在顶部注明。
-- 安全措辞：如实说明「服务端可见明文」「邀请码是持有即凭证但仅访客」「管理员不是房主/不能管理管理员或房主」「被移出是每网络指纹永久拉黑、换码不解除、换设备可重新加入」「指纹是客户端自算可伪造，不是硬件认证」「纯内存模式重启丢全部状态」「v0.2.x（当前 v0.2.4，自 v0.2.0 起）与 v0.1.x 不兼容、不迁移」「LN-R023-02 为低风险产品边界（`external_port` 避开系统临时端口范围；运行时未改、非 v0.2.4 阻断）」等限制，不做过度承诺。
+- 安全措辞：如实说明「服务端可见明文（含可选 VLAN IPv4 流量）」「邀请码是持有即凭证但仅访客」「管理员不是房主/不能管理管理员或房主」「被移出是每网络指纹永久拉黑、换码不解除、换设备可重新加入」「指纹是客户端自算可伪造，不是硬件认证」「纯内存模式重启丢全部状态」「v0.2.x（当前 v0.2.5，自 v0.2.0 起）与 v0.1.x 不兼容、不迁移」「LN-R023-02 为低风险产品边界（`external_port` 避开系统临时端口范围；运行时未改、非 v0.2.5 阻断）」「官方扩展只从已签清单指定的官方 GitHub Releases 在线下载、手动操作、不自动更新/不降级；签名不替代代码审计」「虚拟局域网仅 IPv4 私网 L3、无 IPv6/出口网关、仅同房间在线持租约者、全局单房间、访客不可加入、租约无过期；真实 Wintun/SCM/UAC/防火墙/双机/休眠与 GitHub Actions/Release 在线发布均 NOT RUN」等限制，不做过度承诺。
 
-文档索引：[README](../README.md) · [architecture.md](architecture.md) · [protocol.md](protocol.md) · [protocol-v2-notes.md](protocol-v2-notes.md) · [client-v2-api.md](client-v2-api.md) · [security.md](security.md) · [deploy-docker.md](deploy-docker.md) · [deploy-systemd.md](deploy-systemd.md) · [faq.md](faq.md) · [release.md](release.md) · [release-v0.2.4.md](release-v0.2.4.md) · [server-retest-v0.2.4.md](server-retest-v0.2.4.md)（当前；最终验收报告 [`final-acceptance-v0.2.4.md`](final-acceptance-v0.2.4.md)） · [release-v0.2.3.md](release-v0.2.3.md) · [server-retest-v0.2.3.md](server-retest-v0.2.3.md) · [final-acceptance-v0.2.3.md](final-acceptance-v0.2.3.md)（历史） · [release-v0.2.2.md](release-v0.2.2.md)（历史） · [release-v0.2.1.md](release-v0.2.1.md)（历史） · [server-retest-v0.2.1.md](server-retest-v0.2.1.md)（历史） · [final-acceptance-v0.2.1.md](final-acceptance-v0.2.1.md)（历史） · [release-v0.2.0.md](release-v0.2.0.md)（历史） · [server-retest-v0.2.0.md](server-retest-v0.2.0.md)（历史） · [final-acceptance-v0.2.0.md](final-acceptance-v0.2.0.md)（历史） · [release-v0.1.1.md](release-v0.1.1.md) · [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md) · [release-v0.1.0.md](release-v0.1.0.md) · [final-acceptance-v0.1.1.md](final-acceptance-v0.1.1.md) · [final-acceptance.md](final-acceptance.md) · [server-retest-v0.1.1.md](server-retest-v0.1.1.md) · [server-test-agent-brief.md](server-test-agent-brief.md) · [SECURITY.md](../SECURITY.md) · [LICENSE](../LICENSE) · [tests/QA-REPORT.md](../tests/QA-REPORT.md) · [tests/QA-REPORT-v0.2.3.md](../tests/QA-REPORT-v0.2.3.md) · [tests/QA-REPORT-v0.2.1.md](../tests/QA-REPORT-v0.2.1.md) · [tests/QA-REPORT-v0.2.0.md](../tests/QA-REPORT-v0.2.0.md)
+文档索引：[README](../README.md) · [extensions-vlan-guide.md](extensions-vlan-guide.md) · [architecture.md](architecture.md) · [protocol.md](protocol.md) · [protocol-v2-notes.md](protocol-v2-notes.md) · [client-v2-api.md](client-v2-api.md) · [extensions.md](extensions.md) · [virtual-lan.md](virtual-lan.md) · [security.md](security.md) · [deploy-docker.md](deploy-docker.md) · [deploy-systemd.md](deploy-systemd.md) · [faq.md](faq.md) · [release.md](release.md) · [release-v0.2.5.md](release-v0.2.5.md) · [server-retest-v0.2.5.md](server-retest-v0.2.5.md)（当前；最终验收报告 `final-acceptance-v0.2.5.md` 待 `t11/release-v025` 产出） · [extensions/README.md](../extensions/README.md) · [extensions/virtual-lan/README.md](../extensions/virtual-lan/README.md) · [extensions/virtual-lan/docs/MANUAL_VERIFICATION.md](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md) · [desktop/README.md](../desktop/README.md) · [release-v0.2.4.md](release-v0.2.4.md) · [server-retest-v0.2.4.md](server-retest-v0.2.4.md) · [final-acceptance-v0.2.4.md](final-acceptance-v0.2.4.md)（历史） · [release-v0.2.3.md](release-v0.2.3.md) · [release-v0.2.2.md](release-v0.2.2.md) · [release-v0.2.1.md](release-v0.2.1.md) · [release-v0.2.0.md](release-v0.2.0.md)（历史） · [release-v0.1.1.md](release-v0.1.1.md) · [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md) · [release-v0.1.0.md](release-v0.1.0.md) · [SECURITY.md](../SECURITY.md) · [LICENSE](../LICENSE) · [tests/QA-REPORT.md](../tests/QA-REPORT.md) · [tests/QA-REPORT-v0.2.4.md](../tests/QA-REPORT-v0.2.4.md)
 
 ## 10. 常见开发问题
 
@@ -392,7 +391,7 @@ git grep -nI -e '-----BEGIN' -- ':!docs' -- ':!tests/QA-REPORT*'   # 仓库中�
 | `go.ps1` 报「未找到 `.tools/go`」 | 先运行 `pwsh -NoProfile -File scripts/bootstrap-go.ps1` |
 | `bootstrap-go.ps1` 下载慢或超时 | 检查网络/代理；脚本用 `curl.exe` 支持重试；下载的压缩包会做 SHA-256 校验，失败会删除重下。不要绕过校验使用来源不明的 Go 包 |
 | 依赖校验超时（`sum.golang.google.cn` 不可达） | 在 shell 设置 `$env:GOSUMDB = 'sum.golang.org'` 或你的环境可用的校验和数据库/代理后重跑 `go.ps1` |
-| `go test` 报 `unsupported client config version 1` 或服务端报配置/状态版本错误 | 客户端目录/服务端目录残留了 v0.1.x 的 `config.json`/`server.json`/`state.json`。v0.2.x（当前 v0.2.4）不迁移 v1 数据：给 CLI 显式 `--data-dir` 指向新临时目录（不要对真实 `%APPDATA%\GameLink` 跑联调）；服务端备份归档旧文件后按部署文档全新 `init` 与空状态 |
+| `go test` 报 `unsupported client config version 1` 或服务端报配置/状态版本错误 | 客户端目录/服务端目录残留了 v0.1.x 的 `config.json`/`server.json`/`state.json`。v0.2.x（当前 v0.2.5）不迁移 v1 数据：给 CLI 显式 `--data-dir` 指向新临时目录（不要对真实 `%APPDATA%\GameLink` 跑联调）；服务端备份归档旧文件后按部署文档全新 `init` 与空状态。若报含 `vlan` 的状态文件错误/校验失败，检查该文件是否被手工改坏、或含访客持有租约/跨房间重复参与者等违反不变量内容；v0.2.5 会拒绝启动且不覆盖原文件，请从备份恢复或用 0.2.5 重新生成，不要用旧版写入含 `vlan` 的状态。 |
 | CLI 联调中后台 `run` 突然报 `REPLACED`，之后同一目录的命令也报 `REPLACED` | 同一 `--data-dir` 同时运行了 `run` 与另一条一次性命令（或另一个进程）。结束该目录全部进程；一次性命令要等 `run` 停止后再执行；必要时 `network start --network ID` 清除终态后再 `run`。详见 5.2「一个数据目录同一时刻只能有一个活动客户端进程」 |
 | 成员导入返回 `FINGERPRINT_IN_USE` | 同网络已有成员绑定该设备指纹（含离线记录）：同一设备用原数据目录恢复，不要用新数据目录重复加入。模拟多成员请用合成指纹/不同设备 |
 | 同机多成员端口冲突 / `PORT_CONFLICT` | `PORT_CONFLICT` 是网络内 `(协议, external_port)` 跨所有者全局唯一；同机不同数据目录默认都监听 `127.77.0.1`，不同成员的 `external_port` 不能相同，或使用测试 `LoopbackBase`/不同主机 |
@@ -402,11 +401,75 @@ git grep -nI -e '-----BEGIN' -- ':!docs' -- ':!tests/QA-REPORT*'   # 仓库中�
 | 文档与实际命令不一致 | 以二进制 `--help` 与实现为准，更新文档并在提交说明中注明 |
 | 在 Linux 上跑 Windows 专用代码 | DPAPI 密钥存储/真实设备指纹仅在 Windows 可用；非 Windows 的文件回退与合成指纹仅用于自动化测试；Linux 复测以协议/CLI/服务端行为为准，不验证 Windows 桌面功能 |
 | `TestQA09_RepositoryHygieneAndSecretScan` 失败 | 新文档/测试可能含真实格式的密钥/邀请码/DPAPI 密文、禁用 JSON/可执行文件、本机路径或公网 IP。按报告移除或改用占位符；合成向量只能保留在精确放行处，不要扩大白名单 |
+| 扩展页一直提示「需要升级服务端」/ 启用置灰 | 服务端仍是 0.2.4 或更旧、或未通告 `"vlan"` 能力。升级服务端到 0.2.5 并重启连接；既有端口映射仍可用。若所有已连接网络都不支持 VLAN，桌面按设计拒绝启用。真实旧服务端由 `client/vlan_oldserver_test.go` 仿制覆盖；真实双机旧服务端互通未实跑 |
+| 扩展安装/更新报 `ErrInvalidSignature`、`ErrPackageHashMismatch`、`ErrPackageSizeMismatch`、`ErrInvalidPackage` 等 | 清单被篡改/非官方来源、网络中间人或资产不匹配：客户端按设计拒绝并保留旧版本。点击「刷新清单」重试；不要改用其他来源/手工解压。开发调试时检查 `extensions/manifest.json` 是否由 `cmd/gamelink-extsign` 重签、`size`/`sha256` 是否来自同一最终 zip；真实 GitHub 在线发布尚未执行（NOT RUN） |
+| helper/扩展测试在本机通过但真实环境失败（`ADAPTER_ERROR`/`FIREWALL_ERROR`） | 自动化只用 fake 执行器/命令生成与 Windows 测试进程内真实命名管道；真实 Wintun 驱动/SCM/UAC/防火墙生效/休眠恢复/双机发现尚未实跑。请按 `extensions/virtual-lan/docs/MANUAL_VERIFICATION.md` 在真实 Windows 收集证据（只读 `scripts/manual-verify.ps1`），保留原始错误与日志，不要据此宣称自动化已验证真实驱动 |
+| `TestQA11_...` 的真实候选 zip 子项被跳过 | 在无 `dist` 的源码归档副本中按设计跳过（合成恶意包/清单验签仍执行）。把 zip 放到副本外并设置 `GAMELINK_TEST_EXT_ZIP=<路径>`，或运行 `pkg/extmanifest -run TestOfficialManifestFile` 并设置同名环境变量，即可离线校验真实候选 zip；**不要**把 zip 拷进源码副本（QA09 会把 `.zip` 判为禁止产物） |
+| 在源码副本里跑测试后 QA09 报 forbidden artifact | 日志/临时状态/诊断写到了副本内（如 `logs/`、`*.log`）。把日志移到副本外并清理副本内生成物后重跑；非产品问题。QA 在 WSL 曾遇到并如此处理（QA 报告 §13.0/§13.6） |
 
 ## 11. 发布流程（贡献者视角）
 
 1. 功能分支完成实现与测试，`scripts/check.ps1` 与（如改动桌面）`desktop/scripts/check.ps1` 通过；协议/字段/错误码/默认值变更同步 `docs/protocol.md`、`pkg` 与下游实现。
-2. 更新相关文档（命令、配置、默认值、升级/兼容性、已知限制、验证边界），保持当前文档为 v0.2.4 口径、旧版本只留在归档。
+2. 更新相关文档（命令、配置、默认值、升级/兼容性、已知限制、验证边界），保持当前文档为 v0.2.5 口径、旧版本只留在归档。
 3. 提交前按第 8 节自查；提交信息使用中性身份，不包含个人路径或真实服务器信息。
-4. 文档与发布审计（v0.2.4 职责：`docs-v024`/`release-v024`）核对 README/文档与实现一致、敏感信息扫描通过、LICENSE/SECURITY/CI 就绪，并在 [`release.md`](release.md) 汇总源码、二进制位置、校验值、验证边界与已知限制（v0.2.4 另有 [`release-v0.2.4.md`](release-v0.2.4.md) 与 [`server-retest-v0.2.4.md`](server-retest-v0.2.4.md)；v0.2.4 最终集成验收报告 [`final-acceptance-v0.2.4.md`](final-acceptance-v0.2.4.md) 已由 `t7/release-v024` 产出并回填；v0.2.3 的 `docs-v023`/`release-v023` 与对应文档、以及更早的 `docs-v022`/`release-v022`、`docs-v021`/`release-v021`、`docs-v2`/`release-v2` 只作历史）；Linux 实机结论以外部测试报告为准，不预填。最终冻结（标签/源码归档/新版 `SHA256SUMS`/可选兼容输入）由 captain 在最终提交上执行。
-5. 独立 QA（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md)）与最终集成/发布候选通过后发布；未解决缺陷与未实跑项列为已知限制/验证边界，不隐瞒。归档使用最终提交的 `git archive`（不含 `.git/`、`.tools/`、`node_modules/`、产物/缓存/真实数据/协作状态），把核对过 SHA-256 的 `dist/GameLink.exe` 作为 Release 附件单独上传并随附 `SHA256SUMS`；不把归档自身哈希写进会被打进同一归档的文档。可选 v0.2.0 兼容测试输入 `game-link-v0.2.0-source.tar.gz` 由不可变 `v0.2.0` 标签生成，仅作为可选 B4/C-upgrade 输入，不混入 v0.2.4 发布校验清单（哈希见随附 `COMPAT-SHA256SUMS`/交付说明）；v0.2.4 已无必跑升级缺口。构建机重建 exe 后应把实际大小/SHA-256 同步到 [`release.md`](release.md)、[`release-v0.2.4.md`](release-v0.2.4.md)、[README](../README.md) 与 `desktop/README.md`（由桌面维护者/发布流程协调）；v0.2.4 候选由 `t4` 实测并已由 `t5` 与 `t7` 只读复核，发布整合若重建须按新产物更新全部记录。
+4. 文档与发布审计（v0.2.5 职责：`docs-v025`/`release-v025`）核对 README/文档与实现一致、敏感信息扫描（QA09）与部署静态审查（QA10）通过、LICENSE/SECURITY/CI 就绪，并在 [`release.md`](release.md) 汇总源码、二进制位置、校验值、验证边界与已知限制（v0.2.5 另有 [`release-v0.2.5.md`](release-v0.2.5.md) 与 [`server-retest-v0.2.5.md`](server-retest-v0.2.5.md)；`docs-v025` 只更新根文档并新增用户手册/发布说明/任务书，不改代码/测试/部署/desktop README/技术契约；`t11/release-v025` 产出 `final-acceptance-v0.2.5.md` 并回填；v0.2.4 及更早的 `docs-v024`/`release-v024` 等只作历史）。Linux 实机结论以外部测试报告为准，不预填；真实 Wintun/SCM/UAC/防火墙/双机/休眠由人工清单验证，不预填；真实 GitHub Actions/Release 由 captain 触发并回填，不预填。最终冻结（标签/源码归档/新版 `SHA256SUMS`）由 captain 在最终提交上执行。
+5. 独立 QA（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13 为 v0.2.5；§0–§12 为 v0.2.4 及更早历史原文）与最终集成/发布候选通过后发布；未解决缺陷与未实跑项列为已知限制/验证边界，不隐瞒。归档使用最终提交的 `git archive`（不含 `.git/`、`.tools/`、`node_modules/`、产物/缓存/真实数据/协作状态），把核对过 SHA-256 的 `dist/GameLink.exe`（以及如发布方案包含的官方扩展 zip `gamelink-ext-virtual-lan-1.0.0.zip`/清单副本）作为 Release 附件单独上传并随附 `SHA256SUMS`；不把归档自身哈希写进会被打进同一归档的文档。**官方扩展的独立 Release `ext-vlan-v1.0.0` 与签名清单推送由 `.github/workflows/extension-release.yml` 在配置 `EXT_VLAN_SIGNING_KEY` 后手动触发**；先确认资产上传可下载再签/推清单，顺序与权限见 `extensions/README.md`；未实际运行前不写成已上线。构建机重建 exe/zip 后应把实际大小/SHA-256 同步到 [`release.md`](release.md)、[`release-v0.2.5.md`](release-v0.2.5.md)、[README](../README.md) 与 `desktop/README.md`（由桌面维护者/发布流程协调）；v0.2.5 候选由 `t7` 实测并已由 `t9` 只读复核，`t11`/captain 发布整合若重建须按新产物更新全部记录。
+
+## 12. v0.2.5 扩展/VLAN 开发与验证速查
+### 12.1 关键目录与职责
+
+| 目录/文件 | 维护方（v0.2.5 任务） | 说明 |
+|---|---|---|
+| `pkg/protocol/vlan*.go`、`pkg/config/state.go`（`PersistedVLAN`）、`docs/protocol.md`、`docs/virtual-lan.md`、`docs/extensions.md`、`docs/protocol-v2-notes.md` §12 | architect（t1）/ 各实现方只读契约 | 共享编解码/校验/不变量；改动先改契约与 `pkg` 测试，再协调 server/client/desktop/helper/tests |
+| `pkg/extmanifest/`、`cmd/gamelink-extsign/`、`extensions/manifest.json`、`extensions/schema/*.json`、`.github/workflows/extension-release.yml`、`scripts/extension-release-local.ps1`、`extensions/README.md` | architect（t2，发布阶段由 captain 触发真实 workflow） | 官方公钥常量与签名/包校验；**生产私钥不入库/不打印**；本地只写副本 `manifest.signed.json`，不创建 Release/不推送 |
+| `server/vlan*.go`、`server/*` 接线、`cmd/gamelink-server` | server-dev（t3） | 能力通告、房间/租约、持久化、数据面转发/隔离/限速；不新增端口/配置字段 |
+| `client/vlan*.go`、`client/*` 接线、`cmd/gamelink-client`、`docs/client-v2-api.md` §20 | client-dev（t4） | 能力/状态/API/数据通道/旧服务端回退；既有中继语义不变 |
+| `extensions/virtual-lan/**`（helper/服务、打包、人工清单、只读收集脚本） | ext-dev（t5） | 只编译为 Windows helper + Linux stub；不修改 desktop/server/client/pkg 契约；`wintun.dll` 固定官方 0.14.1 并校验哈希/Authenticode；真实驱动/UAC/防火墙/双机/休眠待人工 |
+| `desktop/`（ext_manager/vlan_orchestrator/vlan_ipc/vlan_runtime*/live_extensions/app_extensions、前端 ExtensionsPage/VLANRoomModal/lib/vlan、Mock/测试、exe 重建、`desktop/README.md`） | gui-dev（t6 文案 + t7 桌面） | 桌面是扩展/VLAN 的用户入口与 helper 编排者；仍只调用 `client.Manager`，不复制协议/权限逻辑；长耗时操作不持 `App.mu` |
+| `desktop/frontend/src` 16 个既有 UI 文件 + `test/app.test.tsx`（7 处非错误 toast 断言） | gui-dev（t6） | 仅静态说明/非错误 toast；日志/错误/诊断/确认原样；不改桥接/类型/通用组件 |
+| `tests/qa_v025_*.go`、`tests/*` 回归、`tests/QA-REPORT.md` §13、`tests/QA-REPORT-v0.2.4.md` | qa（t8/t9） | LN-R024-01 同步修复与独立 QA；只改 `tests/`；真实外部项不预填 |
+| `README.md`、`SECURITY.md`、`docs/{architecture,development,security,faq,deploy-docker,deploy-systemd,release}.md`、`docs/extensions-vlan-guide.md`、`docs/release-v0.2.5.md`、`docs/server-retest-v0.2.5.md`、历史注记 | docs-dev（t10） | 当前文档升 v0.2.5；不改代码/测试/部署/desktop README/`client-v2-api.md`/技术契约 |
+| 最终集成、`dist/` 清理/重生成、`final-acceptance-v0.2.5.md`、发布回填 | architect/release（t11，已完成本地范围）+ captain（未执行） | `t11` 已完成最终差异/安全审计、最终快照复跑、候选源码归档/`SHA256SUMS`/交接说明、最终验收报告、文档回填与最终提交（本机可执行范围 + 继承 WSL2/QA 证据 PASS；外部项 NOT RUN）；captain 负责标签/推送/GitHub Release/Secret/workflow 真实运行与结果回填（NOT RUN） |
+
+### 12.2 常用命令（统一在仓库根；日志/临时产物写 `.tools/tmp/` 或仓库外，不入库）
+
+```powershell
+# 根模块与桌面质量门（Windows）
+pwsh -NoProfile -File scripts/check.ps1
+pwsh -NoProfile -File desktop/scripts/check.ps1
+
+# 扩展清单/验签/包校验与签名工具
+pwsh -NoProfile -File scripts/go.ps1 test ./pkg/extmanifest/... ./cmd/gamelink-extsign/... -count=20
+pwsh -NoProfile -File scripts/go.ps1 test ./pkg/extmanifest/ -run TestOfficialManifestFile -count=1 -v   # 如需真实候选 zip：设 $env:GAMELINK_TEST_EXT_ZIP='<zip绝对/外部路径>'
+pwsh -NoProfile -File scripts/go.ps1 run ./cmd/gamelink-extsign verify -in extensions/manifest.json -asset dist/extensions/gamelink-ext-virtual-lan-1.0.0.zip -json
+pwsh -NoProfile -File scripts/extension-release-local.ps1 -SkipBuild   # 本地等价 build+sign+verify；不发布/不推送/不改官方 manifest
+
+# 扩展 helper/vlan-pack 构建与测试（确定性 zip 输出到 dist/extensions，不提交）
+pwsh -NoProfile -File extensions/virtual-lan/scripts/build-package.ps1 -Version 1.0.0 -OutFile dist/extensions/gamelink-ext-virtual-lan-1.0.0.zip
+pwsh -NoProfile -File scripts/go.ps1 test ./extensions/virtual-lan/... -count=5
+
+# 客户端/服务端 VLAN 与 QA
+pwsh -NoProfile -File scripts/go.ps1 test ./client -run VLAN -count=5
+pwsh -NoProfile -File scripts/go.ps1 test ./server -run VLAN -count=5
+pwsh -NoProfile -File scripts/go.ps1 test ./tests -run '^TestQA1[123]_' -count=10 -shuffle=on
+pwsh -NoProfile -File scripts/go.ps1 test ./tests -run '^TestQA09_|^TestQA10_' -count=1 -v
+pwsh -NoProfile -File scripts/go.ps1 test ./tests -count=2 -shuffle=on
+```
+
+Linux / WSL2（`-race` 需 `CGO_ENABLED=1` 与 gcc/clang；外部 Linux 步骤见 [`server-retest-v0.2.5.md`](server-retest-v0.2.5.md)）：
+
+```bash
+CGO_ENABLED=1 go test -race -count=1 ./...
+CGO_ENABLED=1 go test -race ./tests -run '^TestQA1[123]_' -count=3 -v
+CGO_ENABLED=1 go test -race ./extensions/virtual-lan/... -count=2
+CGO_ENABLED=1 go test -race ./client -run VLAN -count=2
+CGO_ENABLED=1 go test -race ./server -run VLAN -count=2
+```
+
+### 12.3 开发注意事项（v0.2.5）
+
+- **扩展安全**：客户端只允许 `pkg/extmanifest.VerifyOfficial` + 官方常量 URL/公钥；不得新增离线安装/自定义清单 URL/跳过 SHA-256/后台自动更新/降级路径；解压必须自行防御路径穿越/符号链接/重复条目并限额；UAC 仅调起已验签并位于 `%ProgramFiles%\GameLink\Extensions\virtual-lan\<version>\` 的受管 helper；原始错误/日志文本不得被界面文案精简改写或截断（日志保留上限 300 条）。测试只用合成密钥/清单/zip；真实生产私钥绝不读取/打印。
+- **VLAN 服务端/客户端**：权限/隔离/转发/限速/持久化以服务端为准，客户端 UI 隐藏按钮只是体验；不得把未验证的包/权限状态当成权威；`state_file` 不变量失败必须拒绝启动且不覆盖原文件；新字段/错误码/能力默认值不得改变既有 `gamelink/2` 语义与端口映射；VLAN 数据面始终有界、非阻塞、违规静默丢弃并计数，绝不记录 IPv4 载荷。
+- **helper**：仅 Windows 真实装配，非 Windows 只编译 stub 拒绝特权操作；`wintun.dll` 只能来自官方 0.14.1（哈希/Authenticode 校验）；防火墙只允许 `GameLink-VLAN-*` 且仅 Private+适配器+房间子网；停用/断开/卸载必须清理本扩展规则/地址，不留半配置；服务以 `LocalSystem` 自动启动但仅受保护本地管道。
+- **桌面/前端**：扩展/VLAN 长耗时操作不持 `App.mu`；失败不谎报成功、回滚/保留旧版本；前端 Mock 仅用于预览/测试，生产构建裁剪 Mock；文案精简不得动错误/日志/诊断/确认；helper 日志/错误事件原样进入扩展日志。
+- **验证边界**：真实 Wintun/SCM/UAC/防火墙生效/双机广播 mDNS SSDP/休眠恢复、真实 exe/WebView2、真实 GitHub Actions/Release 在线发布/下载均 **NOT RUN**；自动化的 fake/命令生成/进程内多实例/真实命名管道测试不替代它们。见 QA 报告 §13.7 与人工清单 M1–M8。

@@ -34,13 +34,19 @@ func (s *Server) handleHello(c *conn, f protocol.Frame) {
 	}
 	c.helloDone = true
 	c.nonce = nonce
+	// v0.2.5：记录对端 HELLO.capabilities 是否含 "vlan"（仅此类已绑定在线会话接收 EVENT_VLAN_STATE）。
+	// 旧客户端不携带 capabilities → 保持 false，行为完全不变。
+	c.vlanAnnounced = protocol.HasCapability(req.Capabilities, protocol.CapabilityVLAN)
 	s.mu.Unlock()
+	caps := s.capabilityData()
 	c.sendOK(protocol.TypeHello, req.ID, protocol.ServerHelloData{
-		Protocol:   protocol.ProtocolVersion,
-		Nonce:      nonce,
-		ServerTime: s.now().Unix(),
-		ServerName: s.cfg.ServerName,
-		Limits:     s.limits,
+		Protocol:     protocol.ProtocolVersion,
+		Nonce:        nonce,
+		ServerTime:   s.now().Unix(),
+		ServerName:   s.cfg.ServerName,
+		Limits:       s.limits,
+		Capabilities: caps.Capabilities,
+		VLAN:         caps.VLAN,
 	})
 }
 
@@ -558,6 +564,23 @@ func (s *Server) handleMemberSetRole(c *conn, f protocol.Frame) {
 		return
 	}
 	oldRole := target.role
+	oldRev, oldUpd := n.revision, n.updatedAt
+	oldInvites := append([]config.PersistedInviteRecord(nil), n.invites...)
+	type memberTunnelSnap struct {
+		sid protocol.ServiceID
+		tun protocol.Tunnel
+	}
+	var oldOwnTunnels []memberTunnelSnap
+	for sid, t := range n.tunnels {
+		if t.OwnerType == protocol.OwnerTypeMember && t.OwnerID == target.id {
+			cp := *t
+			if cp.Lock != nil {
+				lc := *cp.Lock
+				cp.Lock = &lc
+			}
+			oldOwnTunnels = append(oldOwnTunnels, memberTunnelSnap{sid: sid, tun: cp})
+		}
+	}
 	target.role = req.Role
 	// 邀请失效：任何实际角色变更 → 目标自己的 active 邀请 → invalid/role_changed。
 	invitesChanged := false
@@ -571,9 +594,28 @@ func (s *Server) handleMemberSetRole(c *conn, f protocol.Frame) {
 		}
 	}
 	drops := s.recomputeMemberTunnelFlagsLocked(n, target, now)
+	// v0.2.5 VLAN：降级为访客时删除该成员在全部房间的租约（guest 不得持有租约）；admin↔player 保留租约。
+	var vlanRemoved []vlanLeaseRemoval
+	if req.Role == protocol.RoleGuest {
+		vlanRemoved = s.removeMemberVLANLeasesLocked(n, target.id)
+	}
 	touchNetworkLocked(n, now)
 	snap := s.networkStateLocked(n)
 	if err := s.persistLocked(); err != nil {
+		// 落盘失败：完整回滚本次角色变更相关内存状态（角色、邀请记录、自有隧道标记、VLAN 租约、revision），
+		// 不确认成功、不广播；已回收的中继资源由客户端重试/重连恢复（既有语义）。
+		target.role = oldRole
+		n.invites = oldInvites
+		for _, snap := range oldOwnTunnels {
+			cp := snap.tun
+			if cp.Lock != nil {
+				lc := *cp.Lock
+				cp.Lock = &lc
+			}
+			n.tunnels[snap.sid] = &cp
+		}
+		restoreRemovedVLANLeasesLocked(vlanRemoved)
+		n.revision, n.updatedAt = oldRev, oldUpd
 		s.mu.Unlock()
 		c.sendFailInternal(protocol.TypeMemberSetRole, req.ID)
 		return
@@ -584,6 +626,10 @@ func (s *Server) handleMemberSetRole(c *conn, f protocol.Frame) {
 	s.broadcastNetworkStateLocked(n)
 	if invitesChanged {
 		s.broadcastInviteStateLocked(n, now)
+	}
+	if len(vlanRemoved) > 0 {
+		resetConnVLANReassemblyLocked(target.conn)
+		s.broadcastVLANStateLocked(n, s.vlanStateLocked(n))
 	}
 	netID := n.id
 	targetID := target.id
@@ -654,8 +700,10 @@ func (s *Server) handleMemberKick(c *conn, f protocol.Frame) {
 		}
 	}
 	// 4) 移除成员记录；在线成员解除绑定并回收全部中继资源，发送 EVENT_KICKED 后以 ConnErrKicked 关闭。
+	// v0.2.5 VLAN：同时删除该成员在全部房间的租约并丢弃其未完成重组条目。
 	targetConn := target.conn
 	targetID := target.id
+	vlanRemoved := s.removeMemberVLANLeasesLocked(n, targetID)
 	delete(n.members, targetID)
 	if targetConn != nil {
 		s.dropConnRelaysLocked(targetConn, relayTerm{requesterCode: protocol.RelayErrServiceNotFound, ownerCode: protocol.RelayErrServiceNotFound})
@@ -678,6 +726,10 @@ func (s *Server) handleMemberKick(c *conn, f protocol.Frame) {
 	s.broadcastNetworkStateLocked(n)
 	if invitesChanged {
 		s.broadcastInviteStateLocked(n, now)
+	}
+	if len(vlanRemoved) > 0 {
+		resetConnVLANReassemblyLocked(targetConn)
+		s.broadcastVLANStateLocked(n, s.vlanStateLocked(n))
 	}
 	netID := n.id
 	s.mu.Unlock()

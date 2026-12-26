@@ -71,6 +71,9 @@ type session struct {
 	// inviteWakeCh 用于通知运行中的成员会话：快照显示本人角色已变化，需要主动重新拉取可见邀请列表
 	// （服务端只在自身 active 邀请失效时广播邀请事件；晋升且尚无自己邀请时不会推送，需客户端补齐）。
 	inviteWakeCh chan struct{}
+	// connEpoch 在每次 setConnected 时递增（受 s.mu 保护），用于给 VLAN 数据面活动代次绑定具体连接：
+	// 重连后即使租约身份不变也分配新代次，使旧连接/旧代次排队的覆盖层包不会写入新会话。
+	connEpoch uint64
 }
 
 func newSession(m *Manager, kind sessionKind, addr string, nid protocol.NetworkID, memberID protocol.MemberID) *session {
@@ -135,6 +138,7 @@ func (s *session) signalStateLocked() {
 // setConnected 登记新建立的已认证连接及其 relay（并唤醒等待者）。
 func (s *session) setConnected(cc *controlConn, relay *relayConn, limits protocol.Limits) {
 	s.mu.Lock()
+	s.connEpoch++
 	s.cc = cc
 	s.relay = relay
 	s.limits = limits
@@ -259,6 +263,11 @@ func (s *session) applySnapshot(nid protocol.NetworkID, snap protocol.NetworkSta
 	}
 	if relay != nil && view.Loopback.IsValid() {
 		relay.syncNetwork(view)
+	}
+	// VLAN：角色变化（如降为访客）会立即撤销活动租约/发送能力；重连后的租约恢复由 VLAN 同步路径设置。
+	s.refreshVLANRelay(nid)
+	if roleChanged {
+		s.m.emitVLAN(nid)
 	}
 	return true
 }
@@ -482,6 +491,18 @@ func (s *session) handlers() controlHandlers {
 				return
 			}
 			s.m.emitHostPresence(ev)
+		},
+		onVLANState: func(from *controlConn, ev protocol.VLANStateEvent) {
+			if !s.isCurrentConn(from) {
+				return
+			}
+			s.handleVLANStateEvent(from, ev)
+		},
+		onVLANResponse: func(from *controlConn, reqType protocol.MessageType, resp *protocol.Response) {
+			if !s.isCurrentConn(from) {
+				return
+			}
+			s.handleVLANResponse(from, reqType, resp)
 		},
 	}
 }

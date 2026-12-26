@@ -207,7 +207,7 @@ describe('Game Link v0.2 桌面界面：概览与昵称/设备名展示', () => 
     await user.click(screen.getByRole('button', { name: '清空' }));
     expect(input2).toHaveValue('');
     await user.click(screen.getByRole('button', { name: '保存昵称' }));
-    expect(await screen.findByText(/已清空全局昵称，主显示将回退为自动设备名/)).toBeInTheDocument();
+    expect(await screen.findByText(/已清空全局昵称，将显示设备名/)).toBeInTheDocument();
     await goNetworks(user);
     const meAfter = within(card(HOST_NET)).getByTestId(`network-me-${HOST_NET}`);
     expect(meAfter.querySelector('.identity')).toHaveAttribute('data-display', 'device');
@@ -254,7 +254,7 @@ describe('角色与成员管理 UI（权限矩阵、确认弹窗与后果）', (
     // 再次选择并确认
     await user.selectOptions(within(host).getByLabelText('修改成员「小雨」的角色'), '4');
     await confirmDialog('确认改为访客');
-    expect(await screen.findByText(/已将「小雨」改为访客；其旧邀请码已失效/)).toBeInTheDocument();
+    expect(await screen.findByText(/已将「小雨」改为访客，旧邀请码已失效/)).toBeInTheDocument();
     const demoted = within(host).getByTestId('member-row-DESKTOP-XIAOYU');
     expect(demoted).toHaveAttribute('data-role', '4');
     expect(demoted.textContent).toContain('访客（当前）');
@@ -426,7 +426,7 @@ describe('邀请码 UI（时长策略、明文边界、记录范围与撤销）'
     const clipboard = vi.spyOn(navigator.clipboard, 'writeText');
     await user.click(within(card(HOST_NET)).getByRole('button', { name: '复制邀请码' }));
     expect(clipboard).toHaveBeenCalledWith(newCode);
-    expect(await screen.findByText('邀请码已复制到剪贴板，把它发给好友即可')).toBeInTheDocument();
+    expect(await screen.findByText('邀请码已复制，发给好友即可')).toBeInTheDocument();
 
     // 撤销自己的邀请码 → 明文消失 → 重新生成
     await user.click(within(card(HOST_NET)).getByRole('button', { name: '撤销我的邀请码' }));
@@ -878,7 +878,7 @@ describe('关闭行为、不再询问与托盘菜单状态', () => {
     // Esc = 最小化到托盘（安全默认），不记住
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(await screen.findByText(/已最小化到托盘；Game Link 仍在后台运行/)).toBeInTheDocument();
+    expect(await screen.findByText(/已最小化到托盘，连接与隧道保持畅通/)).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /^每次询问/ })).toBeChecked();
 
     // 第二次仍弹出询问框；勾选“不再询问”并选择“关闭客户端”→ 记住为直接退出
@@ -890,7 +890,7 @@ describe('关闭行为、不再询问与托盘菜单状态', () => {
     expect(remember2).toBeChecked();
     await user.click(within(dlg).getByRole('button', { name: '关闭客户端' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(await screen.findByText(/已关闭客户端，并记住选择/)).toBeInTheDocument();
+    expect(await screen.findByText(/已退出 Game Link，下次将直接退出/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('radio', { name: /^直接退出/ })).toBeChecked());
 
     // 现在 X 不再弹窗，直接按“直接退出”处理
@@ -933,7 +933,7 @@ describe('关闭行为、不再询问与托盘菜单状态', () => {
     await user.click(remember);
     await user.click(minButton);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(await screen.findByText(/已最小化到托盘，并记住选择：以后关闭主窗口直接最小化到托盘/)).toBeInTheDocument();
+    expect(await screen.findByText(/已最小化到托盘，下次将直接最小化/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('radio', { name: /^最小化到托盘/ })).toBeChecked());
     // 再次 X → 不再弹窗，直接最小化到托盘
     await user.click(screen.getByRole('button', { name: /预览关闭询问弹窗/ }));
@@ -980,7 +980,7 @@ describe('创建网络与导入邀请码（GLI2 / 旧版拒绝 / 加入为访客
     const box = within(dlg).getByLabelText(/邀请码（GLI2/);
     await user.type(box, 'GLI1-abcdefghijk');
     await user.click(within(dlg).getByRole('button', { name: '加入网络' }));
-    expect(await within(dlg).findByText(/旧版邀请码（GLI1）不兼容 v0\.2\.4/)).toBeInTheDocument();
+    expect(await within(dlg).findByText(/旧版邀请码（GLI1）不兼容 v0\.2\.5/)).toBeInTheDocument();
     expect(dlg.textContent).toContain('加入一律为访客');
 
     await user.clear(box);
@@ -1010,7 +1010,7 @@ describe('创建网络与导入邀请码（GLI2 / 旧版拒绝 / 加入为访客
     await user.click(within(ttlGroup).getByRole('radio', { name: '3 日' }));
     await user.click(within(dlg).getByRole('button', { name: '创建网络' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(await screen.findByText(/网络「周日联机室」已创建并持久保存在中继/)).toBeInTheDocument();
+    expect(await screen.findByText(/网络「周日联机室」已创建，首枚邀请码已生成/)).toBeInTheDocument();
     const created = card('周日联机室');
     expect(created).toHaveAttribute('data-role', '1');
     expect(within(created).getByText('我的角色：房主')).toBeInTheDocument();

@@ -73,6 +73,11 @@ type Options struct {
 	// FlushDelay 是关闭连接前冲刷已排队事件的等待时间；0 使用 DefaultFlushDelay；
 	// 负值表示不等待（立即关闭）。
 	FlushDelay time.Duration
+	// VLANCapability 可选地覆盖服务端通告并执行的 VLAN 能力/限额（v0.2.5）。
+	// nil 时使用 protocol.DefaultVLANCapability()，并把 max_datagram_size 收缩为
+	// min(1200, limits.max_datagram_size)；非 nil 时必须通过 Validate 且
+	// max_datagram_size 不得超过 limits.max_datagram_size（否则 New 返回错误）。
+	VLANCapability *protocol.VLANCapability
 }
 
 // Server 是 Game Link 中继服务端实例。可安全地被多个 goroutine 使用。
@@ -94,6 +99,8 @@ type Server struct {
 	statePath       string
 	goingAwayReconn int
 	maxFragments    int
+	// vlan 是本服务端通告并执行的 VLAN 能力/限额（New 之后只读；Options.VLANCapability 可选覆盖）。
+	vlan protocol.VLANCapability
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -203,6 +210,23 @@ func New(cfg *config.ServerConfig, opts Options) (*Server, error) {
 	// 分片计数上限：一条 UDP 消息最多 ceil(65507 / (max_datagram_size - 40)) 个分片。
 	chunk := c.Limits.MaxDatagramSize - protocol.DatagramHeaderSize
 	s.maxFragments = (protocol.MaxUDPPayloadSize + chunk - 1) / chunk
+
+	// VLAN 能力（v0.2.5）：默认值；max_datagram_size 与 limits.max_datagram_size 取较小者（≤1200）。
+	// 服务端严格按通告值执行房间/租约上限、包上限、分片边界与限速。
+	vlanCap := protocol.DefaultVLANCapability()
+	if s.limits.MaxDatagramSize < vlanCap.MaxDatagramSize {
+		vlanCap.MaxDatagramSize = s.limits.MaxDatagramSize
+	}
+	if opts.VLANCapability != nil {
+		vlanCap = *opts.VLANCapability
+	}
+	if err := vlanCap.Validate(); err != nil {
+		return nil, fmt.Errorf("server: invalid vlan capability: %w", err)
+	}
+	if vlanCap.MaxDatagramSize > s.limits.MaxDatagramSize {
+		return nil, fmt.Errorf("server: vlan capability max_datagram_size=%d exceeds limits.max_datagram_size=%d", vlanCap.MaxDatagramSize, s.limits.MaxDatagramSize)
+	}
+	s.vlan = vlanCap
 
 	if err := s.loadState(); err != nil {
 		return nil, err
@@ -346,6 +370,9 @@ func (s *Server) admitConn(qc *quic.Conn) *conn {
 	ctrlRate := float64(s.rates.ControlRequestsPerSecondPerConn)
 	openRate := float64(s.rates.RelayOpensPerSecondPerConn)
 	dgramRate := float64(s.rates.DatagramsPerSecondPerConn)
+	// VLAN 每连接入向令牌桶（burst = rate）与独立有界重组器（默认 64 未完成、5 秒超时、最旧淘汰）。
+	vlanPktRate := float64(s.vlan.PacketsPerSecondPerConn)
+	vlanByteRate := float64(s.vlan.BytesPerSecondPerConn)
 	c := &conn{
 		srv:             s,
 		qc:              qc,
@@ -363,6 +390,11 @@ func (s *Server) admitConn(qc *quic.Conn) *conn {
 		ctrlBucket:      newTokenBucket(ctrlRate, ctrlRate),
 		openBucket:      newTokenBucket(openRate, openRate),
 		dgramBucket:     newTokenBucket(dgramRate, dgramRate),
+		vlanPktBucket:   newTokenBucket(vlanPktRate, vlanPktRate),
+		vlanByteBucket:  newTokenBucket(vlanByteRate, vlanByteRate),
+		vlanReasm:       protocol.NewVLANReassembler(protocol.VLANReassemblerOptions{}),
+		vlanOut:         make(chan [][]byte, vlanOutQueueSize),
+		vlanDone:        make(chan struct{}),
 	}
 	s.conns[c] = struct{}{}
 	c.authTimer = time.AfterFunc(s.authTimeout, func() { s.onAuthTimeout(c) })

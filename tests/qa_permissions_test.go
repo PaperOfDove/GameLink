@@ -462,6 +462,37 @@ func TestQA01_ClientSidePrecheckRejects(t *testing.T) {
 	qaWaitTunnelOnline(t, c.host.mgr, c.nid, admin2SID, 5*time.Second)
 	qaWaitTunnelOnline(t, c.host.mgr, c.nid, playerSID, 5*time.Second)
 
+	adminMID := qaStatus(t, admin.mgr, c.nid).MyMemberID
+	admin2MID := qaStatus(t, admin2.mgr, c.nid).MyMemberID
+	playerMID := qaStatus(t, player.mgr, c.nid).MyMemberID
+	guestMID := qaStatus(t, guest.mgr, c.nid).MyMemberID
+
+	// 跨客户端预检屏障：下面每一条 expectDenied 都是各 actor 用【自己的】公开快照做本地预检后的拒绝，且随后用
+	// host 的快照/revision 断言“拒绝无副作用”。若某个 actor 的快照尚未应用其他客户端刚完成的成员加入/角色变更/
+	// 新建隧道，本地会先返回 MEMBER_NOT_FOUND / TUNNEL_NOT_FOUND（甚至因旧角色/旧所有权漏过本地预检而发到服务端），
+	// 既与期望的 FORBIDDEN 不符，也可能让 host 基线 revision 被并发广播抬升。这里等每个 actor 自己的快照都收敛到
+	// 最终成员角色与 4 条已启用在线且无锁的隧道（按所有者 ID 核对）再开始断言；host 也在内以保证 base 是稳定基线。
+	viewMembers := map[string]protocol.Role{
+		adminMID: protocol.RoleAdmin, admin2MID: protocol.RoleAdmin, playerMID: protocol.RolePlayer, guestMID: protocol.RoleGuest,
+	}
+	onlineOwned := func(ownerType, ownerID string) func(protocol.Tunnel) bool {
+		return func(tt protocol.Tunnel) bool {
+			return tt.Enabled && tt.Online && tt.Lock == nil && tt.OwnerType == ownerType && (ownerID == "" || tt.OwnerID.String() == ownerID)
+		}
+	}
+	viewTunnels := map[string]func(protocol.Tunnel) bool{
+		hostSID:   onlineOwned(protocol.OwnerTypeHost, ""),
+		adminSID:  onlineOwned(protocol.OwnerTypeMember, adminMID),
+		admin2SID: onlineOwned(protocol.OwnerTypeMember, admin2MID),
+		playerSID: onlineOwned(protocol.OwnerTypeMember, playerMID),
+	}
+	for _, who := range []struct {
+		name string
+		m    *client.Manager
+	}{{"admin", admin.mgr}, {"admin2", admin2.mgr}, {"player", player.mgr}, {"guest", guest.mgr}, {"host", c.host.mgr}} {
+		qaWaitSnapshotView(t, who.m, c.nid, 6*time.Second, who.name+" own snapshot converged to final member roles and 4 enabled/online/unlocked tunnels before permission assertions", viewMembers, viewTunnels)
+	}
+
 	// 能力快照（Permissions）按角色。
 	perm := func(m *client.Manager) client.Permissions { return qaStatus(t, m, c.nid).Permissions }
 	gh := perm(guest.mgr)
@@ -510,10 +541,6 @@ func TestQA01_ClientSidePrecheckRejects(t *testing.T) {
 	expectDenied("guest CreateTunnel", err, protocol.CodeForbidden)
 	_, err = guest.mgr.GenerateInvite(qaOpCtx(t), c.nid, 600)
 	expectDenied("guest GenerateInvite", err, protocol.CodeForbidden)
-	adminMID := qaStatus(t, admin.mgr, c.nid).MyMemberID
-	admin2MID := qaStatus(t, admin2.mgr, c.nid).MyMemberID
-	playerMID := qaStatus(t, player.mgr, c.nid).MyMemberID
-	guestMID := qaStatus(t, guest.mgr, c.nid).MyMemberID
 	_, err = guest.mgr.SetMemberRole(qaOpCtx(t), c.nid, playerMID, protocol.RoleAdmin)
 	expectDenied("guest SetMemberRole", err, protocol.CodeForbidden)
 	_, err = guest.mgr.KickMember(qaOpCtx(t), c.nid, playerMID)

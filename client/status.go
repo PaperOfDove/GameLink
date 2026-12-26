@@ -48,6 +48,10 @@ const (
 	EventHostPresence EventType = "host_presence"
 	// EventNotice：一般提示（例如房主对账时无法恢复的本地隧道登记）。
 	EventNotice EventType = "notice"
+	// EventVLAN：某网络的 VLAN/扩展状态变化（v0.2.5）：服务端 VLAN 能力获知/失效、房间/租约全量快照
+	// （含 EVENT_VLAN_STATE 与 VLAN 请求响应）、自身租约出现/变更/消失、连接断开/重连导致数据面启用/停用。
+	// Event.VLAN 与 Status.VLAN 为同一份最新 VLANStatus 全量快照（非增量）。
+	EventVLAN EventType = "vlan"
 )
 
 // Event 是推送给订阅者（GUI/CLI）的变更通知。
@@ -60,6 +64,7 @@ type Event struct {
 	Status    *NetworkStatus          `json:"status,omitempty"`
 	Invites   []protocol.InviteRecord `json:"invites,omitempty"`
 	Tray      *TunnelSwitchInfo       `json:"tray,omitempty"`
+	VLAN      *VLANStatus             `json:"vlan,omitempty"` // EventVLAN 时非 nil：该网络最新 VLAN 全量状态
 }
 
 // ListenError 描述为某个非自有在线隧道建立回环映射监听失败（例如端口被其他程序占用）；后台会重试。
@@ -106,6 +111,9 @@ type Permissions struct {
 	CanDeleteNetwork  bool          `json:"can_delete_network"`
 	CanShareInvite    bool          `json:"can_share_invite"`
 	CanToggleTunnels  bool          `json:"can_toggle_tunnels"`
+	// VLAN（v0.2.5，按当前协议角色预检；服务端仍为最终权威，且要求当前连接已连接且服务端支持 VLAN）。
+	CanManageVLANRooms bool `json:"can_manage_vlan_rooms"` // 房主/管理员：创建/更新/删除房间
+	CanJoinVLAN        bool `json:"can_join_vlan"`         // 房主/管理员/玩家：加入房间/变更租约（访客拒绝）
 }
 
 // NetworkStatus 是单个网络（房主网络或成员网络）的完整运行状态快照。
@@ -140,6 +148,9 @@ type NetworkStatus struct {
 	UpdatedAt         int64                   `json:"updated_at,omitempty"`
 	ListenErrors      []ListenError           `json:"listen_errors,omitempty"`
 	RelayErrors       []RelayErrorInfo        `json:"relay_errors,omitempty"`
+	// VLAN 是 v0.2.5 可选 VLAN 扩展在该网络上的完整状态（能力/同步/房间与租约/自身租约/数据面是否可收发）；
+	// 旧服务端/未连接时仍返回非 nil 的明确状态（Supported=false）。见 docs/client-v2-api.md §20。
+	VLAN *VLANStatus `json:"vlan,omitempty"`
 }
 
 // IsHost 报告本地身份是否房主网络。
@@ -380,6 +391,10 @@ func (m *Manager) emitLocked(ev Event) {
 				if ev.Type == EventInvite && ev.Invites == nil {
 					ev.Invites = append([]protocol.InviteRecord{}, st.Invites...)
 				}
+				if ev.Type == EventVLAN && ev.VLAN == nil && st.VLAN != nil {
+					v := *st.VLAN
+					ev.VLAN = &v
+				}
 			}
 		}
 	}
@@ -438,17 +453,20 @@ func allowedInviteTTLs(role protocol.Role) []int64 {
 
 func permissionsForStatus(st NetworkStatus) Permissions {
 	role := st.MyRole
+	vlanSupported := st.VLAN != nil && st.VLAN.Supported && st.VLAN.Connected
 	p := Permissions{
-		Role:              role,
-		CanCreateInvite:   protocol.CanCreateInvite(role),
-		AllowedTTLSeconds: allowedInviteTTLs(role),
-		CanManageRoles:    role == protocol.RoleHost || role == protocol.RoleAdmin,
-		CanKickMembers:    role == protocol.RoleHost || role == protocol.RoleAdmin,
-		CanCreateTunnel:   protocol.CanCreateTunnel(role),
-		CanLockTunnels:    role == protocol.RoleHost || role == protocol.RoleAdmin,
-		CanUnlockTunnels:  role == protocol.RoleHost || role == protocol.RoleAdmin,
-		CanDeleteNetwork:  st.IsHost(),
-		CanShareInvite:    protocol.CanCreateInvite(role),
+		Role:               role,
+		CanCreateInvite:    protocol.CanCreateInvite(role),
+		AllowedTTLSeconds:  allowedInviteTTLs(role),
+		CanManageRoles:     role == protocol.RoleHost || role == protocol.RoleAdmin,
+		CanKickMembers:     role == protocol.RoleHost || role == protocol.RoleAdmin,
+		CanCreateTunnel:    protocol.CanCreateTunnel(role),
+		CanLockTunnels:     role == protocol.RoleHost || role == protocol.RoleAdmin,
+		CanUnlockTunnels:   role == protocol.RoleHost || role == protocol.RoleAdmin,
+		CanDeleteNetwork:   st.IsHost(),
+		CanShareInvite:     protocol.CanCreateInvite(role),
+		CanManageVLANRooms: vlanSupported && protocol.CanManageVLANRooms(role),
+		CanJoinVLAN:        vlanSupported && protocol.CanJoinVLAN(role),
 	}
 	if st.HasSnapshot && st.Connected {
 		info := tunnelSwitchForStatus(st)
