@@ -4,9 +4,9 @@
 >
 > 本文是面向用户、部署者与升级者的 v0.2.5 简版发布说明；完整发布清单、交付物位置、已执行证据、未实跑边界与检查表见 [`release.md`](release.md)。扩展与虚拟局域网的上手步骤见用户手册 [`extensions-vlan-guide.md`](extensions-vlan-guide.md)；技术契约见 [`extensions.md`](extensions.md)（清单签名/包校验/安装行为/发布流水线）与 [`virtual-lan.md`](virtual-lan.md)（VLAN 协议/权限/数据面/helper IPC）；客户端核心 API 见 [`client-v2-api.md`](client-v2-api.md) §20；桌面端构建与实现见 [`desktop/README.md`](../desktop/README.md)；虚拟局域网扩展源码与人工清单见 [`extensions/virtual-lan/README.md`](../extensions/virtual-lan/README.md) 与 [`extensions/virtual-lan/docs/MANUAL_VERIFICATION.md`](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md)；独立 QA 复验见 [`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13；Linux 聚焦复测任务书见 [`server-retest-v0.2.5.md`](server-retest-v0.2.5.md)。v0.2.4 及更早的发布说明/验收报告/复测任务书已归档并在顶部加历史注记。
 >
-> 文中所有地址、域名、密钥、指纹、邀请码、扩展包摘要均为占位符、公开值或本次候选产物实测值；**不要在真实部署中照抄任何示例密钥/邀请码**。
+> 文中所有地址、域名、密钥、指纹、邀请码、扩展包摘要均为占位符、公开值或本次发布产物实测值；**不要在真实部署中照抄任何示例密钥/邀请码**。
 >
-> **发布状态（候选已最终集成；冻结与发布由 captain 执行）**：实现、独立 QA（`t9/qa-v025`，PASS）、文档（`t10/docs-v025`）、最终集成（`t11/release-v025`，见 [`final-acceptance-v0.2.5.md`](final-acceptance-v0.2.5.md)）均已完成。`t11` 已完成最终差异/安全审计、最终快照复跑、`dist/` 旧文件清理与 v0.2.5 候选源码归档/`dist/SHA256SUMS`/`dist/RETEST-HANDOFF-v0.2.5.md` 生成、最终验收报告与发布文档回填及最终提交。captain 仍负责 annotated `v0.2.5` 标签、推送、GitHub Release `v0.2.5` 上传、`EXT_VLAN_SIGNING_KEY` 配置与真实 `extension-release.yml` 触发/核验（均 **NOT RUN**）。**真实 GitHub Actions/Release 在线签名发布与在线下载尚未执行（NOT RUN）**；`dist/SHA256SUMS` 已是 v0.2.5 候选值（见 `dist/SHA256SUMS`/交接说明，本文不内嵌归档哈希）。**归档自身哈希只写入随附校验文件/交接说明，不内嵌于会被归档的文档。**
+> **发布状态（已由 captain 冻结并发布）**：实现、独立 QA（`t9`，PASS）、文档（`t10`）、最终集成（`t11`，见 [`final-acceptance-v0.2.5.md`](final-acceptance-v0.2.5.md)）与 captain 发布均已完结。captain 已通过 GitHub API 写入仓库 Actions Secret `EXT_VLAN_SIGNING_KEY`，真实触发 `.github/workflows/extension-release.yml`：`dry_run=true`（run `51997185065`）与正式运行（run `51997467696`）均 **success**；独立 Release **`ext-vlan-v1.0.0`** 已发布（assets：`gamelink-ext-virtual-lan-1.0.0.zip` 1,998,714 B / `cdb3cd3d…ff2b3`、`extensions-manifest.json` 819 B），`github-actions[bot]` 已将重签后的 `extensions/manifest.json`（签名 `fb70f2c5…cca03`）提交到 `main`（`9e9f5ab`）。captain 已在线拉取 `raw.githubusercontent.com` 签名清单（SHA-256 `54cdf96a…bfb8a3`）并下载 Release 资产，以内嵌生产公钥验签/校验通过（`manifest_ok=true`、`asset_verified=true`、`package_layout_checked=true`）。captain 已在最终发布提交上创建 annotated `v0.2.5` 标签、重新生成并冻结 v0.2.5 源码归档/新版 `dist/SHA256SUMS`/`dist/RETEST-HANDOFF-v0.2.5.md`，并创建主程序 GitHub Release `v0.2.5` 上传 exe、源码归档、校验清单与交接说明。**仍为 NOT RUN**：真实 Wintun/SCM/UAC/防火墙/网络位置生效/双机发现/休眠、真实 exe/WebView2 人工交互、外部独立 Linux/云主机/公网、Windows 原生 `-race`、Docker/systemd 实机与 v0.2.4→v0.2.5 升级、外部 LN-R024-01 复测。本文档中关于“GitHub Actions/Release 尚未执行、待 captain 冻结”的正文句子为 t11 交付时快照，以本状态与 [`final-acceptance-v0.2.5.md`](final-acceptance-v0.2.5.md) 顶部注记为准；归档自身哈希只写入随附校验文件/交接说明，不内嵌于会被归档的文档。
 
 ## 1. 本版要点
 
@@ -19,7 +19,7 @@ v0.2.5 是 v0.2.4 之后的**功能版本**，同时包含测试同步修复与�
 | **服务端 `gamelink/2` 可选 VLAN 能力** | 新客户端 `HELLO.capabilities=["vlan"]`；服务端 `SERVER_HELLO.capabilities/vlan` 通告（默认开启，不新增端口/配置字段），`CAPABILITY_QUERY` 复核；VLAN 消息 `0x21..0x27`（响应 `0xA1..0xA7`）与 `EVENT_VLAN_STATE 0x48`；房间/租约持久化到 `state_file` v2 可选字段 `vlan`（无 VLAN 数据时省略，状态形状与 v0.2.4 相同）；服务端强制角色、隔离、入向限速（每连接 1000 包/s、4 MiB/s；每房间 5000 包/s、32 MiB/s，默认值）、有界重组（64 未完成、5 秒超时）；租约无过期，断线/重启保留，踢出/降级访客/离开/删房/删网清理 | 服务端与客户端都升级到 0.2.5 才能启用 VLAN；旧服务端或缺能力时扩展页显示「需要升级服务端」并拒绝启用；旧客户端行为不变 | 自动化：`server -run VLAN -count=5`、`client -run VLAN -count=5`（含真实服务端集成/旧服务端仿制/CLI 端到端）、QA12；WSL2 Linux `-race`。Docker/systemd 0.2.5 实机冒烟与外部 Linux 复测 **NOT RUN**（见复测任务书） |
 | **LN-R024-01 测试同步修复** | 交叉客户端测试在房主/管理员改变锁或启停后、以及加入/改角色/预检/踢出等操作前，改为等待 actor 自己的**公开快照**满足完整条件（锁级别/actor/enabled/offline 等）再断言；并修复 QA05 TCP 回环监听就绪窗口。**未改产品/client 运行时实现、未弱化断言** | 无用户可见行为变化 | Windows：QA06 `-count=200` **200/200**、QA04 `-count=300/500` PASS、全量 `-count=2 -shuffle=on` 最终树两轮各 102 PASS / 0 FAIL；WSL2 Linux：QA06 200/200、QA04 50/50、全量 race 与 race+shuffle 全 PASS、0 DATA RACE。详见 QA 报告 §13.5 |
 | **静态界面文案精简** | 16 个既有 UI 源文件精简说明性文案与非错误 toast；**日志行/日志原文、复制格式、错误/诊断、全部安全/不可逆确认（删除/撤销/移出/改角色/关闭行为等）保留**；同步 7 处非错误 toast 测试期望 | 界面文字更简短；安全提示与错误仍完整 | `tsc --noEmit`、vitest 8 文件 72 用例、vite 生产构建 PASS；QA 逐行对比无错误/日志/诊断 token 删改（QA 报告 §13.4）；未做真实窗口人工目视 |
-| **版本元数据与发布流水线** | 服务端 `0.2.5`、客户端核心/CLI `2.0.5`、桌面 `0.2.5`；`deploy/Dockerfile ARG VERSION=0.2.5`、CI `--build-arg VERSION=0.2.5`；新增 `.github/workflows/extension-release.yml`（`workflow_dispatch`，构建→Secret 签名→验签→独立 Release `ext-vlan-v1.0.0`→提交签名清单到 `main`）、`cmd/gamelink-extsign`、`scripts/extension-release-local.ps1`、`extensions/manifest.json` 与 schema | 「关于」显示 `0.2.5`；`gamelink-server version` 输出 `gamelink-server 0.2.5 (protocol v2)`；CLI `2.0.5` | QA10 `version_metadata_v025` PASS；生产公钥签名在离线/本地验证通过；**workflow 实际运行与在线发布 NOT RUN**，由 captain 发布阶段核验 |
+| **版本元数据与发布流水线** | 服务端 `0.2.5`、客户端核心/CLI `2.0.5`、桌面 `0.2.5`；`deploy/Dockerfile ARG VERSION=0.2.5`、CI `--build-arg VERSION=0.2.5`；新增 `.github/workflows/extension-release.yml`（`workflow_dispatch`，构建→Secret 签名→验签→独立 Release `ext-vlan-v1.0.0`→提交签名清单到 `main`）、`cmd/gamelink-extsign`、`scripts/extension-release-local.ps1`、`extensions/manifest.json` 与 schema | 「关于」显示 `0.2.5`；`gamelink-server version` 输出 `gamelink-server 0.2.5 (protocol v2)`；CLI `2.0.5` | QA10 `version_metadata_v025` PASS；生产公钥签名在离线/本地验证通过；workflow dry-run 与正式运行均 **success**，独立 Release `ext-vlan-v1.0.0` 已发布并经 captain 在线核验 |
 
 ### 1.1 新增错误码与提示（摘要）
 
@@ -46,16 +46,16 @@ v0.2.5 是 v0.2.4 之后的**功能版本**，同时包含测试同步修复与�
 
 ## 2. 产物、校验值与获取方式
 
-> 预构建产物不在 git 内（`dist/`、`*.exe`、`*.zip` 被 `.gitignore` 忽略）；发布时作为 GitHub Release 附件单独上传并随附 `SHA256SUMS`。以下为本机已核对一致的候选值；**源码归档、`dist/SHA256SUMS` 与 `dist/RETEST-HANDOFF-v0.2.5.md` 已由 `t11/release-v025` 在最终提交上生成候选**，归档自身哈希只写入随附校验文件/交接说明，不写进本文；captain 在发布阶段核验/冻结。
+> 预构建产物不在 git 内（`dist/`、`*.exe`、`*.zip` 被 `.gitignore` 忽略）；`dist/GameLink.exe`、扩展 zip、v0.2.5 源码归档、`dist/SHA256SUMS` 与 `dist/RETEST-HANDOFF-v0.2.5.md` 已由 captain 冻结发布；主程序发布资产已上传 GitHub Release `v0.2.5`（`GameLink.exe`、两份源码归档、`SHA256SUMS`、交接说明），扩展 zip 位于独立 Release `ext-vlan-v1.0.0`。以下为本机实测且已冻结的发布值；源码归档自身哈希只写入随附校验文件/交接说明，不写进本文。
 
 | 产物 | 位置 | 大小（字节） | SHA-256 | 状态 |
 |---|---|---|---|---|
-| Windows 桌面客户端 | `dist/GameLink.exe`（与 `desktop/build/bin/GameLink.exe` 同一文件） | **16,531,968**（约 15.77 MB） | `e95738133452faa6f80c3bc635166672df286fa6de1a54902784813458f36da3` | 本机候选实测；独立 QA 只读复核一致；**未启动 exe、未做代码签名、未绕过 SmartScreen** |
-| 官方扩展包 `virtual-lan 1.0.0` | `dist/extensions/gamelink-ext-virtual-lan-1.0.0.zip` | **1,998,714** | `cdb3cd3d4c5023e141564b971ef3f21dc9e9f420c484e865e1ba6492f2dff2b3` | 本地确定性重建与签名清单/生产公钥验签一致；**尚未上传 GitHub Release（NOT RUN）** |
-| 官方签名清单 | `extensions/manifest.json`（仓库内已签名） | — | 签名 `39f888bc…73560a`（Ed25519；生产公钥见 `pkg/extmanifest/official_key.go`） | `VerifyOfficial` 通过；真实 `raw.githubusercontent.com` 在线获取 **NOT RUN** |
+| Windows 桌面客户端 | `dist/GameLink.exe`（与 `desktop/build/bin/GameLink.exe` 字节一致） | **16,531,968**（约 15.77 MB） | `e95738133452faa6f80c3bc635166672df286fa6de1a54902784813458f36da3` | 已冻结并作为主程序 GitHub Release `v0.2.5` 资产发布；**未启动 exe、未做代码签名、未绕过 SmartScreen** |
+| 官方扩展包 `virtual-lan 1.0.0` | `dist/extensions/gamelink-ext-virtual-lan-1.0.0.zip`（不提交） | **1,998,714** | `cdb3cd3d4c5023e141564b971ef3f21dc9e9f420c484e865e1ba6492f2dff2b3` | 已由 GitHub Actions 正式运行（`51997467696`）构建/签名/上传独立 Release `ext-vlan-v1.0.0`；captain 在线下载核对大小/SHA-256 一致并验签通过；与本地确定性候选一致 |
+| 官方签名清单 | `extensions/manifest.json`（仓库 `main` 已签名） | 819 B | 签名 `fb70f2c5…cca03`（Ed25519；生产公钥见 `pkg/extmanifest/official_key.go`） | 由 `github-actions[bot]` 在提交 `9e9f5ab` 更新到 `main`；`VerifyOfficial` 通过；captain 在线拉取 raw URL 清单 SHA-256 `54cdf96a…bfb8a3` 并用内嵌生产公钥验签/包校验通过 |
 | 服务端 / 客户端 CLI | 由源码构建（仓库不随附预编译二进制） | — | — | 构建命令见 §3 与 [`development.md`](development.md) |
-| 源码归档与 `SHA256SUMS` | `dist/game-link-v0.2.5-source.tar.gz`/`.zip`、`dist/SHA256SUMS` | 见 `dist/SHA256SUMS`/交接说明 | **以 `dist/SHA256SUMS` 与 GitHub Release 附件为准**（三行主资产：exe+两份归档；归档哈希不内嵌本文） | `t11` 已清理旧 v0.2.4 归档/校验/兼容目录并在最终提交上生成 v0.2.5 候选（顶层 `game-link-0.2.5/`）；captain 冻结/上传（NOT RUN）。扩展 zip 由已签名清单固定，属独立 Release，不列入主 `SHA256SUMS` |
-| 最终验收报告 | [`docs/final-acceptance-v0.2.5.md`](final-acceptance-v0.2.5.md) | — | — | `t11` 已产出：PASS（本机可执行范围 + 继承 WSL2/QA 证据 + 离线/本地发布物一致性）；外部项 NOT RUN |
+| 源码归档与 `SHA256SUMS` | `dist/game-link-v0.2.5-source.tar.gz`/`.zip`、`dist/SHA256SUMS` | 见 `dist/SHA256SUMS`/交接说明 | **以 `dist/SHA256SUMS` 与实际文件为准**（三行主资产：exe+两份归档；归档哈希不内嵌本文） | captain 已在最终发布提交上重新生成并冻结 v0.2.5 源码归档/新版 `SHA256SUMS`/`RETEST-HANDOFF-v0.2.5.md`，随主程序 GitHub Release `v0.2.5` 上传；扩展 zip 由已签名清单固定，属独立 Release，不列入主 `SHA256SUMS` |
+| 最终验收报告 | [`docs/final-acceptance-v0.2.5.md`](final-acceptance-v0.2.5.md) | — | — | `t11` 已产出 PASS（本机可执行范围 + 继承 WSL2/QA 证据 + 离线/本地发布物一致性）；captain 已追加发布冻结/GitHub 实跑注记；真实 Wintun/SCM/UAC/防火墙/双机/休眠、真实 exe/WebView2、外部 Linux/公网、Docker/systemd 实机、Windows 原生 `-race` 仍 NOT RUN |
 
 校验示例（Windows PowerShell；下载后自行核对）：
 
@@ -101,7 +101,7 @@ pwsh -NoProfile -File scripts/go.ps1 run ./cmd/gamelink-extsign verify -in exten
 - Secret：`EXT_VLAN_SIGNING_KEY`（标准 base64 的 32 字节 Ed25519 种子或自洽 64 字节私钥；**只由签名步骤 env 读取，从不打印/入 artifact/入命令行参数**）。
 - 流程：`windows-latest` 构建并自测 `gamelink-ext-virtual-lan-<version>.zip` → 上传为 workflow artifact → 独立发布 job（最小 `contents: write`）用 Secret 经 `cmd/gamelink-extsign sign` 更新并重签 `extensions/manifest.json` → 用内嵌生产公钥 `verify -in … -asset <zip>` → 先创建/更新独立 Release `ext-vlan-v<version>` 并上传 zip（及可选 `extensions-manifest.json`）→ 再把已签名清单提交推送到 `main`（`[skip ci]`）。
 - 本地等价演练（不创建 Release、不推送、不改官方清单）：`pwsh -NoProfile -File scripts/extension-release-local.ps1 -SkipBuild`（默认只写副本 `manifest.signed.json`）。
-- **真实状态：NOT RUN**。仓库未配置远端；是否已写入 Secret、触发工作流、创建 `ext-vlan-v1.0.0` Release、签名清单是否已推至 GitHub `main`、`raw.githubusercontent.com` 固定 URL 是否返回已签清单、资产是否可下载——均由 captain 发布阶段执行并在 GitHub 侧核验后回填；未核验前不得写成已发布/已在线可用。
+- **真实状态：已完成本地验证与真实 GitHub Actions/Release 发布**。仓库 Actions Secret `EXT_VLAN_SIGNING_KEY` 已由 captain 通过 API 写入（未打印/未入库）；workflow `dry_run=true` 运行 `51997185065` 与正式运行 `51997467696` 均 **success**；正式运行在 `windows-latest` 重建/签名/验签并创建独立 Release `ext-vlan-v1.0.0`（assets：`gamelink-ext-virtual-lan-1.0.0.zip` 1,998,714 B / `cdb3cd3d…ff2b3`、`extensions-manifest.json` 819 B），随后由 `github-actions[bot]` 将重签后的 `extensions/manifest.json`（签名 `fb70f2c5…cca03`）提交到 `main`（`9e9f5ab`）。captain 已在线获取 raw `main` 清单（SHA-256 `54cdf96a…bfb8a3`）与 Release 资产，以内嵌生产公钥执行 `gamelink-extsign verify` 返回 `manifest_ok/asset_verified/package_layout_checked=true`。真实 Wintun/SCM/UAC/防火墙/双机等仍见 §4.2 的其他项（NOT RUN）。
 
 ### 3.4 文档自检与 QA09/QA10（`t10/docs-v025` 范围）
 
@@ -122,14 +122,14 @@ pwsh -NoProfile -File scripts/go.ps1 run ./cmd/gamelink-extsign verify -in exten
 
 ### 4.2 NOT RUN（未实跑，不得写成已通过）
 
-1. **真实 GitHub Actions / Release / 在线下载**：`EXT_VLAN_SIGNING_KEY` Secret 在 GitHub runner 注入、工作流实际触发/自动签名/验签/创建或更新独立 Release/推送签名清单、真实 `raw.githubusercontent.com` 在线清单与 GitHub Releases 资产下载/重定向、发布后资产与清单 size/SHA-256 在线核对——**均 NOT RUN**，由 captain 在发布阶段执行并回填。本机仅静态审计 workflow、离线公钥验签、本地确定性重建 zip；`t2`/`t11` 已用本机被忽略的生产私钥文件执行本地 `scripts/extension-release-local.ps1` 与官方清单签名（只签本地副本、全程未打印私钥、未推送/未创建 Release）；这不等同于真实 GitHub 环境，QA t9 报告当时“未用真实生产私钥执行本地脚本”的描述仅为其复验范围快照。
+1. **真实 GitHub Actions / Release / 在线下载**：**已由 captain 发布阶段实跑并核验通过**（原先 t11 交付时 NOT RUN）。Secret `EXT_VLAN_SIGNING_KEY` 仅作签名步骤 env 注入，运行 `51997185065`（dry-run）与 `51997467696`（正式）均 success；独立 Release `ext-vlan-v1.0.0` 已创建（target `d4a25a0`，Release ID `498781316`），`gamelink-ext-virtual-lan-1.0.0.zip`（1,998,714 B / `cdb3cd3d…ff2b3`）与 `extensions-manifest.json`（819 B）已上传；签名清单已由 bot 提交到 `main`（`9e9f5ab`）；真实 `raw.githubusercontent.com` 拉取 SHA-256 `54cdf96a…bfb8a3` 与 Release 资产下载 1,998,714 B / `cdb3…ff2b3` 均经生产公钥 `verify -in … -asset …` 通过。GitHub 分支保护/环境审批/外部泄露扫描等治理审计未另行执行（NOT RUN）。
 2. **真实 Windows 内核/系统**：Wintun 0.14.1 驱动签名/加载、`GameLink VLAN` 适配器创建与静态 IPv4/MTU/跃点实际生效、IPv6 绑定禁用、`GameLinkVlanHelper` 作为 `LocalSystem` 服务的真实 SCM 安装/启动/停止/升级/卸载、UAC 弹窗/拒绝/取消、防火墙 `New-NetFirewallRule` 与网络位置 Private 实际生效/清理、服务上下文中的管道 ACL 跨用户隔离、休眠/唤醒与网络变化恢复、桌面崩溃自动清理/重连真实场景——**全部 NOT RUN**；仅以 provider 测试（fake/命令生成/Windows 测试进程内真实命名管道）与人工清单覆盖。
 3. **真实双机**：两台 Windows 经中继的 IPv4 单播/子网广播/受限广播/mDNS(5353)/SSDP(1900)/实际游戏局域网发现、真实网络隔离与慢目标——**NOT RUN**（本机仅真实 server+client 进程内多实例覆盖协议/数据面）。
 4. **真实桌面 exe / WebView2 / 人工 UI**：未启动 `dist/GameLink.exe`，未做真实窗口目视、扩展页滚动/UAC 对话框/SmartScreen/托盘人工交互；exe 未签名；前端 jsdom+Mock 72 用例不等同真实 UI 与真实 helper 联调。
 5. **外部独立 Linux / 云主机 / 公网 / WAN / NAT**：WSL2 是同一开发机上的虚拟化 Linux（真实内核与 race detector），不能替代外部独立主机多轮完整 `-race`、长稳与公网复测；**Windows 原生 `-race` 未执行**（工具链默认 `CGO_ENABLED=0`）。
 6. **Docker / systemd 实机**：本机无 `docker` CLI（QA10 记 `DOCKER-UNAVAILABLE`），未构建/运行 0.2.5 镜像、未验证容器健康检查、systemd 0.2.5 单元实机运行或 v0.2.4→v0.2.5 保数据升级；Linux 交叉编译只证明可构建。
-7. **外部生产私钥治理审计**：GitHub Secret 仓库级权限/分支保护/环境审批、runner 日志脱敏、外部泄露扫描需在 GitHub 侧核验（NOT RUN）；QA/文档未读取或打印生产私钥内容。
-8. **最终发布冻结（captain）**：`t11/release-v025` 已完成本地最终快照复跑、`dist/` 清理与候选 v0.2.5 源码归档/`SHA256SUMS`/交接说明生成、`final-acceptance-v0.2.5.md` 与文档回填、提交；**annotated `v0.2.5` 标签、推送 `main`/标签、GitHub Release `v0.2.5` 上传、`EXT_VLAN_SIGNING_KEY` 写入与 `extension-release.yml` 真实触发/在线核验、外部复测交付与 GitHub 结果回填均由 captain 在发布阶段执行，尚未执行（NOT RUN）**。
+7. **外部生产私钥治理审计（部分 NOT RUN）**：Actions Secret `EXT_VLAN_SIGNING_KEY` 已配置并在真实 workflow 中成功使用，私钥未打印/未入库/未写入产物；仓库分支保护/环境审批/外部泄露扫描/runner 日志脱敏的外部审计未另行执行（NOT RUN）。
+8. **最终发布冻结（captain）**：**已完成**——captain 已创建 annotated `v0.2.5` 标签，重新生成并冻结 v0.2.5 源码归档/新版 `dist/SHA256SUMS`/`dist/RETEST-HANDOFF-v0.2.5.md`，推送 `main` 与标签，并创建主程序 GitHub Release `v0.2.5` 上传 exe、两份源码归档、`SHA256SUMS` 与交接说明；外部 Linux 复测与 Windows 人工 M1–M8 仍待交回。
 
 ## 5. 发布后人工复核与外部复测
 
@@ -147,7 +147,7 @@ pwsh -NoProfile -File scripts/go.ps1 run ./cmd/gamelink-extsign verify -in exten
 6. **官方扩展仅 `virtual-lan 1.0.0`（Windows）**：不支持离线安装包、第三方源、镜像、自定义清单 URL、后台自动更新或降级；清单在线刷新/下载/安装依赖 GitHub 可用性与官方 Release 实际发布状态。数字签名只能证明清单/包来自持有官方 Ed25519 私钥的发布者且未被篡改；**不能替代代码审计或沙箱**；`wintun.dll` 为官方 Wintun 0.14.1（Authenticode `WireGuard LLC`），扩展包/helper/exe 本身未做 Authenticode 代码签名。
 7. **UAC 与权限**：首次启用/更新服务/卸载需要管理员同意 UAC；用户取消视为失败并保留原状态。停用不发 UAC、保留 `GameLinkVlanHelper` 服务与用户扩展文件。卸载为明确不可逆确认，部分失败会如实报告未完成项并保留文件供重试。服务以 `LocalSystem` 自动启动；停用/断开后保持服务但清理适配器 IPv4/规则/转发，等待下次连接。
 8. **既有已知产品边界 LN-R023-02（v0.2.4 记录，运行时未改、非 v0.2.5 阻断）**：Linux 上若 `external_port` 落在 OS 临时端口范围，所有者重连新建的 QUIC 客户端 wildcard socket 可能抢占刚释放的端口，使请求者回环监听 `bind: address already in use`；`external_port` 请避开临时范围（推荐 `8443`/`443` 或 `20000–29999`），排障见 [`faq.md`](faq.md) G4。
-9. **验证边界**：真实 Wintun/SCM/UAC/防火墙/双机发现/休眠、真实 exe/WebView2、GitHub Actions/Release 在线下载、外部 Linux/云主机/公网、Windows 原生 `-race`、Docker/systemd 实机在本文定稿时均为 NOT RUN；详见 §4.2、[`release.md`](release.md) §5 与 QA 报告 §13.7。
+9. **验证边界**：真实 Wintun/SCM/UAC/防火墙生效/双机广播 mDNS SSDP/休眠恢复、真实 exe/WebView2 人工交互、外部独立 Linux/云主机/公网、Windows 原生 `-race`、Docker/systemd 实机与 v0.2.4→v0.2.5 升级仍为 **NOT RUN**；GitHub Actions/Release/在线下载已由 captain 实测验证（§3.3 与本文状态），自动化 fake/命令生成/进程内多实例/真实命名管道测试不替代真实 Windows 环境验证。
 
 ## 7. 相关文档与索引
 

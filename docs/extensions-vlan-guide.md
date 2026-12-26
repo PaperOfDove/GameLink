@@ -3,7 +3,7 @@
 > 适用范围：Game Link（鸽链）**v0.2.5** 桌面客户端 `0.2.5`、服务端 `0.2.5`、官方扩展 `virtual-lan 1.0.0`（Windows）。协议仍为 `gamelink/2`。
 > 本文面向**使用者与人工复核人员**：如何在扩展页安装/更新/启用/停用/卸载官方扩展，如何用虚拟局域网扩展在同一个 Game Link 网络内组起 IPv4 三层（L3）虚拟局域网，以及真实 Windows 环境的人工验证清单与已知限制。
 > 技术契约（实现与审核的权威口径，不在此重复细节）：[`extensions.md`](extensions.md)（清单签名、包校验、安装/更新/卸载行为、发布流水线）、[`virtual-lan.md`](virtual-lan.md)（VLAN 协议/权限/租约/数据面/helper IPC）。真实 Windows 人工验证逐项步骤与证据模板见 [`extensions/virtual-lan/docs/MANUAL_VERIFICATION.md`](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md)；扩展构建/测试见 [`extensions/virtual-lan/README.md`](../extensions/virtual-lan/README.md) 与 [`extensions/README.md`](../extensions/README.md)；桌面端实现见 [`desktop/README.md`](../desktop/README.md)。
-> **验证状态（如实披露）**：扩展管理、VLAN 协议/房间/租约/转发与 helper 自动化已在 Windows 开发机与 WSL2 Linux 上通过（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13）；真实 Wintun 驱动加载、`GameLinkVlanHelper` 实际 SCM 服务、UAC 弹窗、Windows 防火墙/网络位置实际生效、双机广播/mDNS/SSDP 发现、休眠/唤醒恢复、真实 exe 界面与真实 GitHub Actions/Release 在线下载/签名发布**尚未实跑（NOT RUN）**，必须由人工按清单在真实 Windows 环境复核，结果交回前不得写成已通过。
+> **验证状态（如实披露）**：扩展管理、VLAN 协议/房间/租约/转发与 helper 自动化已在 Windows 开发机与 WSL2 Linux 上通过（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13）；真实 Wintun 驱动加载、`GameLinkVlanHelper` 实际 SCM 服务、UAC 弹窗、Windows 防火墙/网络位置实际生效、双机广播/mDNS/SSDP 发现、休眠/唤醒恢复、真实 exe 界面**尚未实跑（NOT RUN）**；真实 GitHub Actions/Release 在线发布与 raw 清单/资产下载验签已由 captain 实测通过（`ext-vlan-v1.0.0`），必须由人工按清单在真实 Windows 环境复核，结果交回前不得写成已通过。
 
 ## 1. 先看：你需要准备什么
 
@@ -244,7 +244,7 @@
 
 - 覆盖层是**仅 IPv4 的房间内私网 L3 覆盖**：无 IPv6、无 ARP/L2 桥接、无 DHCP/DNS、无默认网关/出口、无 NAT/ICMP 代答；不用于访问互联网或房主/成员局域网里的其他设备。
 - 仅 Windows 桌面扩展；仅官方 `virtual-lan 1.0.0`；扩展/helper/exe 未做 Authenticode 代码签名（`wintun.dll` 为官方 Wintun 0.14.1 签名 `WireGuard LLC`）；exe 首次运行可能触发 SmartScreen。
-- 依赖 GitHub 在线清单与官方 Release 资产；真实在线下载/发布尚未实跑；若不可用只报错，不回退其他来源。
+- 依赖 GitHub 在线清单与官方 Release 资产；真实在线发布/下载已由 captain 在 GitHub Actions 与 Release 上实测通过；若网络或服务不可用只报错，不回退其他来源。
 - 房间/租约上限与限速见 [`virtual-lan.md`](virtual-lan.md) §10.6；离线租约不过期、占容量；全局单房间；访客不可加入。
 - 数据面不可靠（QUIC DATAGRAM）；真实双机发现/防火墙/休眠效果取决于实际系统环境，**必须在真实环境验证后才可作为已通过结论**。
 - 既有 LN-R023-02 低风险边界与其它 v0.2.x 限制仍适用：`external_port` 避开临时端口范围；详见 [`faq.md`](faq.md) G4 与 [`release-v0.2.5.md`](release-v0.2.5.md) §6。
