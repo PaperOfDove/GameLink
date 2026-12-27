@@ -104,15 +104,15 @@ v0.2.5 起，侧边栏新增「**扩展**」页。官方扩展只从仓库 `main
 
 ## 更多文档
 
-- [发布说明 v0.2.6](docs/release-v0.2.6.md)：本版修复/升级/错误码兜底/校验值/未实跑边界与完整交付资产清单（候选；待 captain 冻结并实跑 CI/Release）。
-- [最终验收报告 v0.2.6](docs/final-acceptance-v0.2.6.md)：最终集成差异/安全审查、最终快照实跑证据、CI 桌面路径本地模拟、集成期回归测试夹具修正、产物候选摘要与 NOT RUN 边界（待 captain 发布阶段回填真实 GitHub Actions 与 Release）。
+- [发布说明 v0.2.6](docs/release-v0.2.6.md)：本版修复/升级/错误码兜底/校验值/未实跑边界与完整交付资产清单（已冻结并发布到 GitHub Release `v0.2.6`；扩展 `ext-vlan-v1.0.0` 不变）。
+- [最终验收报告 v0.2.6](docs/final-acceptance-v0.2.6.md)：最终集成差异/安全审查、最终快照实跑证据、CI 桌面路径本地模拟、集成期回归测试夹具修正、产物摘要与 NOT RUN 边界（本机/WSL2/QA 范围 PASS；GitHub Actions `ci.yml` 四个 job 已实跑通过；v0.2.6 外部独立 Linux 复测、真实 Wintun/UAC/防火墙/双机/休眠/真实 exe 人工交互等仍 **NOT RUN**）。
 - [最终验收报告 v0.2.5（历史归档）](docs/final-acceptance-v0.2.5.md)：v0.2.5 功能版本的最终差异/安全审查、最终快照证据、产物候选值与未实跑边界（仅历史，不适用于 v0.2.6）。
 - [扩展与虚拟局域网用户手册](docs/extensions-vlan-guide.md)：扩展页安装/更新/卸载、UAC 与服务、房间/租约、排障与人工验证清单。
 - [架构说明](docs/architecture.md)：组件、数据流、角色与邀请、设备指纹、锁定/配额、多所有者 TCP/UDP 中继、官方扩展与 VLAN 数据面。
 - [协议规范](docs/protocol.md)：`gamelink/2` 完整契约；扩展/虚拟局域网契约见 [extensions.md](docs/extensions.md) 与 [virtual-lan.md](docs/virtual-lan.md)。
 - [Docker 部署](docs/deploy-docker.md) · [systemd 部署](docs/deploy-systemd.md)
 - [常见问题](docs/faq.md) · [安全说明](docs/security.md) · [开发与测试](docs/development.md)
-- [发布说明 v0.2.6](docs/release-v0.2.6.md) · [发布清单（v0.2.6 候选）](docs/release.md) · [最终验收报告 v0.2.6](docs/final-acceptance-v0.2.6.md) · [Linux 复测任务书 v0.2.6](docs/server-retest-v0.2.6.md) · [客户端核心 API](docs/client-v2-api.md) · [桌面端说明](desktop/README.md) · [QA 报告 §14](tests/QA-REPORT.md)
+- [发布说明 v0.2.6](docs/release-v0.2.6.md) · [发布清单 v0.2.6](docs/release.md) · [最终验收报告 v0.2.6](docs/final-acceptance-v0.2.6.md) · [Linux 复测任务书 v0.2.6](docs/server-retest-v0.2.6.md) · [客户端核心 API](docs/client-v2-api.md) · [桌面端说明](desktop/README.md) · [QA 报告 §14](tests/QA-REPORT.md)
 
 ## 许可证
 

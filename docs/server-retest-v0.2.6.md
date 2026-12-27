@@ -271,7 +271,7 @@ CGO_ENABLED=1 go test -race -count=1 ./tests -v > "$WORK/logs/a3-tests-race.log"
 
 只读辅助收集（不改系统）：在真实 Windows 仓库/副本中运行 `pwsh -NoProfile -File extensions/virtual-lan/scripts/manual-verify.ps1`（可选 `-ReportPath` 指向副本外受控文件）；它只读服务/适配器/IP/路由/网络位置/防火墙规则，不安装/不启停服务、不改策略。
 
-> **GitHub Actions CI / Release 不属于本任务书的 Linux 主机必跑项**：v0.2.6 的 GitHub Actions 全部 job 与 Release 由 captain 在发布阶段实跑并回填；若测试方收到 Release 资产，可在 A1.1 做只读大小/SHA-256 在线核对并如实记录，不把“在线可下载”当成本任务书 A3/A5 通过。
+> **GitHub Actions CI / Release 不属于本任务书的 Linux 主机必跑项**：v0.2.6 的 GitHub Actions `ci.yml`（run `52121835126`，head `eefacc0`）四个 job 已由 captain 实跑通过，主 Release `v0.2.6` 已发布并在线下载核对全部资产；若测试方收到 Release 资产，可在 A1.1 做只读大小/SHA-256 在线核对并如实记录，不把“在线可下载”当成本任务书 A3/A5 通过。
 
 ## 7. 交付校验、缺陷分级与报告格式（自包含）
 
@@ -311,7 +311,7 @@ CGO_ENABLED=1 go test -race -count=1 ./tests -v > "$WORK/logs/a3-tests-race.log"
 
 ## 8. 参考与相关文档
 
-- 当前发布与升级：[`release-v0.2.6.md`](release-v0.2.6.md)、[`release.md`](release.md)（v0.2.6 候选清单）、[`final-acceptance-v0.2.6.md`](final-acceptance-v0.2.6.md)（`t8/release-v026` 最终集成验收报告；真实 CI/Release 与外部复测结果待 captain/外部回填）
+- 当前发布与升级：[release-v0.2.6.md](release-v0.2.6.md)、[release.md](release.md)（v0.2.6 发布清单）、[final-acceptance-v0.2.6.md](final-acceptance-v0.2.6.md)（t8 最终集成验收报告 + captain 发布注记；GitHub CI/Release 已实跑通过，v0.2.6 外部复测结果待外部交回）
 - 契约与补丁说明：[`protocol.md`](protocol.md)（§4.5/§8.2）、[`client-v2-api.md`](client-v2-api.md)（§20/§21）、[`virtual-lan.md`](virtual-lan.md)、[`extensions.md`](extensions.md)、[`protocol-v2-notes.md`](protocol-v2-notes.md)
 - 开发/部署：[`development.md`](development.md)（§5.2 CLI VLAN 子命令；§12 速查）、[`deploy-docker.md`](deploy-docker.md)、[`deploy-systemd.md`](deploy-systemd.md)
 - 用户/人工：[`extensions-vlan-guide.md`](extensions-vlan-guide.md)、[`extensions/virtual-lan/docs/MANUAL_VERIFICATION.md`](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md)、[`extensions/virtual-lan/README.md`](../extensions/virtual-lan/README.md)、[`extensions/README.md`](../extensions/README.md)、[`desktop/README.md`](../desktop/README.md)
