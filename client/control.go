@@ -450,6 +450,11 @@ func (cc *controlConn) hello(ctx context.Context, role string) (protocol.ServerH
 		if errors.As(err, &apiErr) {
 			return data, mapAPIError(apiErr)
 		}
+		// LN-R025-02（v0.2.6）：HELLO 失败响应帧（如 UNSUPPORTED_VERSION）未送达时，从 CONNECTION_CLOSE
+		// reason 的 `; code=<API错误码>` 兜底后缀还原同一 API 错误码；无后缀保持原错误不变。
+		if closeAPI := failCloseAPIError(cc); closeAPI != nil {
+			return data, mapAPIError(closeAPI)
+		}
 		return data, err
 	}
 	if data.Protocol != protocol.ProtocolVersion {

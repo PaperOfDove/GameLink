@@ -101,6 +101,10 @@ type qaEnvOpts struct {
 	clock     *qaClock
 	logs      *qaLogBuf
 	logLevel  slog.Level
+	// serverOpts 仅用于显式构造短/慢环境的专项回归（例如 QA14 短事件冲刷窗口下失败帧仍交付）；
+	// 共享夹具 newQAEnv/newQACluster 不设置它，始终使用服务端生产默认时序（FlushDelay=75ms、
+	// FailCloseGrace=1s），不得为缩短测试时间而覆盖成 5ms 等短 flush（LN-R025-02 / v0.2.6）。
+	serverOpts func(*server.Options)
 }
 
 // relaxRates 放宽按 IP/连接限速，避免端到端测试中频繁重连被误限流；限流/上限专项测试单独收紧。
@@ -195,7 +199,17 @@ func newQAEnvOpts(t *testing.T, o qaEnvOpts) *qaEnv {
 	if o.clock != nil {
 		env.opts.Now = o.clock.Now
 	}
-	env.opts.FlushDelay = 5 * time.Millisecond
+	// LN-R025-02 / v0.2.6：QA 夹具不再覆盖服务端时序选项，使用生产默认值：
+	//   - 事件关闭路径（EVENT_KICKED/EVENT_NETWORK_DELETED/EVENT_GOING_AWAY 等）沿用 DefaultFlushDelay=75ms；
+	//   - 权威失败响应帧（INVITE_INVALID/DEVICE_BANNED/UNAUTHORIZED/...）写出后服务端保持连接等待对端确认
+	//     （真实 client 读完失败响应即关闭）或有界 DefaultFailCloseGrace=1s，不再依赖固定短 flush 后立即关闭。
+	// 旧夹具曾把 FlushDelay 压到 5ms，既偏离生产语义，也掩盖了旧实现在高负载下丢弃失败帧的缺陷。
+	// 保留零值检查：共享路径任何非零覆盖都视为夹具回归，必须走显式 serverOpts 的专项测试。
+	if o.serverOpts != nil {
+		o.serverOpts(&env.opts)
+	} else if env.opts.FlushDelay != 0 || env.opts.FailCloseGrace != 0 {
+		t.Fatalf("QA 共享夹具不得覆盖服务端 FlushDelay/FailCloseGrace（got FlushDelay=%v FailCloseGrace=%v），应使用生产默认值", env.opts.FlushDelay, env.opts.FailCloseGrace)
+	}
 	if err := env.startServer(); err != nil {
 		t.Fatalf("start relay: %v", err)
 	}
@@ -1240,8 +1254,8 @@ func callErrAPI(t *testing.T, c *rawClient, typ protocol.MessageType, req any, w
 
 func (c *rawClient) hello() protocol.ServerHelloData {
 	c.t.Helper()
-	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.5：2.0.5；协议仍 gamelink/2）。
-	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.5", Platform: "test"})
+	// 原始协议驱动独立于 client 包，自报当前 CLI/客户端核心版本（v0.2.6：2.0.6；协议仍 gamelink/2）。
+	sh := callOK[protocol.ServerHelloData](c.t, c, protocol.TypeHello, &protocol.HelloRequest{Protocol: protocol.ProtocolVersion, ClientName: "gamelink-qa-raw", ClientVersion: "2.0.6", Platform: "test"})
 	if sh.Protocol != protocol.ProtocolVersion {
 		c.t.Fatalf("SERVER_HELLO.protocol = %d, want %d", sh.Protocol, protocol.ProtocolVersion)
 	}

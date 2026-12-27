@@ -32,7 +32,11 @@ type testServer struct {
 }
 
 func newTestServer(t *testing.T, mutate func(cfg *config.ServerConfig)) *testServer {
-	return newTestServerWithOptions(t, mutate, server.Options{FlushDelay: 5 * time.Millisecond})
+	// v0.2.6（LN-R025-02）：恢复生产默认关闭/冲刷参数（FlushDelay=0 → DefaultFlushDelay 75ms，
+	// FailCloseGrace=0 → DefaultFailCloseGrace 1s），不再用 5ms 短冲刷加速。权威失败响应帧
+	// （INVITE_INVALID/DEVICE_BANNED/UNAUTHORIZED 等）的交付与测试夹具和生产的语义一致；
+	// 需要特殊参数的用例显式经 newTestServerWithOptions 注入，不依赖缩短失败帧交付窗口。
+	return newTestServerWithOptions(t, mutate, server.Options{})
 }
 
 // newTestServerWithOptions 与 newTestServer 相同，但允许注入服务端 Options（例如 VLANCapability 覆盖限额/分片能力）。
@@ -64,13 +68,11 @@ func newTestServerWithOptions(t *testing.T, mutate func(cfg *config.ServerConfig
 	}
 	_, pub := protocol.DeriveHostKeyPair(raw)
 	cfg := config.DefaultServerConfig()
-	// 固定一个临时 UDP 端口，使 restart 后监听地址不变（客户端自动重连到同一地址）。
-	pc, perr := net.ListenPacket("udp4", "127.0.0.1:0")
-	if perr != nil {
-		t.Fatalf("reserve udp port: %v", perr)
-	}
-	udpPort := pc.LocalAddr().(*net.UDPAddr).Port
-	_ = pc.Close()
+	// 固定一个监听 UDP 端口，使 restart 后监听地址不变（客户端自动重连到同一地址）。
+	// v0.2.6（LN-R025-01）：端口经 clientTestPorts 在非临时夹具范围 [20000,29999] 按顶层测试作用域分配，
+	// 与 freePort 共用已用集合（隧道外部/本地端口不会与服务端监听端口重名），并避开 OS 临时端口段
+	// （重连/重启窗口内不会被新 QUIC wildcard socket 抢占）。返回后不保留占位套接字，server.Start 立即绑定。
+	udpPort := reserveClientTestListenPort(t)
 	cfg.Listen = fmt.Sprintf("127.0.0.1:%d", udpPort)
 	cfg.ServerName = "game-link-client-test"
 	cfg.CertFile = certPath
@@ -172,11 +174,52 @@ type testClient struct {
 var testLoopbackSeq atomic.Int32
 
 func newTestClient(t *testing.T, env *testServer, fp *fpBox, name string) *testClient {
+	return newTestClientWithHooks(t, env, fp, name, nil)
+}
+
+// newTestClientWithHooks 与 newTestClient 相同，但允许注入包内测试钩子（Options.testHooks；生产为 nil），
+// 用于 VLAN 数据面就绪顺序的确定性回归（LN-R025-03）。
+func newTestClientWithHooks(t *testing.T, env *testServer, fp *fpBox, name string, hooks *testHooks) *testClient {
 	t.Helper()
 	base := int(testLoopbackSeq.Add(1)-1) % 250
-	c := &testClient{t: t, env: env, dir: filepath.Join(t.TempDir(), "client"), fp: fp, name: name, loopbackBase: base}
+	c := &testClient{t: t, env: env, dir: filepath.Join(t.TempDir(), "client"), fp: fp, name: name, loopbackBase: base, hooks: hooks}
 	c.mgr = c.openManager()
 	return c
+}
+
+// clientConnEpoch 返回测试客户端 m 上网络 nid 当前会话的连接代次（session.connEpoch：每次 setConnected
+// 认证成功建立新 QUIC 连接时递增；尚无会话/网络已停止时返回 0）。仅测试用：用于在服务端重启后确定性等待
+// 客户端确实完成了“旧连接断开 → 新连接认证”而不是仍停留在旧连接的残留在线/Active 状态（LN-R025-03）。
+func clientConnEpoch(m *Manager, nid string) uint64 {
+	n, err := protocol.ParseNetworkID(nid)
+	if err != nil || n.IsZero() {
+		return 0
+	}
+	m.mu.Lock()
+	var candidate *session
+	var hosts []*session
+	if ms := m.memberSessions[n]; ms != nil {
+		candidate = ms
+	} else {
+		for _, hs := range m.hostSessions {
+			if hs.isHost() {
+				hosts = append(hosts, hs)
+			}
+		}
+	}
+	m.mu.Unlock()
+	for _, hs := range hosts {
+		if hs.isAttached(n) {
+			candidate = hs
+			break
+		}
+	}
+	if candidate == nil {
+		return 0
+	}
+	candidate.mu.Lock()
+	defer candidate.mu.Unlock()
+	return candidate.connEpoch
 }
 
 func (c *testClient) openManager() *Manager {
@@ -294,27 +337,24 @@ func waitOnline(t *testing.T, m *Manager, nid string) NetworkStatus {
 	})
 }
 
-// freePort 返回一个当前空闲的本地端口（合成测试用；存在极小竞争窗口）。
+// freePort 返回一个当前空闲且在本顶层测试作用域内未被分配过的本地端口（合成测试用）。
+//
+// v0.2.6（LN-R025-01）：不再用 127.0.0.1:0 bind-close 直接取 OS 临时端口（不去重，Linux 高频 -count 下
+// 会立刻复用刚释放的端口导致同一网络两条隧道外部端口重名 → 服务端正确返回 PORT_CONFLICT）。改由
+// clientTestPorts（client/testports_test.go）按顶层测试作用域分配：TCP/UDP 统一已用集合、非临时范围
+// [20000,29999]、真实 bind 探测跳过忙/wildcard 候选、耗尽明确 t.Fatalf、不长期占位；父/子测试共享，
+// t.Cleanup 引用归零释放。本地回显 startTCPEcho/startUDPEcho 的 :0 动态端口保留（监听套接字持续占位）。
 func freePort(t *testing.T, network string) int {
 	t.Helper()
-	switch network {
-	case "udp":
-		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("free udp port: %v", err)
-		}
-		port := pc.LocalAddr().(*net.UDPAddr).Port
-		_ = pc.Close()
-		return port
-	default:
-		ln, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("free tcp port: %v", err)
-		}
-		port := ln.Addr().(*net.TCPAddr).Port
-		_ = ln.Close()
-		return port
+	protocol := clientPortTCP
+	if network == "udp" {
+		protocol = clientPortUDP
 	}
+	port, err := clientTestPorts.alloc(t, protocol, nil, "freePort("+network+")")
+	if err != nil {
+		t.Fatalf("freePort(%s): %v", network, err)
+	}
+	return port
 }
 
 // startTCPEcho 启动 127.0.0.1 上的 TCP 回显服务（模拟所有者本机游戏/服务）。

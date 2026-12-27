@@ -1,5 +1,5 @@
 /**
- * Game Link（鸽链）v0.2.5（gamelink/2）桌面前端与桥接层之间的数据契约（v0.2.0 定义；v0.2.5 新增官方扩展中心与虚拟局域网房间/租约）。
+ * Game Link（鸽链）v0.2.6（gamelink/2）桌面前端与桥接层之间的数据契约（v0.2.0 定义；v0.2.5 新增官方扩展中心与虚拟局域网房间/租约，v0.2.6 沿用）。
  *
  * 所有字段使用 camelCase；Go 侧 DTO 通过 json tag 一一对应。
  * 前端只通过 `DesktopBridge`（见 api/index.ts）读写数据：

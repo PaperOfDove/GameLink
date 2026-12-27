@@ -1,6 +1,6 @@
 package tests
 
-// 本文件是 v0.2.1 LN-002 的独立 QA 回归（v0.2.2 沿用；v0.2.3 同步为 2.0.3，v0.2.4 同步为 2.0.4，v0.2.5 同步 CLI/客户端版本期望为 2.0.5；不修改实现，只经公开 API / 真实 CLI 子进程）：
+// 本文件是 v0.2.1 LN-002 的独立 QA 回归（v0.2.2 沿用；v0.2.3 同步为 2.0.3，v0.2.4 同步为 2.0.4，v0.2.5 同步为 2.0.5，v0.2.6 同步 CLI/客户端版本期望为 2.0.6；不修改实现，只经公开 API / 真实 CLI 子进程）：
 //   - TestQA02_LN002MemberInviteHistoryImmediateAtReady：真实进程内 server v2 + 真实 client.Manager，
 //     管理员/玩家/另一管理员/访客分别多次按“一次性客户端”语义重新打开同一数据目录 → StartNetwork →
 //     WaitReady 返回后【立即】读取 Status().Invites（无 sleep、无轮询、无 RefreshNetwork），断言：
@@ -17,7 +17,7 @@ package tests
 //       多轮独立子进程 `invite list --json` 立即得到 A(replaced)+B(active)，不含房主记录与任何密钥字段 →
 //       房主降玩家（B→invalid/role_changed）→ 生成 C(600 active) →
 //       多轮独立子进程 `invite list --json` 立即得到自己的 A(replaced)+B(invalid)+C(active) →
-//       房主一次独立子进程看到全部四条（自己的 active + 成员 A/B/C）；另核对 `invite show --json` 与 CLI version 2.0.5。
+//       房主一次独立子进程看到全部四条（自己的 active + 成员 A/B/C）；另核对 `invite show --json` 与 CLI version 2.0.6。
 //
 // 本机只运行 Windows；Linux 上的 DPAPI/文件回退差异见 QA09（GLFILE2）。CLI 子进程使用平台真实指纹
 // （同一机器只能对应一个成员身份，故 CLI 用例用同一成员的角色变化覆盖管理员与玩家两种视角；
@@ -405,16 +405,16 @@ func TestQA02_LN002OneShotCLIInviteListSubprocess(t *testing.T) {
 		}
 	}
 
-	// ---- CLI 版本：真实子进程报告 client/CLI 2.0.5 且协议仍为 gamelink/2 ----
+	// ---- CLI 版本：真实子进程报告 client/CLI 2.0.6 且协议仍为 gamelink/2 ----
 	if out, errOut, code := run("", false, "version"); code != 0 {
 		t.Fatalf("CLI version (text) exit=%d stdout=%q stderr=%q", code, out, errOut)
-	} else if got := strings.TrimSpace(out); got != "gamelink-client 2.0.5 (gamelink/2, ALPN gamelink/2)" {
-		t.Fatalf("CLI version (text) = %q, want %q", got, "gamelink-client 2.0.5 (gamelink/2, ALPN gamelink/2)")
+	} else if got := strings.TrimSpace(out); got != "gamelink-client 2.0.6 (gamelink/2, ALPN gamelink/2)" {
+		t.Fatalf("CLI version (text) = %q, want %q", got, "gamelink-client 2.0.6 (gamelink/2, ALPN gamelink/2)")
 	}
 	var vjson map[string]any
 	decode("version --json", must("version --json", "", "version"), &vjson)
-	if vjson["version"] != "2.0.5" || vjson["alpn"] != "gamelink/2" || vjson["protocol"] != float64(2) {
-		t.Fatalf("CLI version --json = %v, want version=2.0.5 alpn=gamelink/2 protocol=2", vjson)
+	if vjson["version"] != "2.0.6" || vjson["alpn"] != "gamelink/2" || vjson["protocol"] != float64(2) {
+		t.Fatalf("CLI version --json = %v, want version=2.0.6 alpn=gamelink/2 protocol=2", vjson)
 	}
 
 	hostDir := filepath.Join(t.TempDir(), "host")
@@ -541,5 +541,5 @@ func TestQA02_LN002OneShotCLIInviteListSubprocess(t *testing.T) {
 	}
 	qaAssertInviteRecordsExact(t, "one-shot CLI subprocess host invite list (all records)", hostRecs, wantHost)
 
-	t.Logf("LN-002 real CLI subprocess regressions passed: binary built to temp dir; one-shot `invite list --json` admin×5 = A(replaced)+B(active) (excludes host H), player×6 = A(replaced)+B(invalid/role_changed)+C(active), host×1 sees all 4; `invite show --json` admin/player current codes match; raw JSON has no code/key/hash fields; CLI version 2.0.5 gamelink/2")
+	t.Logf("LN-002 real CLI subprocess regressions passed: binary built to temp dir; one-shot `invite list --json` admin×5 = A(replaced)+B(active) (excludes host H), player×6 = A(replaced)+B(invalid/role_changed)+C(active), host×1 sees all 4; `invite show --json` admin/player current codes match; raw JSON has no code/key/hash fields; CLI version 2.0.6 gamelink/2")
 }

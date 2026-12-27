@@ -282,11 +282,13 @@ func (m *Manager) SendVLANPacket(networkID string, ipPacket []byte) error {
 
 // setVLANLease 更新本连接的活动 VLAN 租约（nil=停用）；租约身份/代次变化时丢弃旧重组缓冲并重置 msg_id 起点。
 // nid 用于区分“仅清除属于该网络的旧活动租约”（房主会话可绑定多网络，但同一参与者全局只有一个租约）。
-func (r *relayConn) setVLANLease(nid protocol.NetworkID, a *vlanActiveLease) {
+// 返回是否已生效：relay 已关闭时不做任何改动并返回 false（调用方据此不发布 Active 代次，LN-R025-03）。
+// 只触碰 relay 自身状态（受 r.mu 保护），不回调 Manager，可在 Manager 状态锁内调用（锁序 m.mu → r.mu）。
+func (r *relayConn) setVLANLease(nid protocol.NetworkID, a *vlanActiveLease) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return
+		return false
 	}
 	cur := r.vlanActive
 	if a == nil {
@@ -294,19 +296,20 @@ func (r *relayConn) setVLANLease(nid protocol.NetworkID, a *vlanActiveLease) {
 			r.vlanActive = nil
 			r.vlanReasm = nil
 		}
-		return
+		return true
 	}
 	if cur != nil && cur.sameIdentity(a) {
 		// 同一租约身份/代次但协商限额等字段变化（例如 CAPABILITY_QUERY 刷新）：只更新上下文，不丢弃重组缓冲。
 		if *cur != *a {
 			r.vlanActive = a
 		}
-		return
+		return true
 	}
 	r.vlanActive = a
 	r.vlanReasm = protocol.NewVLANReassembler(protocol.VLANReassemblerOptions{})
 	// msg_id 随机起点：重连/租约变化后不会与对端尚未过期的同 src_ip 旧重组条目碰撞。
 	r.vlanMsgID = randUint32NonZero(nil)
+	return true
 }
 
 // sendVLANPacket 在 relay 的活动租约下把完整 IPv4 包分片并经 QUIC DATAGRAM 发送（非阻塞、UDP 语义）。

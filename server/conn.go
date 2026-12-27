@@ -16,8 +16,12 @@ type outReq struct {
 	frame      protocol.Frame
 	hasFrame   bool
 	closeAfter bool
-	code       protocol.ConnErrorCode
-	reason     string
+	// authoritative 表示这是“写出权威失败响应后关闭”：写出 frame 后先保持连接等待对端确认
+	// （或 failCloseGrace 到期）再关闭；reason 已携带 `; code=<API错误码>` 兜底。
+	// 为 false 的 closeAfter 是事件/权威关闭码路径（EVENT_KICKED 等），沿用 FlushDelay 冲刷。
+	authoritative bool
+	code          protocol.ConnErrorCode
+	reason        string
 }
 
 // sessionKind 是认证后的连接身份。
@@ -116,8 +120,10 @@ func (c *conn) run() {
 	<-c.vlanDone
 }
 
-// writeLoop 是控制流唯一的写入者：串行写出响应/事件帧；遇到带 closeAfter 的请求时，
-// 等待 FlushDelay 让事件送达后以指定应用错误码关闭 QUIC 连接。
+// writeLoop 是控制流唯一的写入者：串行写出响应/事件帧；遇到带 closeAfter 的请求时：
+//   - authoritative（失败响应后关闭）：写出失败帧后等待对端确认（对端读取响应后主动关闭）或
+//     failCloseGrace 到期，再以携带权威错误码的关闭原因关闭 QUIC 连接；
+//   - 其它（事件后关闭）：等待 FlushDelay 让事件送达后以指定应用错误码关闭 QUIC 连接。
 func (c *conn) writeLoop() {
 	defer close(c.writerDone)
 	for {
@@ -131,7 +137,9 @@ func (c *conn) writeLoop() {
 				}
 			}
 			if req.closeAfter {
-				if d := c.srv.flushDelay; d > 0 {
+				if req.authoritative {
+					c.awaitFailCloseConfirmation()
+				} else if d := c.srv.flushDelay; d > 0 {
 					t := time.NewTimer(d)
 					select {
 					case <-t.C:
@@ -146,6 +154,30 @@ func (c *conn) writeLoop() {
 		case <-c.qc.Context().Done():
 			return
 		}
+	}
+}
+
+// awaitFailCloseConfirmation 在权威失败响应帧写出后、关闭 QUIC 连接前等待对端确认。
+//
+// 生产客户端读到失败响应后会主动关闭连接（closeQuietly），其 CONNECTION_CLOSE 使
+// qc.Context() 结束——这是“对端已消费失败响应帧”的应用层确认。等待期间连接保持打开，
+// quic-go 会正常重传尚未被确认的 STREAM 帧（修复 LN-R025-02：此前固定 FlushDelay 后立即
+// CloseWithError，sendQueue 中尚未发出的失败帧会被丢弃且不再重传，客户端只能按关闭码回退）。
+//
+// 有界等待：若对端读取失败帧后不主动关闭，最多等待 failCloseGrace（默认 1s）；对端关闭、
+// 服务端停机（srv.ctx 取消）都会提前结束。failCloseGrace <= 0 时立即返回（不等待）。
+// 返回后调用方总会执行 closeImmediate；其 reason 携带 `; code=<API错误码>` 作为最后兜底。
+func (c *conn) awaitFailCloseConfirmation() {
+	d := c.srv.failCloseGrace
+	if d <= 0 {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-c.qc.Context().Done():
+	case <-c.srv.ctx.Done():
 	}
 }
 
@@ -171,9 +203,22 @@ func (c *conn) enqueue(f protocol.Frame) bool {
 	}
 }
 
-// enqueueClose 请求在写出可选帧并等待冲刷后，以指定应用错误码关闭连接。
+// enqueueClose 请求在写出可选事件帧并等待 FlushDelay 冲刷后，以指定应用错误码关闭连接。
+// 用于事件帧（EVENT_KICKED/EVENT_NETWORK_DELETED/EVENT_GOING_AWAY 等，权威信号是关闭码）。
 // 只有第一次关闭请求生效；之后的入队全部被拒绝。
 func (c *conn) enqueueClose(f *protocol.Frame, code protocol.ConnErrorCode, reason string) {
+	c.enqueueCloseReq(f, code, reason, false)
+}
+
+// enqueueFailClose 请求在写出权威失败响应帧后等待对端确认（有界）再关闭连接。
+// apiCode 是响应帧内的 API 错误码，会以 `; code=<apiCode>` 追加到关闭 reason 作为兜底；
+// 关闭码与既有语义保持不变。只有第一次关闭请求生效；之后的入队全部被拒绝。
+func (c *conn) enqueueFailClose(f *protocol.Frame, apiCode string, code protocol.ConnErrorCode, reason string) {
+	c.enqueueCloseReq(f, code, failCloseReason(reason, apiCode), true)
+}
+
+// enqueueCloseReq 是 enqueueClose / enqueueFailClose 的共同实现。
+func (c *conn) enqueueCloseReq(f *protocol.Frame, code protocol.ConnErrorCode, reason string, authoritative bool) {
 	if c.closing.Load() {
 		return
 	}
@@ -184,7 +229,7 @@ func (c *conn) enqueueClose(f *protocol.Frame, code protocol.ConnErrorCode, reas
 		c.closeImmediate(code, reason)
 		return
 	}
-	req := outReq{closeAfter: true, code: code, reason: reason}
+	req := outReq{closeAfter: true, authoritative: authoritative, code: code, reason: reason}
 	if f != nil {
 		req.frame = *f
 		req.hasFrame = true
@@ -198,6 +243,17 @@ func (c *conn) enqueueClose(f *protocol.Frame, code protocol.ConnErrorCode, reas
 		c.outMu.Unlock()
 		c.closeImmediate(code, reason)
 	}
+}
+
+// failCloseReason 把权威 API 错误码附加到 CONNECTION_CLOSE 的短 ASCII reason 末尾：
+// `<原 reason>; code=<API错误码>`。API 错误码与失败响应帧的 error.code 相同（公开错误码，
+// 不含任何密钥/载荷/内部细节）；旧客户端忽略该后缀时仍按原关闭码回退，行为不变。
+// apiCode 为空时不追加（事件关闭等不使用该函数）。
+func failCloseReason(reason, apiCode string) string {
+	if apiCode == "" {
+		return reason
+	}
+	return reason + "; code=" + apiCode
 }
 
 // closeImmediate 立即以指定应用错误码关闭 QUIC 连接（幂等）。
@@ -279,7 +335,7 @@ func (c *conn) processFrame(f protocol.Frame) bool {
 			RetryAfterMS: c.ctrlBucket.retryAfterMS(),
 		})
 		if streak >= maxRateLimitedStreak {
-			c.enqueueClose(&frame, protocol.ConnErrRateLimited, "control rate limit exceeded")
+			c.enqueueFailClose(&frame, protocol.CodeRateLimited, protocol.ConnErrRateLimited, "control rate limit exceeded")
 			return false
 		}
 		c.enqueue(frame)
@@ -393,7 +449,7 @@ func (c *conn) rejectMalformed(reqType protocol.MessageType, id uint64) {
 	c.srv.mu.Unlock()
 	frame := protocol.ErrorFrame(reqType, id, protocol.CodeBadRequest, "malformed request")
 	if n >= maxMalformedRequests {
-		c.enqueueClose(&frame, protocol.ConnErrProtocolError, "too many malformed requests")
+		c.enqueueFailClose(&frame, protocol.CodeBadRequest, protocol.ConnErrProtocolError, "too many malformed requests")
 		return
 	}
 	c.enqueue(frame)
@@ -423,16 +479,18 @@ func (c *conn) sendFail(reqType protocol.MessageType, id uint64, code, message s
 	c.enqueue(protocol.ErrorFrame(reqType, id, code, message))
 }
 
-// sendFailClose 发送失败响应后以 closeCode 关闭连接（先写出响应再关闭）。
+// sendFailClose 发送权威失败响应；写出后等待对端确认（有界），再以 closeCode 关闭连接。
+// 关闭 reason 追加 `; code=<code>`（API 错误码）作为兜底。
 func (c *conn) sendFailClose(reqType protocol.MessageType, id uint64, code, message string, closeCode protocol.ConnErrorCode, reason string) {
 	f := protocol.ErrorFrame(reqType, id, code, message)
-	c.enqueueClose(&f, closeCode, reason)
+	c.enqueueFailClose(&f, code, closeCode, reason)
 }
 
-// sendFailCloseRetry 发送带 retry_after_ms 的失败响应后以 closeCode 关闭连接。
+// sendFailCloseRetry 发送带 retry_after_ms 的权威失败响应；写出后等待对端确认（有界），
+// 再以 closeCode 关闭连接。关闭 reason 追加 `; code=<code>`（API 错误码）作为兜底。
 func (c *conn) sendFailCloseRetry(reqType protocol.MessageType, id uint64, code, message string, retryAfterMS int, closeCode protocol.ConnErrorCode, reason string) {
 	f := protocol.ErrorResponseFrame(reqType, id, &protocol.APIError{Code: code, Message: message, RetryAfterMS: retryAfterMS})
-	c.enqueueClose(&f, closeCode, reason)
+	c.enqueueFailClose(&f, code, closeCode, reason)
 }
 
 // sendFailInternal 发送 INTERNAL 错误响应（不泄露内部细节）。

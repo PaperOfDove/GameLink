@@ -45,6 +45,7 @@ var itServerBin struct {
 
 func TestMain(m *testing.M) {
 	code := m.Run()
+	// itServerBin.dir 由 buildServerBinary 确保为绝对路径；这里清理真实构建目录，避免残留。
 	if itServerBin.dir != "" {
 		_ = os.RemoveAll(itServerBin.dir)
 	}
@@ -54,6 +55,10 @@ func TestMain(m *testing.M) {
 func buildServerBinary(t *testing.T) string {
 	t.Helper()
 	itServerBin.once.Do(func() {
+		// 路径约定：go test 启动的测试进程 cwd 是包目录（desktop/），而 go build 子进程的 cwd 被设为仓库根
+		// （cmd.Dir）。因此 -o 产物路径、构建临时目录和 cmd.Dir 一律使用绝对路径，避免同一相对路径在
+		// 测试进程与 go build 子进程中被解析到不同位置。GitHub Actions 直接运行 go test（未设置 GOTMPDIR）
+		// 时曾因 base="." 把产物写到仓库根、测试却在 desktop/ 下找不到 exe，并残留仓库根目录。
 		goBin := filepath.Join(runtime.GOROOT(), "bin", "go.exe")
 		if _, err := os.Stat(goBin); err != nil {
 			if p, lookErr := exec.LookPath("go"); lookErr == nil {
@@ -63,24 +68,63 @@ func buildServerBinary(t *testing.T) string {
 				return
 			}
 		}
-		// 构建目录放在工具链临时目录（scripts/go.ps1 设置 GOTMPDIR）；未设置时退回当前包目录下的临时目录，
-		// 避免写入可能受限的系统 TEMP。TestMain 结束时清理。
+		goBin, err := filepath.Abs(goBin)
+		if err != nil {
+			itServerBin.err = fmt.Errorf("解析 Go 工具链绝对路径失败：%v", err)
+			return
+		}
+		// 仓库根模块（desktop 的父目录）绝对路径，用作 go build 的 cwd（解析 ./cmd/gamelink-server 与根 go.mod）。
+		repoRoot, err := filepath.Abs("..")
+		if err != nil {
+			itServerBin.err = fmt.Errorf("解析仓库根绝对路径失败：%v", err)
+			return
+		}
+		// 构建目录优先放在工具链临时目录（scripts/go.ps1 设置绝对 GOTMPDIR）；未设置时（GitHub Actions 的普通
+		// go test）使用系统临时目录 os.TempDir()，绝不使用相对路径 "."。TestMain 结束时按绝对目录清理。
 		base := strings.TrimSpace(os.Getenv("GOTMPDIR"))
 		if base == "" {
-			base = "."
+			base = os.TempDir()
+		}
+		base, err = filepath.Abs(base)
+		if err != nil {
+			itServerBin.err = fmt.Errorf("解析临时构建根目录绝对路径失败（GOTMPDIR=%q，base=%s）：%v", os.Getenv("GOTMPDIR"), base, err)
+			return
 		}
 		dir, err := os.MkdirTemp(base, "gamelink-desktop-it-server-*")
 		if err != nil {
 			itServerBin.err = fmt.Errorf("创建临时构建目录失败（base=%s）：%v", base, err)
 			return
 		}
+		// MkdirTemp 在绝对 base 下已返回绝对路径；这里再规范化一次，确保登记给 TestMain 的清理目标始终是绝对目录。
+		dir, err = filepath.Abs(dir)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			itServerBin.err = fmt.Errorf("解析临时构建目录绝对路径失败：%v", err)
+			return
+		}
 		itServerBin.dir = dir
 		bin := filepath.Join(dir, "gamelink-server.exe")
 		cmd := exec.Command(goBin, "build", "-o", bin, "./cmd/gamelink-server")
-		cmd.Dir = ".." // 仓库根模块（desktop 的父目录）
+		cmd.Dir = repoRoot
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			itServerBin.err = fmt.Errorf("构建真实 gamelink-server 失败：%v\n%s", err, out)
+			_ = os.RemoveAll(dir)
+			itServerBin.dir = ""
+			itServerBin.err = fmt.Errorf("构建真实 gamelink-server 失败（repoRoot=%s，out=%s）：%v\n%s", repoRoot, bin, err, out)
+			return
+		}
+		// 构建命令成功不等于产物落在预期位置：显式确认绝对路径 bin 真实存在且为普通文件，失败则返回清晰错误并清理。
+		info, statErr := os.Stat(bin)
+		if statErr != nil {
+			_ = os.RemoveAll(dir)
+			itServerBin.dir = ""
+			itServerBin.err = fmt.Errorf("go build 已返回但未找到真实 gamelink-server 产物（repoRoot=%s，out=%s）：%v", repoRoot, bin, statErr)
+			return
+		}
+		if info.IsDir() {
+			_ = os.RemoveAll(dir)
+			itServerBin.dir = ""
+			itServerBin.err = fmt.Errorf("gamelink-server 产物路径是目录而不是可执行文件：%s", bin)
 			return
 		}
 		itServerBin.bin = bin

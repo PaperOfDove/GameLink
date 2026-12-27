@@ -61,10 +61,7 @@ func TestVLANPersistenceServerRestartAndMemberReconnect(t *testing.T) {
 	_ = hc
 
 	before := makeTestIPv4(t, "10.42.0.100", "10.42.0.10", []byte("before-restart"))
-	if err := h.mgr.SendVLANPacket(nid, before); err != nil {
-		t.Fatalf("send before restart: %v", err)
-	}
-	ac.waitExact(t, vlanTestTimeout, before, "admin receives data before restart")
+	sendVLANPacketUntilDelivered(t, h.mgr, nid, ac, before, "admin receives data before restart")
 
 	// 服务端 state_file 持久化了 VLAN 房间/租约（json "vlan" 字段、IP/mode、无损）。
 	raw, rerr := os.ReadFile(vc.env.cfg.StateFile)
@@ -79,8 +76,26 @@ func TestVLANPersistenceServerRestartAndMemberReconnect(t *testing.T) {
 	}
 
 	// 重启服务端（同一 state_file/监听地址/证书）：全部客户端自动重连并恢复同一租约/房间，数据面恢复。
+	//
+	// LN-R025-03 确定性就绪屏障：先记录重启前各客户端当前连接的代次；restart 后必须等到每个客户端都完成
+	// “旧连接断开 → 新 QUIC 连接认证成功”（session.connEpoch 前进）且该新连接已 StateOnline/Connected、
+	// VLAN Active（v0.2.6 起 Active 与 relay 收发数据面武装在同一 Manager 锁临界区发布，见 armVLANDataPlane），
+	// 才认为重启后的数据面就绪。仅轮询 StateOnline/Connected/VLANStatus 可能命中旧连接尚未收到服务端
+	// 关闭通知时的残留 online/Active，此时随后的单包会发往正在关闭的旧连接而被 QUIC DATAGRAM 丢弃（不重传）。
+	epochBeforeRestart := make(map[*testClient]uint64, 3)
+	for _, c := range []*testClient{h, admin, player} {
+		ep := clientConnEpoch(c.mgr, nid)
+		if ep == 0 {
+			t.Fatalf("%s has no active connection generation before server restart", c.name)
+		}
+		epochBeforeRestart[c] = ep
+	}
 	vc.env.restart()
 	for _, c := range []*testClient{h, admin, player} {
+		beforeEpoch := epochBeforeRestart[c]
+		waitFor(t, 12*time.Second, c.name+" reconnects on a new connection generation after server restart", func() bool {
+			return clientConnEpoch(c.mgr, nid) > beforeEpoch
+		})
 		waitStatus(t, c.mgr, nid, 12*time.Second, c.name+" online after server restart", func(st NetworkStatus) bool {
 			return st.State == StateOnline && st.Connected
 		})
@@ -108,16 +123,10 @@ func TestVLANPersistenceServerRestartAndMemberReconnect(t *testing.T) {
 	}
 	waitVLANActive(t, h.mgr, nid)
 	after := makeTestIPv4(t, "10.42.0.100", "10.42.0.10", []byte("after-restart"))
-	if err := h.mgr.SendVLANPacket(nid, after); err != nil {
-		t.Fatalf("send after restart: %v", err)
-	}
-	ac.waitExact(t, vlanTestTimeout, after, "admin receives data after restart")
+	sendVLANPacketUntilDelivered(t, h.mgr, nid, ac, after, "admin receives data after restart")
 	// 房主 ↔ 玩家（静态 .100 → .105）同样恢复。
 	hp := makeTestIPv4(t, "10.42.0.100", "10.42.0.105", []byte("host-to-player-after-restart"))
-	if err := h.mgr.SendVLANPacket(nid, hp); err != nil {
-		t.Fatalf("send host->player after restart: %v", err)
-	}
-	pc.waitExact(t, vlanTestTimeout, hp, "player receives data after restart")
+	sendVLANPacketUntilDelivered(t, h.mgr, nid, pc, hp, "player receives data after restart")
 
 	// 成员离线（StopNetwork）：本地数据面停用但保留最近已知租约用于展示/对账；服务端保留租约且不转发。
 	acBefore := ac.count()
@@ -153,10 +162,7 @@ func TestVLANPersistenceServerRestartAndMemberReconnect(t *testing.T) {
 		t.Fatalf("host send to offline retained lease: %v", err)
 	}
 	sentinel := makeTestIPv4(t, "10.42.0.100", "10.42.0.105", []byte("sentinel-while-admin-offline"))
-	if err := h.mgr.SendVLANPacket(nid, sentinel); err != nil {
-		t.Fatalf("host send sentinel: %v", err)
-	}
-	pc.waitExact(t, vlanTestTimeout, sentinel, "player receives sentinel while admin offline")
+	sendVLANPacketUntilDelivered(t, h.mgr, nid, pc, sentinel, "player receives sentinel while admin offline")
 	time.Sleep(80 * time.Millisecond)
 	if ac.count() != acBefore {
 		t.Fatalf("offline admin received packets: count %d -> %d", acBefore, ac.count())
@@ -174,10 +180,7 @@ func TestVLANPersistenceServerRestartAndMemberReconnect(t *testing.T) {
 	}
 	// 数据面恢复且旧离线期间的包不补发（不排队旧包）。
 	resumed := makeTestIPv4(t, "10.42.0.100", "10.42.0.10", []byte("resumed-after-member-reconnect"))
-	if err := h.mgr.SendVLANPacket(nid, resumed); err != nil {
-		t.Fatalf("host send after admin resume: %v", err)
-	}
-	gotResumed := ac.waitExact(t, vlanTestTimeout, resumed, "admin receives data after resume")
+	gotResumed := sendVLANPacketUntilDelivered(t, h.mgr, nid, ac, resumed, "admin receives data after resume")
 	if ac.hasExact(offlinePkt) {
 		t.Fatalf("packet sent while admin offline must not be delivered later")
 	}

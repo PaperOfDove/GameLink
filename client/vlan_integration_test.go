@@ -807,7 +807,8 @@ func TestVLANCapabilityOverrideLimitsAndFragmentationNegotiation(t *testing.T) {
 	capDef.MTU = 1000
 	capDef.MaxPacketSize = 1500
 	// Validate 要求 (576-40)*4=2144 >= 1500，mtu <= max_packet_size，均满足。
-	env := newTestServerWithOptions(t, nil, server.Options{FlushDelay: 5 * time.Millisecond, VLANCapability: &capDef})
+	// v0.2.6（LN-R025-02）：只覆盖 VLAN 能力；关闭/冲刷参数保持生产默认（FlushDelay=75ms、FailCloseGrace=1s）。
+	env := newTestServerWithOptions(t, nil, server.Options{VLANCapability: &capDef})
 	host := newTestClient(t, env, newFP("test/vlan-cap-override-host"), "HostCap")
 	host.setupHost()
 	hst := host.createHostNetwork("限额网络")

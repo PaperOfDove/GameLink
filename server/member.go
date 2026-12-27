@@ -16,9 +16,10 @@ func (s *Server) handleHello(c *conn, f protocol.Frame) {
 		return
 	}
 	// HELLO.protocol 非 0 且不等于 2 → UNSUPPORTED_VERSION 后以 ConnErrProtocolError 关闭。
+	// 失败帧按权威交付路径写出（等待对端确认，有界），关闭 reason 追加 `; code=UNSUPPORTED_VERSION`。
 	if req.Protocol != 0 && req.Protocol != protocol.ProtocolVersion {
 		frame := protocol.ErrorFrame(protocol.TypeHello, req.ID, protocol.CodeUnsupportedVersion, "unsupported protocol version")
-		c.enqueueClose(&frame, protocol.ConnErrProtocolError, "unsupported protocol version")
+		c.enqueueFailClose(&frame, protocol.CodeUnsupportedVersion, protocol.ConnErrProtocolError, "unsupported protocol version")
 		return
 	}
 	nonce, err := protocol.NewNonce()

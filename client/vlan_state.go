@@ -375,9 +375,19 @@ func (m *Manager) VLANStatus(networkID string) (VLANStatus, bool) {
 // vlanActiveLeaseFor 计算某网络在当前会话连接（epoch）下是否允许收发覆盖层包；需要时分配新的活动代次。
 // 仅在连接已认证、服务端支持 VLAN、当前连接已完成快照同步、自身持有租约且角色允许（非访客）时返回非 nil。
 // 返回的 bool 表示活动代次是否变化（用于调用方决定是否广播状态）。调用方须传 epoch=0 表示无连接。
+//
+// 注意：本方法只更新 Manager 侧权威状态（vlanActiveGen，即 VLANStatus.Active / SendVLANPacket 的可见依据），
+// 不直接武装 relay 数据面。会话路径必须经 armVLANDataPlane 在同一个 Manager 锁临界区内完成“发布活动代次 +
+// relay.setVLANLease 武装收发”，保证公开 Active=true 时数据面已真正可收发（LN-R025-03，v0.2.6）。
+// 本函数保留给单元测试与无当前连接的清理路径（epoch=0）。
 func (m *Manager) vlanActiveLeaseFor(nid protocol.NetworkID, epoch uint64) (*vlanActiveLease, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.vlanActiveLeaseForLocked(nid, epoch)
+}
+
+// vlanActiveLeaseForLocked 是 vlanActiveLeaseFor 的持锁实现（调用方必须持有 m.mu）。
+func (m *Manager) vlanActiveLeaseForLocked(nid protocol.NetworkID, epoch uint64) (*vlanActiveLease, bool) {
 	idx := m.networkIndexLocked(nid)
 	if idx < 0 || m.closed {
 		return nil, false
@@ -438,6 +448,39 @@ func (m *Manager) vlanActiveLeaseFor(nid protocol.NetworkID, epoch uint64) (*vla
 	return out, rt.vlanActiveGen != prevGen
 }
 
+// armVLANDataPlane（v0.2.6，LN-R025-03）在**同一个 m.mu 临界区**内完成两件事：
+//  1. 按当前连接代次计算并发布活动租约代次（vlanActiveGen；VLANStatus.Active / SendVLANPacket 的可见依据）；
+//  2. 调用 relay.setVLANLease 武装该连接的收发数据面（接收过滤/重组器与发送活动租约）。
+//
+// 修复前 refreshVLANRelay 先调用 vlanActiveLeaseFor（发布 gen → 公开 Active 立即可见），释放 m.mu 后再调用
+// relay.setVLANLease：高负载下 goroutine 可在这两步之间被抢占，测试/桌面观察到 Active=true 后立即发送的
+// QUIC DATAGRAM 到达对端 relay 时 vlanActive 仍为 nil，会被静默丢弃（且不计 ReceiveDropped）；DATAGRAM 不可靠
+// 不重传，单包等待即超时。现在所有观察者（VLANStatus 读取者、SendVLANPacket、VLAN 回调 dispatcher 的
+// vlanPacketStillActive 检查）都要获取 m.mu：要么看到发布前的旧状态（无活动租约，不发送/不获准），要么看到
+// relay 已武装后的新状态；不存在“可见 Active 但 relay 尚未就绪”的中间态。
+//
+// 锁序：m.mu → relayConn.mu（setVLANLease 只触碰 relay 自身状态，不回调 Manager，也不获取任何 Manager 锁；
+// relay 侧所有需要 Manager 锁的操作都在释放 r.mu 之后进行）。若 relay 已关闭（setVLANLease 返回 false），
+// 不发布新的活动代次（恢复为 0），避免把已关闭的连接显示为可收发。
+func (m *Manager) armVLANDataPlane(nid protocol.NetworkID, epoch uint64, relay *relayConn) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, _ := m.vlanActiveLeaseForLocked(nid, epoch)
+	// 仅测试钩子（生产为 nil）：此刻已持有 m.mu 且尚未武装 relay；用于确定性回归验证 Active/SendVLANPacket
+	// 的可见性不会早于数据面就绪（见 client/vlan_ready_regression_test.go）。
+	if hook := m.opts.testHooks; hook != nil && hook.beforeRelayArm != nil && a != nil {
+		hook.beforeRelayArm(nid)
+	}
+	armed := relay.setVLANLease(nid, a)
+	if a != nil && !armed {
+		if rt := m.runtime[nid]; rt != nil && rt.vlanActiveGen == a.Gen {
+			rt.vlanActiveGen = 0
+			rt.vlanActiveConn = 0
+			rt.vlanActiveKey = ""
+		}
+	}
+}
+
 // ---- 会话侧 VLAN 同步/应用辅助 ----
 
 func (s *session) vlanOwner() (string, protocol.MemberID) {
@@ -448,16 +491,16 @@ func (s *session) vlanOwner() (string, protocol.MemberID) {
 }
 
 // refreshVLANRelay 依据 Manager 权威状态刷新当前连接的 VLAN 活动租约（relay 侧负责清理旧重组缓冲/计数器）。
-// 连接未就绪、未同步、租约消失或角色降为访客时传入 nil，立即停用数据面。
+// 连接未就绪、未同步、租约消失或角色降为访客时停用数据面（nil），立即撤销收发能力。
+// v0.2.6（LN-R025-03）：有当前连接时必须经 armVLANDataPlane 在同一 Manager 锁临界区内“发布活动代次 +
+// 武装 relay”，使 Active=true 严格蕴含数据面可收发；无当前连接仅清理 Manager 侧活动代次。
 func (s *session) refreshVLANRelay(nid protocol.NetworkID) {
 	s.mu.Lock()
 	relay := s.relay
 	epoch := s.connEpoch
 	s.mu.Unlock()
-	var a *vlanActiveLease
 	if relay != nil {
-		a, _ = s.m.vlanActiveLeaseFor(nid, epoch)
-		relay.setVLANLease(nid, a)
+		s.m.armVLANDataPlane(nid, epoch, relay)
 		return
 	}
 	// 无当前连接：仅清理 Manager 侧活动代次（若属于该网络）。

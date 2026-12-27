@@ -90,7 +90,7 @@ func TestExtensionRefreshManifestVerifiesOfficialSignature(t *testing.T) {
 	})
 	rt := newFakeHelperRuntime()
 	mgr := newExtManager(ExtManagerOptions{
-		DataDir: t.TempDir(), ClientVersion: "0.2.5", HTTPClient: testHTTPClient(handler),
+		DataDir: t.TempDir(), ClientVersion: "0.2.6", HTTPClient: testHTTPClient(handler),
 		Verify: testVerifyWith(pubA), manifestURL: extmanifest.OfficialManifestURL,
 	}, rt)
 	ctx := context.Background()
@@ -161,7 +161,7 @@ func TestExtensionRefreshManifestVerifiesOfficialSignature(t *testing.T) {
 	hErr := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return serveBytes(503, []byte("unavailable"), "text/plain")(r)
 	})
-	mgr2 := newExtManager(ExtManagerOptions{DataDir: t.TempDir(), ClientVersion: "0.2.5", HTTPClient: testHTTPClient(hErr), Verify: testVerifyWith(pubA), manifestURL: extmanifest.OfficialManifestURL}, rt)
+	mgr2 := newExtManager(ExtManagerOptions{DataDir: t.TempDir(), ClientVersion: "0.2.6", HTTPClient: testHTTPClient(hErr), Verify: testVerifyWith(pubA), manifestURL: extmanifest.OfficialManifestURL}, rt)
 	if err := mgr2.RefreshExtensions(ctx); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
 		t.Fatalf("HTTP 503 should be reported, got %v", err)
 	}
@@ -221,7 +221,7 @@ func TestExtensionInstallRejectsBadPackages(t *testing.T) {
 				return &http.Response{StatusCode: 404, Status: "404 Not Found", Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 			})
 			dir := t.TempDir()
-			mgr := newExtManager(ExtManagerOptions{DataDir: dir, ClientVersion: "0.2.5", HTTPClient: testHTTPClient(handler), Verify: testVerifyWith(pubA), manifestURL: extmanifest.OfficialManifestURL}, rt)
+			mgr := newExtManager(ExtManagerOptions{DataDir: dir, ClientVersion: "0.2.6", HTTPClient: testHTTPClient(handler), Verify: testVerifyWith(pubA), manifestURL: extmanifest.OfficialManifestURL}, rt)
 			err := mgr.installOrUpdate(context.Background(), false)
 			if err == nil {
 				t.Fatalf("expected install failure")
@@ -290,7 +290,7 @@ func newExtensionFixture(t *testing.T) *extensionFixture {
 		}
 		return &http.Response{StatusCode: 404, Status: "404 Not Found", Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 	})
-	mgr := newExtManager(ExtManagerOptions{DataDir: f.dir, ClientVersion: "0.2.5", HTTPClient: testHTTPClient(handler), Verify: testVerifyWith(pub), manifestURL: extmanifest.OfficialManifestURL}, rt)
+	mgr := newExtManager(ExtManagerOptions{DataDir: f.dir, ClientVersion: "0.2.6", HTTPClient: testHTTPClient(handler), Verify: testVerifyWith(pub), manifestURL: extmanifest.OfficialManifestURL}, rt)
 	f.mgr = mgr
 	f.orch = newVLANOrchestrator(mgr, rt, f.listStates, func(networkID string, pkt []byte) error {
 		f.mu.Lock()
@@ -575,7 +575,7 @@ func newUpdateFixture(t *testing.T, enabled bool) (*extensionFixture, string) {
 		}
 		return &http.Response{StatusCode: 404, Status: "404 Not Found", Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 	})
-	mgr := newExtManager(ExtManagerOptions{DataDir: dir, ClientVersion: "0.2.5", HTTPClient: testHTTPClient(handler), Verify: testVerifyWith(pub), manifestURL: extmanifest.OfficialManifestURL}, rt)
+	mgr := newExtManager(ExtManagerOptions{DataDir: dir, ClientVersion: "0.2.6", HTTPClient: testHTTPClient(handler), Verify: testVerifyWith(pub), manifestURL: extmanifest.OfficialManifestURL}, rt)
 	f.mgr = mgr
 	f.orch = newVLANOrchestrator(mgr, rt, f.listStates, func(string, []byte) error { return nil })
 	mgr.orch = f.orch

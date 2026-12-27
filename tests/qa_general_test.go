@@ -78,8 +78,8 @@ func TestQA09_OldVersionIncompatible(t *testing.T) {
 	if config.ConfigVersion != 2 || config.StateVersion != 2 {
 		t.Fatalf("config/state version constants = %d/%d, want 2/2", config.ConfigVersion, config.StateVersion)
 	}
-	if client.ClientVersion != "2.0.5" {
-		t.Fatalf("client.ClientVersion = %q, want 2.0.5", client.ClientVersion)
+	if client.ClientVersion != "2.0.6" {
+		t.Fatalf("client.ClientVersion = %q, want 2.0.6", client.ClientVersion)
 	}
 
 	// ---- GLI1 旧邀请码 → ErrUnsupportedVersion ----

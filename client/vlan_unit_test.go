@@ -15,8 +15,8 @@ import (
 )
 
 func TestVLANVersionConstantsAndErrorTexts(t *testing.T) {
-	if ClientVersion != "2.0.5" {
-		t.Fatalf("ClientVersion = %q, want 2.0.5", ClientVersion)
+	if ClientVersion != "2.0.6" {
+		t.Fatalf("ClientVersion = %q, want 2.0.6", ClientVersion)
 	}
 	if protocol.ProtocolVersion != 2 || protocol.ALPN != "gamelink/2" {
 		t.Fatalf("protocol version/ALPN changed: %d/%q", protocol.ProtocolVersion, protocol.ALPN)

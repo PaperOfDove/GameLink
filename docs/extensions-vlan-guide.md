@@ -1,6 +1,6 @@
-# Game Link 官方扩展与虚拟局域网用户手册（v0.2.5）
+# Game Link 官方扩展与虚拟局域网用户手册（v0.2.6）
 
-> 适用范围：Game Link（鸽链）**v0.2.5** 桌面客户端 `0.2.5`、服务端 `0.2.5`、官方扩展 `virtual-lan 1.0.0`（Windows）。协议仍为 `gamelink/2`。
+> 适用范围：Game Link（鸽链）**v0.2.6** 桌面客户端 `0.2.6`、服务端 `0.2.6`、客户端核心/CLI `2.0.6`、官方扩展 `virtual-lan 1.0.0`（Windows；**扩展清单/zip/签名与独立 Release `ext-vlan-v1.0.0` 在 v0.2.6 保持不变、不重发、无需重装**）。协议仍为 `gamelink/2`。v0.2.6 是稳定性与测试可靠性补丁（CI-01、LN-R025-01/02/03 修复、LN-R025-04 文档更正等），不改变本手册所述扩展安装/验签/VLAN 使用流程；已知非阻断 backlog `ImportInvite` 既有恢复分支见 [`release-v0.2.6.md`](release-v0.2.6.md) §5.1。
 > 本文面向**使用者与人工复核人员**：如何在扩展页安装/更新/启用/停用/卸载官方扩展，如何用虚拟局域网扩展在同一个 Game Link 网络内组起 IPv4 三层（L3）虚拟局域网，以及真实 Windows 环境的人工验证清单与已知限制。
 > 技术契约（实现与审核的权威口径，不在此重复细节）：[`extensions.md`](extensions.md)（清单签名、包校验、安装/更新/卸载行为、发布流水线）、[`virtual-lan.md`](virtual-lan.md)（VLAN 协议/权限/租约/数据面/helper IPC）。真实 Windows 人工验证逐项步骤与证据模板见 [`extensions/virtual-lan/docs/MANUAL_VERIFICATION.md`](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md)；扩展构建/测试见 [`extensions/virtual-lan/README.md`](../extensions/virtual-lan/README.md) 与 [`extensions/README.md`](../extensions/README.md)；桌面端实现见 [`desktop/README.md`](../desktop/README.md)。
 > **验证状态（如实披露）**：扩展管理、VLAN 协议/房间/租约/转发与 helper 自动化已在 Windows 开发机与 WSL2 Linux 上通过（[`tests/QA-REPORT.md`](../tests/QA-REPORT.md) §13）；真实 Wintun 驱动加载、`GameLinkVlanHelper` 实际 SCM 服务、UAC 弹窗、Windows 防火墙/网络位置实际生效、双机广播/mDNS/SSDP 发现、休眠/唤醒恢复、真实 exe 界面**尚未实跑（NOT RUN）**；真实 GitHub Actions/Release 在线发布与 raw 清单/资产下载验签已由 captain 实测通过（`ext-vlan-v1.0.0`），必须由人工按清单在真实 Windows 环境复核，结果交回前不得写成已通过。
@@ -9,16 +9,16 @@
 
 | 项目 | 要求 / 说明 |
 |---|---|
-| 桌面客户端 | Windows 10 2004 (19041)+ 或 Windows 11 x64，`GameLink.exe` **0.2.5**（PE `0.2.5`）；需要 WebView2 Runtime（Windows 11 通常自带） |
-| 服务端 | `gamelink-server` **0.2.5**（Docker 8443/udp 或 systemd 443/udp，均不新增端口/配置字段）；仍用你现有的中继服务器、网络与邀请码 |
+| 桌面客户端 | Windows 10 2004 (19041)+ 或 Windows 11 x64，`GameLink.exe` **0.2.6**（PE `0.2.6`）；需要 WebView2 Runtime（Windows 11 通常自带）；已安装的 `virtual-lan 1.0.0` 升级后继续可用 |
+| 服务端 | `gamelink-server` **0.2.6**（Docker 8443/udp 或 systemd 443/udp，均不新增端口/配置字段）；仍用你现有的中继服务器、网络与邀请码 |
 | 虚拟局域网扩展 | 官方 `virtual-lan 1.0.0`（仅 `windows`），由客户端扩展页从官方 GitHub Releases 在线下载；**不提供离线/第三方/镜像安装** |
 | 网络与角色 | 房主或管理员负责创建/编辑/删除房间；房主/管理员/玩家可以加入房间；**访客只读，不能加入或持有租约** |
 | 权限 | 普通成员无需管理员权限；首次启用扩展、更新服务版本或卸载服务时 Windows 会弹 UAC 管理员同意框（`GameLinkVlanHelper` 服务以 `LocalSystem` 自动启动） |
 | 网络环境 | 覆盖层只承载 **IPv4 私网**（房间子网必须为 RFC1918 `/16`–`/29`）；**没有 IPv6、DHCP、DNS、默认网关/出口或公网转发**；成员仍需能连到同一个中继服务器 |
 
-**只有服务端、桌面、扩展都为 0.2.5/1.0.0 时才能使用虚拟局域网。** v0.2.5 桌面连接 v0.2.4 或更旧服务端时，既有端口映射/邀请/角色照常工作，扩展页会显示「需要升级服务端」并禁用启用按钮；升级服务端后再试即可。旧客户端连接 v0.2.5 服务端行为不变。
+**只有服务端与桌面都支持 VLAN（服务端与桌面均 ≥ `0.2.5`；当前 `0.2.6` 均支持）且扩展为 `1.0.0` 时才能使用虚拟局域网。** `0.2.6` 桌面连接 `0.2.4` 或更旧服务端时，既有端口映射/邀请/角色照常工作，扩展页会显示「需要升级服务端」并禁用启用按钮；升级服务端后再试即可。旧客户端（含 `0.2.5`）连接 `0.2.6` 服务端行为不变；`virtual-lan 1.0.0` 的 `min_client_version/min_server_version` 仍为 `0.2.5/0.2.5`，不抬高下限。
 
-> 版本与产物：桌面 `0.2.5`（`dist/GameLink.exe` 16,531,968 字节，SHA-256 `e9573813…36da3`）、扩展 zip 1,998,714 字节 / SHA-256 `cdb3cd3d…ff2b3`、服务端 `gamelink-server 0.2.5 (protocol v2)`、客户端核心/CLI `2.0.5`。以最终 Release 附件、随附 `SHA256SUMS` 与扩展页实际显示为准；详见 [`release-v0.2.5.md`](release-v0.2.5.md)。
+> 版本与产物：桌面 `0.2.6`（`dist/GameLink.exe` **16,536,576 字节**，SHA-256 `b3f507c2be18e438bf6f45eeb39d3ff25b4483b086a34096dd8bf76cc4b24e24`）、扩展 zip **仍为 1,998,714 字节 / SHA-256 `cdb3cd3d4c5023e141564b971ef3f21dc9e9f420c484e865e1ba6492f2dff2b3`**（不变、不重发）、已签清单 819 B / SHA-256 `54cdf96a…bfb8a3`（不变）、服务端 `gamelink-server 0.2.6 (protocol v2)`、客户端核心/CLI `2.0.6`。以最终 Release 附件、随附 `SHA256SUMS` 与扩展页实际显示为准；详见 [`release-v0.2.6.md`](release-v0.2.6.md) 与 [`release.md`](release.md)。v0.2.6 的 GitHub Actions 全部 job/Release 待 captain 发布阶段实跑回填，本文不预填通过。
 
 ## 2. 扩展页：官方扩展的来源、校验与操作
 
@@ -36,7 +36,7 @@
 
 - **清单**：只从仓库 `main` 的固定地址 `https://raw.githubusercontent.com/PaperOfDove/GameLink/main/extensions/manifest.json` 在线拉取。清单是 Ed25519 签名信封，客户端**只信任内嵌在程序里的官方公钥**（`pkg/extmanifest/official_key.go`，公钥不是秘密），不信任清单自带的密钥/算法/URL。
 - **扩展包**：只从已签名清单条目里的 `download_url` 下载，即官方 GitHub Releases 资产 `https://github.com/PaperOfDove/GameLink/releases/download/ext-vlan-v1.0.0/gamelink-ext-virtual-lan-1.0.0.zip`（独立 Release tag `ext-vlan-v1.0.0`，不是主程序 tag）。
-- **安装前校验**：服务端客户端先验证清单签名与规范载荷 → 平台必须是 `windows` → 桌面版本 `≥ 0.2.5` → 下载时限制大小并显示进度/支持取消 → 校验 zip 字节数、**SHA-256**、zip 只允许根级白名单普通文件（拒绝目录/符号链接/加密/重复名/路径穿越/未知文件）→ `extension.json` 与已签名条目逐字段一致 → 才按白名单安全解压到本机扩展目录并原子切换。任何一步失败都不会覆盖旧版本、不会执行包内程序。
+- **安装前校验**：客户端先验证清单签名与规范载荷 → 平台必须是 `windows` → 桌面版本 `≥ 0.2.5`（`0.2.6` 满足） → 下载时限制大小并显示进度/支持取消 → 校验 zip 字节数、**SHA-256**、zip 只允许根级白名单普通文件（拒绝目录/符号链接/加密/重复名/路径穿越/未知文件）→ `extension.json` 与已签名条目逐字段一致 → 才按白名单安全解压到本机扩展目录并原子切换。任何一步失败都不会覆盖旧版本、不会执行包内程序。
 - **不支持**：离线包、第三方源、镜像、自定义清单 URL、本地替代清单、跳过哈希、后台静默自动更新、降级安装。若清单或资产尚未发布/无法访问，只会报错并保留原状态。
 
 ### 2.3 安装、更新、启用、停用、卸载
@@ -81,7 +81,7 @@
 | 已安装 / 已停用 | 文件已校验落盘、未启用或已停用；可启用/卸载；服务是否安装以「系统服务」区为准 |
 | 已启用 / 已运行 | 偏好启用且 helper 正常；若本机无活动租约，适配器保持停用直到你加入房间 |
 | 可更新 | 签名清单版本高于本机且当前未启用/未占用；点击更新后走 UAC（若服务已安装） |
-| 需要升级服务端 | 当前连接的服务端不支持 VLAN；升级中继服务端到 `0.2.5` 并重启客户端连接后再启用；既有端口映射仍可用 |
+| 需要升级服务端 | 当前连接的服务端不支持 VLAN；升级中继服务端到 `0.2.6`（或 ≥ `0.2.5` 的兼容版本）并重启客户端连接后再启用；既有端口映射仍可用 |
 | 扩展未启用 / 未运行 / helper 错误 | 按扩展页提示启用或查看「helper 最近错误」/扩展日志原文；`ADAPTER_ERROR`、`FIREWALL_ERROR`、`INVALID_CONFIG`、`NOT_ENABLED` 等会连同原文显示 |
 | 签名/哈希/网络/下载失败 | 原样显示错误并写日志；不会安装半成品；可「刷新清单」或检查网络后重试。若持续提示签名无效，不要尝试其他来源安装 |
 
@@ -194,7 +194,7 @@
 
 | 现象 | 可能原因与处理 |
 |---|---|
-| 扩展页显示「需要升级服务端」/ 启用按钮禁用 | 当前所有已连接网络的服务端都不支持 VLAN（多为旧服务端）。把中继服务端升级到 `0.2.5` 并确认 `gamelink-server version` 输出 `0.2.5`，重启客户端连接后再启用。若部分网络支持，界面以能力通告为准 |
+| 扩展页显示「需要升级服务端」/ 启用按钮禁用 | 当前所有已连接网络的服务端都不支持 VLAN（多为旧服务端）。把中继服务端升级到 `0.2.6`（或 ≥ `0.2.5`）并确认 `gamelink-server version` 输出 `0.2.6`，重启客户端连接后再启用。若部分网络支持，界面以能力通告为准 |
 | 点「启用」弹 UAC，取消后仍显示停用 | 正常：用户取消 UAC 视为失败并恢复停用偏好，不谎报成功。重新点击启用并在 UAC 选择「是」 |
 | 启用时报 `ADAPTER_ERROR` / `FIREWALL_ERROR` | 真实驱动/服务/防火墙层失败，错误原文在 helper 最近错误/扩展日志。确认以管理员同意 UAC、未被安全软件拦截、系统有 Wintun 所需权限；若反复失败可按 §6.4 卸载后重装。**真实 Wintun/防火墙生效尚未自动化实测**，请保留日志与人工清单证据 |
 | 已启用但适配器未配置 IP/无收发 | 启用了偏好但当前没有活动租约（未加入房间/已离开/被降级/离线/房间被删）。确认本机租约卡与房间成员表；加入或等重连恢复后自动 `enable` |
@@ -215,7 +215,7 @@
 - **只读收集证据**（不改系统、不安装/启停服务，可重复）：`pwsh -NoProfile -File extensions/virtual-lan/scripts/manual-verify.ps1`（可选 `-ReportPath` 输出到指定文件，路径请放在仓库外/受控位置）。它只读 `Get-Service`、`Get-NetAdapter`、`Get-NetIPAddress`、`Get-NetRoute`、`Get-NetConnectionProfile`、`Get-NetFirewall*` 收集证据。
 - **查看 helper 状态**（只读）：在受保护安装目录运行 `gamelink-vlan-helper.exe status`、`version`、`help`；不要从下载目录或未知来源运行 helper。
 - **标准卸载顺序**：优先用扩展页「卸载」（不可逆确认）。若界面不可用而需手工清理，请仅处理本扩展的受管对象：停止并删除服务 `GameLinkVlanHelper`、删除适配器 `GameLink VLAN`、删除 `GameLink-VLAN-*` 规则、删除 `%ProgramFiles%\GameLink\Extensions\virtual-lan\`、`%APPDATA%\GameLink\extensions\virtual-lan\`、`extensions-state.json` 中本扩展状态与 `HKLM\SOFTWARE\GameLink\VlanHelper`。helper 提供提权子命令 `uninstall`（幂等、只删本扩展受管目录与登记）与内部/人工用 `cleanup`（清理孤儿规则/适配器）。**不要删除无关用户文件或其他软件的服务/规则。**
-- **回退桌面/服务端版本前**：若服务端状态含 VLAN 数据，先备份并接受旧版可能丢弃 VLAN 房间/租约（见 [`release-v0.2.5.md`](release-v0.2.5.md) §1.3）；客户端回退旧版 exe 前可先停用/卸载扩展服务，避免旧桌面不管理该服务。
+- **回退桌面/服务端版本前**：若服务端状态含 VLAN 数据，先备份并接受旧版可能丢弃 VLAN 房间/租约（见 [`release-v0.2.6.md`](release-v0.2.6.md) §1.3）；客户端回退旧版 exe 前可先停用/卸载扩展服务，避免旧桌面不管理该服务。**v0.2.6 不重发扩展、不重签清单**：若官方 Release `ext-vlan-v1.0.0` 仍可访问，已安装扩展无需重装/更新。
 
 ### 6.5 安全与隐私要点
 
@@ -247,11 +247,11 @@
 - 依赖 GitHub 在线清单与官方 Release 资产；真实在线发布/下载已由 captain 在 GitHub Actions 与 Release 上实测通过；若网络或服务不可用只报错，不回退其他来源。
 - 房间/租约上限与限速见 [`virtual-lan.md`](virtual-lan.md) §10.6；离线租约不过期、占容量；全局单房间；访客不可加入。
 - 数据面不可靠（QUIC DATAGRAM）；真实双机发现/防火墙/休眠效果取决于实际系统环境，**必须在真实环境验证后才可作为已通过结论**。
-- 既有 LN-R023-02 低风险边界与其它 v0.2.x 限制仍适用：`external_port` 避开临时端口范围；详见 [`faq.md`](faq.md) G4 与 [`release-v0.2.5.md`](release-v0.2.5.md) §6。
+- 既有 LN-R023-02 低风险边界与其它 v0.2.x 限制仍适用：`external_port` 避开临时端口范围；详见 [`faq.md`](faq.md) G4 与 [`release-v0.2.6.md`](release-v0.2.6.md) §5.1/§5.2。
 
 ## 8. 相关文档
 
 - 技术与发布契约：[extensions.md](extensions.md) · [virtual-lan.md](virtual-lan.md) · [client-v2-api.md](client-v2-api.md) §20 · [protocol.md](protocol.md)（VLAN 章节）
 - 扩展源码与人工验证：[extensions/virtual-lan/README.md](../extensions/virtual-lan/README.md) · [MANUAL_VERIFICATION.md](../extensions/virtual-lan/docs/MANUAL_VERIFICATION.md) · [extensions/README.md](../extensions/README.md)（官方清单/签名发布）
-- 版本与验证：[release-v0.2.5.md](release-v0.2.5.md) · [release.md](release.md) · [server-retest-v0.2.5.md](server-retest-v0.2.5.md) · [tests/QA-REPORT.md](../tests/QA-REPORT.md) §13 · [desktop/README.md](../desktop/README.md)
+- 版本与验证：[release-v0.2.6.md](release-v0.2.6.md) · [release.md](release.md)（v0.2.6 候选清单） · [server-retest-v0.2.6.md](server-retest-v0.2.6.md) · [tests/QA-REPORT.md](../tests/QA-REPORT.md) §14（v0.2.5 报告归档 [QA-REPORT-v0.2.5.md](../tests/QA-REPORT-v0.2.5.md)） · [desktop/README.md](../desktop/README.md)；历史 [release-v0.2.5.md](release-v0.2.5.md)（顶部 v0.2.6 注记）
 - 安全与排障：[security.md](security.md) · [faq.md](faq.md) · [architecture.md](architecture.md) · [development.md](development.md)

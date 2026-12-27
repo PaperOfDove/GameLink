@@ -308,8 +308,25 @@ func (s *session) classifyMemberSyncFailure(cc *controlConn, cause error) (*Erro
 
 // classifyMemberResumeError 把 MEMBER_RESUME 失败分类为终态/可重试错误（协议 §4.5.2/§8）。
 func classifyMemberResumeError(err error, cc *controlConn) *Error {
+	var closedErr error
+	if cc != nil {
+		closedErr = cc.closedError()
+	}
+	return classifyMemberResumeFailure(err, closedErr)
+}
+
+// classifyMemberResumeFailure 是 classifyMemberResumeError 的分类核心（err=请求错误；closedErr=连接关闭原因）。
+//   - 优先使用失败响应帧（*protocol.APIError）；LN-R025-02（v0.2.6）：失败帧未送达时从 CONNECTION_CLOSE
+//     reason 的 `; code=<API错误码>` 兜底后缀还原等价 API 错误码，走同一映射（DEVICE_BANNED 终态、
+//     FINGERPRINT_MISMATCH → FINGERPRINT_CHANGED 终态、MEMBER_NOT_FOUND/NETWORK_NOT_FOUND 终态、
+//     RATE_LIMITED/INTERNAL/SERVER_BUSY 非终态重试、其余按 mapAPIError）；
+//   - 无兜底后缀（旧服务端/事件关闭/无失败帧的立即关闭）：沿用既有按 QUIC 关闭码回退，行为不变。
+func classifyMemberResumeFailure(err error, closedErr error) *Error {
 	var apiErr *protocol.APIError
-	if errors.As(err, &apiErr) {
+	if !errors.As(err, &apiErr) {
+		apiErr = failCloseAPIErrorFrom(closedErr)
+	}
+	if apiErr != nil {
 		switch apiErr.Code {
 		case protocol.CodeFingerprintMismatch:
 			return &Error{Code: ErrCodeFingerprintChanged, Message: apiErrorText(protocol.CodeFingerprintMismatch), Terminal: true, Err: apiErr}
@@ -328,7 +345,7 @@ func classifyMemberResumeError(err error, cc *controlConn) *Error {
 		}
 	}
 	ce := asClientError(err, nil)
-	if code, _, _, ok := appErrorOf(cc.closedError()); ok {
+	if code, _, _, ok := appErrorOf(closedErr); ok {
 		switch code {
 		case protocol.ConnErrAuthFailed:
 			return newError(ErrCodeUnauthorized, "成员认证失败（签名/设备身份与服务端不匹配）", true)

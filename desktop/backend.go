@@ -360,7 +360,7 @@ type DesktopEvent struct {
 
 // 桌面外壳版本与协议默认值（与 wails.json / build/windows/info.json / pkg/protocol 保持一致）。
 const (
-	appVersion           = "0.2.5"
+	appVersion           = "0.2.6"
 	liveChannel          = "Windows 桌面版"
 	wailsVersion         = "v2.17.4"
 	loopbackCidr         = "127.77.0.0/16"

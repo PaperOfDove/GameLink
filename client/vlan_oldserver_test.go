@@ -280,13 +280,13 @@ func TestVLANOldServerUnsupportedExplicitAndNonFatal(t *testing.T) {
 		t.Fatalf("old server host network status wrong: %+v", st)
 	}
 
-	// 1) HELLO 上报 2.0.5 且携带 capabilities=["vlan"]（旧服务端忽略未知字段，不崩溃）。
+	// 1) HELLO 上报 2.0.6 且携带 capabilities=["vlan"]（旧服务端忽略未知字段，不崩溃）。
 	waitFor(t, 2*time.Second, "old server captured HELLO", func() bool {
 		_, _, h := old.counts()
 		return h != nil
 	})
 	capQs, vlanReqs, hello := old.counts()
-	if hello.ClientVersion != "2.0.5" || hello.Protocol != protocol.ProtocolVersion || !protocol.HasCapability(hello.Capabilities, protocol.CapabilityVLAN) {
+	if hello.ClientVersion != "2.0.6" || hello.Protocol != protocol.ProtocolVersion || !protocol.HasCapability(hello.Capabilities, protocol.CapabilityVLAN) {
 		t.Fatalf("client HELLO wrong: version=%q protocol=%d capabilities=%v", hello.ClientVersion, hello.Protocol, hello.Capabilities)
 	}
 	if capQs != 0 || vlanReqs != 0 {

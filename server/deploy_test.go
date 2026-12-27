@@ -127,7 +127,8 @@ func TestDeployArtifactsContainHardeningDirectives(t *testing.T) {
 		"FROM gcr.io/distroless/static-debian12:nonroot",
 		"USER 65532:65532",
 		"WORKDIR /var/lib/gamelink",
-		"ARG VERSION=0.2.5",
+		"版本默认 0.2.6",
+		"ARG VERSION=0.2.6",
 		"EXPOSE 8443/udp",
 		`ENTRYPOINT ["/usr/local/bin/gamelink-server"]`,
 		`CMD ["run"]`,
@@ -140,6 +141,19 @@ func TestDeployArtifactsContainHardeningDirectives(t *testing.T) {
 	}
 	if strings.Contains(df, "USER root") || strings.Contains(df, "USER 0") {
 		t.Error("Dockerfile must not run as root")
+	}
+	if strings.Contains(df, "ARG VERSION=0.2.5") {
+		t.Error("Dockerfile ARG VERSION must be bumped to 0.2.6 (found stale 0.2.5)")
+	}
+	ci, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read .github/workflows/ci.yml: %v", err)
+	}
+	if !strings.Contains(string(ci), "--build-arg VERSION=0.2.6") {
+		t.Error("ci.yml docker build must pass --build-arg VERSION=0.2.6")
+	}
+	if strings.Contains(string(ci), "--build-arg VERSION=0.2.5") {
+		t.Error("ci.yml docker build must not pass stale --build-arg VERSION=0.2.5")
 	}
 	di := read("Dockerfile.dockerignore")
 	for _, want := range []string{".tools", ".git", "deploy/data", "**/*.pem", "**/*.key"} {

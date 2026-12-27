@@ -1146,19 +1146,30 @@ func (m *Manager) waitImportReady(ctx context.Context, nid protocol.NetworkID) e
 
 // classifyMemberJoinError 把 MEMBER_JOIN 失败分类为可展示错误（加入失败均为本次尝试终态，重试需新连接/新码）。
 func classifyMemberJoinError(err error, cc *controlConn) *Error {
+	var closedErr error
+	if cc != nil {
+		closedErr = cc.closedError()
+	}
+	return classifyMemberJoinFailure(err, closedErr)
+}
+
+// classifyMemberJoinFailure 是 classifyMemberJoinError 的分类核心（err=请求错误；closedErr=连接关闭原因）。
+//   - 优先使用失败响应帧（*protocol.APIError）：RATE_LIMITED/INTERNAL/SERVER_BUSY 非终态，其余终态；
+//   - LN-R025-02（v0.2.6）：失败帧未送达时，从 CONNECTION_CLOSE reason 的 `; code=<API错误码>` 兜底后缀
+//     还原同一 API 错误码，并走与“收到失败帧”完全相同的分类（INVITE_INVALID/DEVICE_BANNED 等仍为终态，
+//     RATE_LIMITED/INTERNAL/SERVER_BUSY 仍非终态）；有帧时始终以帧为准；
+//   - 无兜底后缀（旧服务端/事件关闭/无失败帧的立即关闭）：沿用既有按 QUIC 关闭码回退（AUTH_FAILED →
+//     UNAUTHORIZED 等），行为不变。
+func classifyMemberJoinFailure(err error, closedErr error) *Error {
 	var apiErr *protocol.APIError
 	if errors.As(err, &apiErr) {
-		ce := mapAPIError(apiErr)
-		switch apiErr.Code {
-		case protocol.CodeRateLimited, protocol.CodeInternal, protocol.CodeServerBusy:
-			ce.Terminal = false
-		default:
-			ce.Terminal = true
-		}
-		return ce
+		return memberJoinAPIError(apiErr)
+	}
+	if apiErr = failCloseAPIErrorFrom(closedErr); apiErr != nil {
+		return memberJoinAPIError(apiErr)
 	}
 	ce := asClientError(err, nil)
-	if code, _, _, ok := appErrorOf(cc.closedError()); ok {
+	if code, _, _, ok := appErrorOf(closedErr); ok {
 		switch code {
 		case protocol.ConnErrAuthFailed:
 			return newError(ErrCodeUnauthorized, "加入失败：服务端拒绝了认证", true)
@@ -1169,6 +1180,19 @@ func classifyMemberJoinError(err error, cc *controlConn) *Error {
 		case protocol.ConnErrProtocolError:
 			return newError(ErrCodeProtocolError, "服务端以协议错误关闭连接（可能协议版本不兼容）", true)
 		}
+	}
+	return ce
+}
+
+// memberJoinAPIError 按 MEMBER_JOIN 失败帧 / 兜底码的 API 错误码分类（加入失败默认终态；限流、内部错误与
+// 服务端繁忙可重试）。
+func memberJoinAPIError(apiErr *protocol.APIError) *Error {
+	ce := mapAPIError(apiErr)
+	switch apiErr.Code {
+	case protocol.CodeRateLimited, protocol.CodeInternal, protocol.CodeServerBusy:
+		ce.Terminal = false
+	default:
+		ce.Terminal = true
 	}
 	return ce
 }

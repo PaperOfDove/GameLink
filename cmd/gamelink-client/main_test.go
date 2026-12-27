@@ -45,7 +45,7 @@ func TestCLIHelpVersionUsage(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("help exit = %d", code)
 	}
-	for _, want := range []string{"profile nickname", "host trust", "host create", "invite refresh", "invite revoke", "member role", "member kick", "tunnel toggle", "tunnel lock", "network delete", "network remove", "import", "GLI2", "gamelink/2", "v0.2.5 客户端核心命令行", "虚拟局域网 VLAN 扩展", "vlan capabilities", "vlan create", "vlan join", "vlan listen"} {
+	for _, want := range []string{"profile nickname", "host trust", "host create", "invite refresh", "invite revoke", "member role", "member kick", "tunnel toggle", "tunnel lock", "network delete", "network remove", "import", "GLI2", "gamelink/2", "v0.2.6 客户端核心命令行", "虚拟局域网 VLAN 扩展", "vlan capabilities", "vlan create", "vlan join", "vlan listen"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("help output missing %q", want)
 		}
@@ -54,15 +54,15 @@ func TestCLIHelpVersionUsage(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "gamelink-client "+client.ClientVersion) || !strings.Contains(out, "gamelink/2") {
 		t.Fatalf("version output wrong: code=%d out=%q", code, out)
 	}
-	if client.ClientVersion != "2.0.5" {
-		t.Fatalf("CLI/client version = %q, want 2.0.5", client.ClientVersion)
+	if client.ClientVersion != "2.0.6" {
+		t.Fatalf("CLI/client version = %q, want 2.0.6", client.ClientVersion)
 	}
 	out, _, code = runCLI(t, "--json", "version")
 	if code != 0 {
 		t.Fatalf("version --json exit=%d", code)
 	}
 	vj := decodeJSONOut[map[string]any](t, out)
-	if vj["version"] != "2.0.5" || vj["alpn"] != "gamelink/2" || vj["protocol"] != float64(2) {
+	if vj["version"] != "2.0.6" || vj["alpn"] != "gamelink/2" || vj["protocol"] != float64(2) {
 		t.Fatalf("version json wrong: %v", vj)
 	}
 	_, errOut, code := runCLI(t, "does-not-exist")
@@ -196,7 +196,9 @@ func startCLITestServerWith(t *testing.T, mutate func(cfg *config.ServerConfig))
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	srv, err := server.New(&cfg, server.Options{FlushDelay: 5 * time.Millisecond})
+	// v0.2.6（LN-R025-02）：CLI 端到端夹具使用生产默认关闭/冲刷参数（FlushDelay=75ms、FailCloseGrace=1s），
+	// 不再以 5ms 短冲刷加速；权威失败响应帧的交付与生产语义一致。
+	srv, err := server.New(&cfg, server.Options{})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,6 +87,13 @@ func newTestEnv(t *testing.T, mutate func(cfg *config.ServerConfig)) *testEnv {
 // newTestEnvOpts 与 newTestEnv 相同，但允许调整 Server Options（如 AuthTimeout）。
 func newTestEnvOpts(t *testing.T, mutate func(cfg *config.ServerConfig), optMutate func(*Options)) *testEnv {
 	t.Helper()
+	return newTestEnvWrapped(t, mutate, optMutate, nil)
+}
+
+// newTestEnvWrapped 与 newTestEnvOpts 相同，但允许包装服务端绑定的 UDP PacketConn
+// （例如在测试中模拟失败响应首包丢失/高延迟；wrap 为 nil 时等价于 srv.Start()）。
+func newTestEnvWrapped(t *testing.T, mutate func(cfg *config.ServerConfig), optMutate func(*Options), wrap func(net.PacketConn) net.PacketConn) *testEnv {
+	t.Helper()
 	dir := t.TempDir()
 	cert, err := transport.GenerateSelfSignedCert("game-link-test", time.Now(), time.Hour)
 	if err != nil {
@@ -120,7 +128,10 @@ func newTestEnvOpts(t *testing.T, mutate func(cfg *config.ServerConfig), optMuta
 		mutate(&cfg)
 	}
 	clock := newFakeClock()
-	opts := Options{Logger: testLogger(), Now: clock.Now, FlushDelay: 5 * time.Millisecond}
+	// 既有回归用例的测试客户端读取失败响应后不会主动关闭连接；为保持既有套件速度，
+	// 夹具把失败帧确认宽限设为 10ms（仍走“写出→等待确认→带 ; code= 兜底关闭”路径）。
+	// 专门的失败帧回归测试通过 optMutate 覆盖为生产默认 1s 或指定值。
+	opts := Options{Logger: testLogger(), Now: clock.Now, FlushDelay: 5 * time.Millisecond, FailCloseGrace: 10 * time.Millisecond}
 	if optMutate != nil {
 		optMutate(&opts)
 	}
@@ -128,9 +139,32 @@ func newTestEnvOpts(t *testing.T, mutate func(cfg *config.ServerConfig), optMuta
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
-	addr, err := srv.Start()
-	if err != nil {
-		t.Fatalf("server.Start: %v", err)
+	var addr net.Addr
+	if wrap == nil {
+		addr, err = srv.Start()
+		if err != nil {
+			t.Fatalf("server.Start: %v", err)
+		}
+	} else {
+		udpAddr, rerr := net.ResolveUDPAddr("udp", cfg.Listen)
+		if rerr != nil {
+			t.Fatalf("server resolve listen address: %v", rerr)
+		}
+		pc, lerr := net.ListenUDP("udp", udpAddr)
+		if lerr != nil {
+			t.Fatalf("server listen udp %s: %v", cfg.Listen, lerr)
+		}
+		srv.startMu.Lock()
+		err = srv.serve(wrap(pc))
+		if err == nil {
+			srv.started = true
+		}
+		srv.startMu.Unlock()
+		if err != nil {
+			_ = pc.Close()
+			t.Fatalf("server serve: %v", err)
+		}
+		addr = srv.Addr()
 	}
 	env := &testEnv{
 		t: t, srv: srv, cfg: &cfg, dir: dir, clock: clock,

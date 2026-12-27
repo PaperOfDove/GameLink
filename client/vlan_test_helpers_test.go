@@ -138,3 +138,40 @@ func (c *vlanCollector) assertNoExact(t *testing.T, timeout time.Duration, pkt [
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// sendVLANPacketUntilDelivered 用于“期望最终送达”的正向数据面断言：按 QUIC DATAGRAM 的不可靠（UDP）语义，
+// 单次 SendVLANPacket 返回 nil 只表示本机已把分片交给 QUIC 发送队列，并不保证对端一定收到（拥塞/发送或
+// 接收队列满/重连切换窗口都可能丢失，且 DATAGRAM 不重传）。因此对同一完整 IPv4 包在**原有 vlanTestTimeout
+// （8s，不放大）** 期限内以 200ms 间隔重试发送，直到收集器收到或超时；一旦观察到交付立即返回，不再重发。
+// 仅在最终失败时输出尝试次数与发送端 VLANDataStats（PacketsSent/DatagramsSent/SendDropped）便于定位。
+//
+// 负向/不可靠语义的独立断言（离线期间的包不补发、源/目的过滤、跨房间隔离、溢出丢弃等）不使用本帮助函数，
+// 保持单次发送与既有计数断言；vlan_unit_test.go 另有单测锁定 SendDatagram 失败时按不可靠语义丢弃并计数。
+func sendVLANPacketUntilDelivered(t *testing.T, sender *Manager, nid string, collector *vlanCollector, pkt []byte, what string) VLANPacket {
+	t.Helper()
+	deadline := time.Now().Add(vlanTestTimeout)
+	attempts := 0
+	for {
+		attempts++
+		if err := sender.SendVLANPacket(nid, pkt); err != nil {
+			t.Fatalf("%s: SendVLANPacket attempt %d: %v", what, attempts, err)
+		}
+		retryAt := time.Now().Add(200 * time.Millisecond)
+		for {
+			if got, ok := collector.findExact(pkt); ok {
+				return got
+			}
+			if !time.Now().Before(retryAt) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !time.Now().Before(deadline) {
+			if got, ok := collector.findExact(pkt); ok {
+				return got
+			}
+			ds, _ := sender.VLANDataStats(nid)
+			t.Fatalf("%s: not delivered after %d UDP-semantics attempts within %s (sender VLANDataStats=%+v)", what, attempts, vlanTestTimeout, ds)
+		}
+	}
+}

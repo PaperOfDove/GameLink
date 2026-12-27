@@ -16,6 +16,8 @@
 > 新增可选 JSON 字段（接收方忽略未知字段）属于兼容变更。
 >
 > **v0.2.5 增补（协议仍为 gamelink/2，不升版本）**：新增可选扩展能力查询与虚拟局域网（VLAN）扩展：`CAPABILITY_QUERY`、`VLAN_*` 控制消息、`EVENT_VLAN_STATE`、VLAN 覆盖层 QUIC DATAGRAM 编码（kind=2）、`state_file` v2 可选 `vlan` 字段与官方扩展清单验签包 `pkg/extmanifest`。它们全部是可选的：旧服务端不支持时新客户端可识别；旧客户端不发送 `"vlan"` 能力、不接收 VLAN 事件并忽略未知事件类型；既有字段/消息/默认 Limits/权限/状态公式不变。规范正文见 **§15**、[virtual-lan.md](virtual-lan.md) 与 [extensions.md](extensions.md)。
+>
+> **v0.2.6 增补（协议仍为 `gamelink/2`，不升版本；仅澄清权威失败关闭的 reason 兜底格式）**：自 v0.2.6 起，服务端写出权威失败响应（如 `MEMBER_JOIN`/`MEMBER_RESUME`/`HOST_AUTH`/`HELLO` 的失败响应）后会保持连接等待对端确认或至多约 1 秒的有界宽限再关闭，期间 QUIC 正常重传失败响应帧。权威失败响应后的 `CONNECTION_CLOSE` reason 形如 `<短说明>; code=<API错误码>`（例 `auth failed; code=INVITE_INVALID`、`auth failed; code=DEVICE_BANNED`），作为失败响应帧未送达时客户端按同一 API 错误码分类的兜底；**关闭码、消息与既有错误码取值/语义均不变**，旧客户端忽略后缀仍按关闭码回退，`EVENT_KICKED`/`EVENT_NETWORK_DELETED`/`EVENT_GOING_AWAY` 等事件关闭 reason 不含该后缀。详见 §4.5 与 §8.2。
 
 ---
 
@@ -353,7 +355,7 @@ signature            = Ed25519_Sign(host_private_key, HostAuthSigningInput)
 - 若该网络当前有在线成员/房主：`revision++`（新成员可见）、`updated_at=now`，向所有已绑定在线会话（含新成员，不含刚加入前尚未绑定者）广播 `EVENT_NETWORK_STATE`；新成员自身通过响应拿到快照。响应与事件可能针对同一 revision 各到达一次，幂等。
 - 房主离线时仍可凭有效邀请加入（网络持久存在）；新访客看到 `host.online=false`，其自身无建隧道/分享权限。
 
-失败处理：`MEMBER_JOIN` 失败响应后服务端以 `ConnErrAuthFailed` 关闭连接（`RATE_LIMITED` 可用 `ConnErrRateLimited`）；客户端重试须新建连接。
+失败处理：`MEMBER_JOIN` 失败响应后服务端以 `ConnErrAuthFailed` 关闭连接（`RATE_LIMITED` 可用 `ConnErrRateLimited`）；客户端重试须新建连接。**v0.2.6 澄清**：服务端写出权威失败响应帧后保持连接等待对端确认（生产客户端读完 `APIError` 即确认）或至多默认 `1s`（`server.DefaultFailCloseGrace`，可通过 `Options.FailCloseGrace` 调整，`Shutdown` 可提前唤醒）的有界宽限，再按上述关闭码关闭；宽限期间 QUIC 正常重传失败响应帧，避免丢包/短冲刷窗口使失败码丢失。该类权威失败关闭的 reason 形如 `auth failed; code=<APIError.code>`（如 `auth failed; code=INVITE_INVALID`），作为失败响应帧未送达时的兜底（§8.2）；关闭码、消息与帧内错误码取值/语义均不变。
 
 #### 4.5.2 恢复会话 `MEMBER_RESUME`（不依赖邀请码）
 
@@ -382,7 +384,7 @@ signature                = Ed25519_Sign(device_private_key, MemberResumeSigningI
 6. 记录绑定的 `fingerprint_hash` 与上报值常量时间相等 → 否则 `FINGERPRINT_MISMATCH`（本地硬件指纹变化不会自动关联旧成员）。
 7. 用登记的设备公钥验证签名（`VerifyMemberResume`）→ 否则 `UNAUTHORIZED`。
 8. 成功：若该成员已在另一连接在线 → **新连接接管**：旧连接移除绑定，服务端向旧连接发送 `EVENT_GOING_AWAY{reason:"replaced"}` 后以 `ConnErrGoingAway` 关闭；旧连接的活动请求者流/路由与所有侧流/路由回收；新连接成为该成员及其全部隧道的所有者绑定。成员保持 `online=true`，`last_seen_at=now`；按“可见字段实际变化”规则，若 `last_seen_at` 等快照字段因此变化则 `revision++` 并广播 `EVENT_NETWORK_STATE`（同一秒内重连且字段未变时可不递增）；响应 `MemberAuthData{member_id, role: 记录当前角色(2/3/4), network}`。房主离线不影响成员恢复；成员自有隧道在该成员绑定后即可用。
-- 失败响应后以 `ConnErrAuthFailed` 关闭连接。
+- 失败响应后以 `ConnErrAuthFailed` 关闭连接。**v0.2.6 澄清**：与 `MEMBER_JOIN` 相同，服务端写出权威失败响应帧后保持连接等待对端确认或至多默认 `1s` 的有界宽限（期间 QUIC 重传），再以 `ConnErrAuthFailed` 关闭；该类失败关闭的 reason 形如 `auth failed; code=<APIError.code>`（如 `auth failed; code=DEVICE_BANNED`、`auth failed; code=UNAUTHORIZED`），仅作失败响应帧未送达时的兜底（§8.2），关闭码与帧内错误码取值/语义不变。
 
 #### 4.5.3 设备身份、指纹变化与客户端规则
 
@@ -1176,6 +1178,8 @@ Go 常量：`protocol.Code*`。客户端按 `code` 分支，不解析 `message`�
 | `0x1008` | `ConnErrRateLimited` | `RATE_LIMITED` | 触发限流被服务端断开（持续滥用） |
 
 `reason` 仅短 ASCII 说明，不得含密钥/载荷。未知应用错误码按普通断开处理（可重连）。
+
+**v0.2.6 失败关闭 reason 兜底后缀（向后兼容；不改变关闭码、消息与错误码语义）**：权威失败响应（`MEMBER_JOIN`/`MEMBER_RESUME`/`HOST_AUTH`/`HELLO` 等认证与版本校验失败）后的 `CONNECTION_CLOSE` reason 形如 `<短说明>; code=<API错误码>`（例 `auth failed; code=INVITE_INVALID`、`auth failed; code=DEVICE_BANNED`、`auth rate limited; code=RATE_LIMITED`、`unsupported protocol version; code=UNSUPPORTED_VERSION`）。`code=` 之后为 §8.1 的公开 API 错误码（大写字母、数字、下划线，长度 1..64）；客户端仅在未收到 `*protocol.APIError` 失败响应帧时取 reason 中**最后一个** `; code=` 后缀还原等价 API 错误码并走与收到失败帧相同的分类（`RATE_LIMITED`/`INTERNAL`/`SERVER_BUSY` 仍为非终态），有失败帧时始终以帧内 `code/message/retry_after_ms` 为准；旧客户端忽略后缀仍按本表关闭码回退，新客户端对旧服务端无后缀/非法后缀保持旧回退。`EVENT_KICKED`/`EVENT_NETWORK_DELETED`/`EVENT_GOING_AWAY` 等事件关闭以及无失败响应的关闭 reason 不含该后缀、语义不变。
 
 ### 8.3 中继流错误码
 

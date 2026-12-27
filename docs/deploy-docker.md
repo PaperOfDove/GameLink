@@ -3,16 +3,16 @@
 > 本文把 `gamelink-server` 作为容器运行。Linux + Docker Engine 是推荐组合；所有地址、路径、指纹、密钥均为占位符。
 > 读完本文请继续阅读 [security.md](security.md) 第 5、6 节（加固清单与 Docker + UFW 风险）。非容器部署见 [deploy-systemd.md](deploy-systemd.md)。
 >
-> **v0.2.5 默认端口与模板状态（如实说明）**：本文适用于 **Game Link v0.2.5（服务端 `0.2.5`，协议 `gamelink/2`，配置与状态 `version: 2`）**。v0.2.5 是 v0.2.4 之后的**功能版本**：服务端新增 `gamelink/2` 可选 VLAN 能力（默认启用、不新增监听端口/配置字段；`state_file` v2 新增可选 `vlan` 字段，无 VLAN 数据时省略），并包含官方扩展框架/桌面扩展页/虚拟局域网扩展（仅 Windows）。Docker 的默认端口、非 root `65532:65532`、`cap_drop: [ALL]`、无 `cap_add`、只读根文件系统、healthcheck 与加固语义均未改变；`deploy/Dockerfile` 默认 `ARG VERSION=0.2.5`。**验证状态**：v0.2.3 外部复测 B1–B4 仅历史；v0.2.4 的容器实机冒烟未作为 v0.2.5 证据；**v0.2.5 的 0.2.5 镜像构建/运行、全新卷 init、healthy、仅 UDP 8443、CLI 2.0.5 冒烟与 v0.2.4→v0.2.5 保数据升级尚未实跑（NOT RUN）**，请按 [`server-retest-v0.2.5.md`](server-retest-v0.2.5.md) 阶段 B 复测（本机开发机无 Docker CLI，QA10 记录 `DOCKER-UNAVAILABLE`）。扩展/虚拟局域网启用还需桌面 `0.2.5`；真实 Wintun/UAC/防火墙/双机发现等由 Windows 人工清单负责（见 [`extensions-vlan-guide.md`](extensions-vlan-guide.md)）。`external_port` 避开 OS 临时端口范围的建议与 LN-R023-02 已知边界继续适用。
+> **v0.2.6 默认端口与模板状态（如实说明）**：本文适用于 **Game Link v0.2.6（服务端 `0.2.6`，协议 `gamelink/2`，配置与状态 `version: 2`）**。v0.2.6 是 v0.2.5 之后的**稳定性与测试可靠性补丁**（CI 桌面集成测试临时路径、client 测试端口分配器、失败错误帧交付加固、高负载 VLAN 重连数据面就绪顺序、CLI VLAN 文档更正、交付资产与 Docker 复测建议），协议/端口/数据格式/加固模板不变，**未新增监听端口或配置字段**；v0.2.5 功能版本引入的 `gamelink/2` 可选 VLAN 能力（默认启用、`state_file` v2 可选 `vlan` 字段、无 VLAN 数据时省略）、官方扩展框架/桌面扩展页/虚拟局域网扩展（仅 Windows，`virtual-lan 1.0.0`）继续沿用且**扩展清单/zip/签名不变、不重发**。Docker 的默认端口、非 root `65532:65532`、`cap_drop: [ALL]`、无 `cap_add`、只读根文件系统、healthcheck 与加固语义均未改变；`deploy/Dockerfile` 默认 `ARG VERSION=0.2.6`。**验证状态**：v0.2.3 外部复测 B1–B4 仅历史；**v0.2.5 外部 Docker 冒烟未完成（BLOCKED：测试机出口拒绝 `gcr.io`/`proxy.golang.org`，非产品失败，不得写成通过）**，v0.2.5 外部 C systemd 实机 PASS；本机开发机无 Docker CLI（QA10 记 `DOCKER-UNAVAILABLE`），**v0.2.6 的 0.2.6 镜像构建/运行、全新卷 init、healthy、仅 UDP 8443、CLI 2.0.6 冒烟与 v0.2.5→v0.2.6 保数据升级尚未实跑（NOT RUN）**，请按 [`server-retest-v0.2.6.md`](server-retest-v0.2.6.md) 阶段 B 复测（需主机可访问 `gcr.io`/Go 模块代理，或预加载基础镜像/依赖缓存；否则如实 `BLOCKED`）。扩展/虚拟局域网启用需桌面 ≥ `0.2.5`（`0.2.6` 满足）与服务端支持 VLAN；真实 Wintun/UAC/防火墙/双机发现等由 Windows 人工清单负责（见 [`extensions-vlan-guide.md`](extensions-vlan-guide.md)）。`external_port` 避开 OS 临时端口范围的建议与 LN-R023-02 已知边界继续适用；`ImportInvite` 既有身份恢复分支为已知非阻断 backlog（见 [`release-v0.2.6.md`](release-v0.2.6.md) §5.1）。
 >
-> **v0.2.x（当前 v0.2.5）与 v0.1.x 不兼容；v0.2.0/v0.2.1/v0.2.2/v0.2.3/v0.2.4→v0.2.5 兼容**：v0.2.x 会明确拒绝 `version: 1` 的配置与 `state_file`（不迁移、不覆盖旧文件），旧建房密钥/证书/`GLI1` 邀请码/成员与封禁记录均不沿用（该边界自 v0.2.0 起未变）。从 v0.1.x 升级不是替换镜像原地启动，而是**备份并归档旧数据 → 全新 `init`（必须带 `--listen 0.0.0.0:8443`）→ 空状态启动 → 房主重新固定新指纹、重建网络与 `GLI2` 邀请码**；从 v0.2.0–v0.2.4 升级则按第 10.3 节原地替换镜像并**保留** v2 配置/证书/`state_file`。v0.2.5 服务端与桌面请一起升级到 `0.2.5`/`2.0.5`/`0.2.5`（`gamelink-server 0.2.5 (protocol v2)`）；启用虚拟局域网需服务端与桌面都为 `0.2.5`，旧服务端下扩展页提示「需要升级服务端」。**降级警告**：v0.2.4 或更旧服务端读取含 `vlan` 的新状态文件会在下次保存时丢弃 VLAN 房间/租约，回退前先备份并接受该丢失。详见第 10.3/10.4 节与 [`release-v0.2.5.md`](release-v0.2.5.md)。历史 v0.2.4 说明见 [`release-v0.2.4.md`](release-v0.2.4.md)、v0.2.3 见 [`release-v0.2.3.md`](release-v0.2.3.md)、v0.2.2 见 [`release-v0.2.2.md`](release-v0.2.2.md)；v0.1.1 迁移说明见归档的 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)。
+> **v0.2.x（当前 v0.2.6）与 v0.1.x 不兼容；v0.2.0/v0.2.1/v0.2.2/v0.2.3/v0.2.4/v0.2.5→v0.2.6 兼容**：v0.2.x 会明确拒绝 `version: 1` 的配置与 `state_file`（不迁移、不覆盖旧文件），旧建房密钥/证书/`GLI1` 邀请码/成员与封禁记录均不沿用（该边界自 v0.2.0 起未变）。从 v0.1.x 升级不是替换镜像原地启动，而是**备份并归档旧数据 → 全新 `init`（必须带 `--listen 0.0.0.0:8443`）→ 空状态启动 → 房主重新固定新指纹、重建网络与 `GLI2` 邀请码**；从 v0.2.0–v0.2.5 升级则按第 10.3 节原地替换镜像并**保留** v2 配置/证书/`state_file`（含可选 `vlan`）。v0.2.6 服务端与桌面请一起升级到 `0.2.6`/`2.0.6`/`0.2.6`（`gamelink-server 0.2.6 (protocol v2)`）；启用虚拟局域网需服务端与桌面都 ≥ `0.2.5`（旧服务端下扩展页提示「需要升级服务端」），已安装扩展无需重装。**降级警告**：v0.2.4 或更旧服务端读取含 `vlan` 的新状态文件会在下次保存时丢弃 VLAN 房间/租约，回退前先备份并接受该丢失。详见第 10.3/10.4 节与 [`release-v0.2.6.md`](release-v0.2.6.md)。历史 v0.2.5 说明见 [`release-v0.2.5.md`](release-v0.2.5.md)、v0.2.4 见 [`release-v0.2.4.md`](release-v0.2.4.md)、v0.2.3 见 [`release-v0.2.3.md`](release-v0.2.3.md)；v0.1.1 迁移说明见归档的 [`release-v0.1.1-checklist.md`](release-v0.1.1-checklist.md)。
 
 ## 1. 前提与适用性
 
 - **Linux** 主机，已安装 Docker Engine 20.10+ 与 Compose v2（`docker compose version`）；仅构建镜像时需要 Docker 能拉取基础镜像（`golang:1.27.5-alpine`、`gcr.io/distroless/static-debian12:nonroot`）。
 - 一个公网可达的 **UDP** 端口可用；Docker Compose 模板默认 **8443/udp**，不需要域名、TCP 端口或公网证书。
 - **原生/systemd 与 Docker 的默认端口不同**：`gamelink-server init` 二进制自身的默认监听仍是 `0.0.0.0:443`，systemd 单元模板也仍以 443/udp 为默认（由 systemd 的 ambient capability 绑定，见 [deploy-systemd.md](deploy-systemd.md)）。**在 Docker 里初始化必须显式写 `--listen 0.0.0.0:8443`**（见第 4 节），否则配置会写成 443，非 root 的容器随后会因权限不足启动失败。
-- 仓库的 `deploy/` 目录：`Dockerfile`（`ARG VERSION=0.2.5`）、`Dockerfile.dockerignore`、`docker-compose.yml`、`server.example.json`（v0.2 systemd 布局占位示例）、`gamelink-server.service`（systemd 用）。`deploy/data/` 是运行期数据目录（被 `.gitignore` 忽略，**绝不提交**）。
+- 仓库的 `deploy/` 目录：`Dockerfile`（`ARG VERSION=0.2.6`）、`Dockerfile.dockerignore`、`docker-compose.yml`、`server.example.json`（v0.2 systemd 布局占位示例）、`gamelink-server.service`（systemd 用）。`deploy/data/` 是运行期数据目录（被 `.gitignore` 忽略，**绝不提交**）。
 - 服务器时间同步正常（NTP）；邀请码有效期依赖服务端时钟。
 
 > **Docker Desktop（Windows/macOS）或云托管容器不是公网生产中继的首选**：宿主网络模式在 Docker Desktop 上不可用或行为不同；桥接端口发布经虚拟机/代理后通常无法把真实客户端 IP 传给服务端，且会绕过 UFW。若只有 Windows 电脑，建议使用一台 Linux 小主机/VM 原生部署（二进制 + systemd，或 Linux 上的 Docker host 网络）。
@@ -24,7 +24,7 @@
 | 项 | 约定 |
 |---|---|
 | 构建阶段 | `golang:1.27.5-alpine`，`CGO_ENABLED=0`，`-trimpath -ldflags "-s -w -X main.version=${VERSION}"` 构建静态二进制 |
-| 版本 | `ARG VERSION=0.2.5`（默认值）；`version` 输出 `gamelink-server 0.2.5 (protocol v2)`；可用 `--build-arg VERSION=...` 覆盖 |
+| 版本 | `ARG VERSION=0.2.6`（默认值）；`version` 输出 `gamelink-server 0.2.6 (protocol v2)`；可用 `--build-arg VERSION=...` 覆盖 |
 | 运行阶段 | `gcr.io/distroless/static-debian12:nonroot`（无 shell、最小攻击面） |
 | 运行用户 | `65532:65532`（nonroot），非 root |
 | 入口 | `ENTRYPOINT ["/usr/local/bin/gamelink-server"]`，默认 `CMD ["run"]` |
@@ -48,7 +48,7 @@
 
 ## 3. 构建镜像
 
-在 `deploy/` 目录执行（推荐，与 compose 文件头部注释一致；Dockerfile 默认 `VERSION=0.2.5`，无需额外构建参数）：
+在 `deploy/` 目录执行（推荐，与 compose 文件头部注释一致；Dockerfile 默认 `VERSION=0.2.6`，无需额外构建参数）：
 
 ```bash
 cd deploy
@@ -59,9 +59,9 @@ docker compose build
 
 ```bash
 docker compose -f deploy/docker-compose.yml build
-docker build --build-arg VERSION=0.2.5 -f deploy/Dockerfile -t gamelink-server:local .
+docker build --build-arg VERSION=0.2.6 -f deploy/Dockerfile -t gamelink-server:local .
 docker images gamelink-server:local          # 确认镜像存在
-docker run --rm gamelink-server:local version  # 期望：gamelink-server 0.2.5 (protocol v2)
+docker run --rm gamelink-server:local version  # 期望：gamelink-server 0.2.6 (protocol v2)
 ```
 
 构建会拉取 `golang:1.27.5-alpine` 与 `gcr.io/distroless/static-debian12:nonroot`；若你的网络无法访问这些仓库，请配置镜像加速或代理，不要改用来源不明的镜像。不要升级构建阶段中的 Go 版本（应与 `go.mod` 的 1.27.5 一致）。
@@ -98,12 +98,12 @@ docker run --rm --user 65532:65532 -v "$PWD/deploy/data:/var/lib/gamelink" gamel
 - **stdout**：证书指纹（64 位小写 hex）、`host_key_id`（展示用）与**建房密钥** `glhost_...`（开头为 `glhost_`，共 59 字符）。**明文只在这一次输出**，不写入任何文件或日志。
 - **stderr**：进度日志。
 - 在 `/var/lib/gamelink` 写出 `server.json`（`"version": 2`，默认权限 `0644`，其中 `listen` 为本次 `--listen` 指定的 `0.0.0.0:8443`）、`certs/server.crt.pem`（`0644`）、`certs/server.key.pem`（`0600`），并自动创建 `certs/` 目录；配置里只有 v2 派生公钥 `host_public_key`。默认 `state_file` 为 `data/state.json`（相对工作目录），该文件在运行期首次状态变更时才创建（首次启动尚无网络时可能还看不到它；其父目录会自动创建）；写入时以 `0600` 原子落盘并保留属主。以 `65532:65532` 运行时文件归属该 UID，容器可读、卷可写。
-- 目标文件任一已存在时默认报错退出、不覆盖；确需重新初始化时加 `--force`（**同样必须带 `--listen 0.0.0.0:8443`**；全量重建配置/证书/私钥，**不会触碰 `state_file`**），或只轮换房主公钥用 `--rotate-host-key`（见第 10 节）。`--force` 后 `state_file` 若仍是旧的 v1 文件，v0.2.5 启动会拒绝加载它且不覆盖——必须先按第 10.4 节把它备份并移走，让服务以全新 v2 状态启动。`--rotate-host-key` 只接受已有且合法的 **v2** 配置；v1 配置会被拒绝。
+- 目标文件任一已存在时默认报错退出、不覆盖；确需重新初始化时加 `--force`（**同样必须带 `--listen 0.0.0.0:8443`**；全量重建配置/证书/私钥，**不会触碰 `state_file`**），或只轮换房主公钥用 `--rotate-host-key`（见第 10 节）。`--force` 后 `state_file` 若仍是旧的 v1 文件，v0.2.6 启动会拒绝加载它且不覆盖——必须先按第 10.4 节把它备份并移走，让服务以全新 v2 状态启动。`--rotate-host-key` 只接受已有且合法的 **v2** 配置；v1 配置会被拒绝。
 
 **立刻做两件事：**
 
-1. 把 stdout 中的 `glhost_...` 建房密钥离线保存到密码管理器或纸质备份，清理不该保留的终端记录/临时文件。不要写进仓库、聊天群、工单或云笔记。丢失后无法从服务器找回，只能轮换。这是 **v0.2.5 新生成**的密钥（旧 v0.1.x 的建房密钥不能沿用）。
-2. 记下 stdout 中的**证书指纹**，房主客户端首次连接时用它核对（TOFU）。v0.2.5 全新 `init` 生成的证书与指纹**不同于**旧 v0.1.x；旧邀请码内嵌旧指纹与旧地址，全部作废。
+1. 把 stdout 中的 `glhost_...` 建房密钥离线保存到密码管理器或纸质备份，清理不该保留的终端记录/临时文件。不要写进仓库、聊天群、工单或云笔记。丢失后无法从服务器找回，只能轮换。这是 **v0.2.6 新生成**的密钥（旧 v0.1.x 的建房密钥不能沿用）。
+2. 记下 stdout 中的**证书指纹**，房主客户端首次连接时用它核对（TOFU）。v0.2.6 全新 `init` 生成的证书与指纹**不同于**旧 v0.1.x；旧邀请码内嵌旧指纹与旧地址，全部作废。
 
 也可以显式指定容器内路径，例如把状态文件放在卷根下（生成后的宿主机路径随之改变；相应调整 `healthcheck` 读取的配置路径或用默认工作目录配置；`--listen` 仍必须为 `0.0.0.0:8443`）：
 
@@ -171,7 +171,7 @@ sudo ss -lunp | grep -F ':8443'
 - 不要在 compose 的 `command` 里覆盖监听端口（例如 `["run", "--listen", "0.0.0.0:8443"]`）：`healthcheck` 读取的是 `server.json` 里的 `listen`，配置与命令行不一致时探针会探测错误端口而一直 `unhealthy`。**监听端口只通过 `init --listen 0.0.0.0:8443` 写入配置**。
 - 不要仅为容器降低 `net.ipv4.ip_unprivileged_port_start`（会放宽整机非特权进程绑定低端口，通常不推荐）。
 
-若日志出现 `bind: permission denied` 或 `listen udp ...: permission denied`，请先核对 `deploy/data/server.json` 的 `listen` 是否为 `0.0.0.0:8443`（常见原因是 init 时漏写 `--listen`，或卷里残留了旧版生成的 443 配置；v0.2.5 还会因 `version: 1` 配置直接拒绝启动，见第 10.4 节）。
+若日志出现 `bind: permission denied` 或 `listen udp ...: permission denied`，请先核对 `deploy/data/server.json` 的 `listen` 是否为 `0.0.0.0:8443`（常见原因是 init 时漏写 `--listen`，或卷里残留了旧版生成的 443 配置；v0.2.6 还会因 `version: 1` 配置直接拒绝启动，见第 10.4 节）。
 
 ## 6. 防火墙、云安全组与 host 网络
 
@@ -186,7 +186,7 @@ sudo ufw enable
 sudo ufw status verbose
 ```
 
-同时检查云安全组/网络 ACL（入站仅 UDP 8443 + 管理 SSH；IPv6 若启用也需核对）。Docker 部署从 v0.1.x 升级到 v0.2.5 后端口方案不变（仍是 8443/udp），沿用现有防火墙规则即可；旧规则不要遗留未使用的端口。**不要**在 compose 里添加 `ports:`；若必须用桥接网络发布端口，请先读 [security.md](security.md) 第 6 节：Docker 的 `-p`/`ports:` 会绕过 UFW，且可能经 docker-proxy 把源 IP 变成网桥网关（所有成员共享同一按 IP 限速桶）。
+同时检查云安全组/网络 ACL（入站仅 UDP 8443 + 管理 SSH；IPv6 若启用也需核对）。Docker 部署从 v0.1.x 升级到 v0.2.6 后端口方案不变（仍是 8443/udp），沿用现有防火墙规则即可；旧规则不要遗留未使用的端口。**不要**在 compose 里添加 `ports:`；若必须用桥接网络发布端口，请先读 [security.md](security.md) 第 6 节：Docker 的 `-p`/`ports:` 会绕过 UFW，且可能经 docker-proxy 把源 IP 变成网桥网关（所有成员共享同一按 IP 限速桶）。
 
 从**另一台位于外网的机器**验证 UDP **8443** 可达、其他端口不可达。客户端、房主设置与邀请码中的服务器地址都要写成 `宿主地址:8443`（例如 `relay.example.com:8443` 或 `<YOUR_SERVER_IP>:8443`）。
 
@@ -247,9 +247,9 @@ sudo mv /tmp/gamelink-data-backup.tar.gz <BACKUP_DIR>/
 **恢复 / 迁移到新机**（保留原证书则指纹不变）：
 
 1. 新机安装 Docker、构建/获取同一镜像；克隆仓库得到 `deploy/`。
-2. 把**同一版本线（v0.2.x）**的备份解压还原到 `deploy/data`，保持目录结构与文件名；`sudo chown -R 65532:65532 deploy/data && sudo chmod 700 deploy/data`，配置与私钥 `0600`。确认 `server.json` 为 `version: 2` 且 `listen` 是非特权端口（应为 `0.0.0.0:8443`），`state_file` 指向 `data/state.json`。**v1 的 `server.json`/`state.json` 备份不能用于还原到 v0.2.5**（服务端会拒绝启动）；v0.1.x 备份只能配合旧版二进制回滚。
+2. 把**同一版本线（v0.2.x）**的备份解压还原到 `deploy/data`，保持目录结构与文件名；`sudo chown -R 65532:65532 deploy/data && sudo chmod 700 deploy/data`，配置与私钥 `0600`。确认 `server.json` 为 `version: 2` 且 `listen` 是非特权端口（应为 `0.0.0.0:8443`），`state_file` 指向 `data/state.json`。**v1 的 `server.json`/`state.json` 备份不能用于还原到 v0.2.6**（服务端会拒绝启动）；v0.1.x 备份只能配合旧版二进制回滚。
 3. `docker compose -f deploy/docker-compose.yml up -d`，确认 `healthy`、日志正常、`ss -lunp` 只有预期 UDP 监听（默认 8443）；从外网验证该 UDP 端口可达、云安全组与 UFW 已放行 8443/udp。
-4. 沿用同一 v0.2.5 证书时旧指纹仍然匹配；`state_file` v2 恢复后各网络的全部成员记录/角色/隧道/邀请/封禁回到备份时刻（在线状态归零）：房主重连 `NETWORK_OPEN` 后按快照对账自有隧道，成员自动 `MEMBER_RESUME` 恢复；房主离线时成员自有隧道仍可用。换了公网地址或端口见 [faq.md](faq.md) D5；邀请码内嵌 `host:port`，端口变化后需由各邀请者重新生成并分发 `GLI2` 邀请码。
+4. 沿用同一 v0.2.6 证书时旧指纹仍然匹配；`state_file` v2 恢复后各网络的全部成员记录/角色/隧道/邀请/封禁回到备份时刻（在线状态归零）：房主重连 `NETWORK_OPEN` 后按快照对账自有隧道，成员自动 `MEMBER_RESUME` 恢复；房主离线时成员自有隧道仍可用。换了公网地址或端口见 [faq.md](faq.md) D5；邀请码内嵌 `host:port`，端口变化后需由各邀请者重新生成并分发 `GLI2` 邀请码。
 
 ## 10. 轮换、重新初始化与升级
 
@@ -257,7 +257,7 @@ sudo mv /tmp/gamelink-data-backup.tar.gz <BACKUP_DIR>/
 
 ### 10.1 重新生成建房密钥与证书（完整轮换；用于密钥泄露或服务器失守）
 
-`init --force` 在同一位置重新生成并覆盖**配置、证书、私钥**（新的 v0.2 建房密钥、新自签证书、`"version": 2` 新配置；覆盖已有文件时保留原权限位，并在可保留时保留原属主/属组；原配置里自定义的 `limits`/`rate_limits` 会重置为本次生成值）：证书指纹与 `host_key_id` 改变，旧 `GLI2` 邀请码（内嵌旧指纹）与旧房主档案立即失效。**`--force` 不会触碰 `state_file`**，是否保留由你决定：若卷内残留 v1 `state_file`，v0.2.5 会拒绝启动且不覆盖它，必须先备份并移走；若保留 v2 `state_file`，网络/成员/邀请/封禁记录仍在，但因证书指纹已变，旧邀请无效、成员必须重新导入含新指纹的新码（旧成员记录仍占名额，建议在全新/清空的状态上重建网络）。**在 Docker 流程中执行 `--force` 同样必须带 `--listen 0.0.0.0:8443`**，否则新配置会被写成默认的 `0.0.0.0:443`，随后非 root 的 `run` 将无法绑定端口。
+`init --force` 在同一位置重新生成并覆盖**配置、证书、私钥**（新的 v0.2 建房密钥、新自签证书、`"version": 2` 新配置；覆盖已有文件时保留原权限位，并在可保留时保留原属主/属组；原配置里自定义的 `limits`/`rate_limits` 会重置为本次生成值）：证书指纹与 `host_key_id` 改变，旧 `GLI2` 邀请码（内嵌旧指纹）与旧房主档案立即失效。**`--force` 不会触碰 `state_file`**，是否保留由你决定：若卷内残留 v1 `state_file`，v0.2.6 会拒绝启动且不覆盖它，必须先备份并移走；若保留 v2 `state_file`，网络/成员/邀请/封禁记录仍在，但因证书指纹已变，旧邀请无效、成员必须重新导入含新指纹的新码（旧成员记录仍占名额，建议在全新/清空的状态上重建网络）。**在 Docker 流程中执行 `--force` 同样必须带 `--listen 0.0.0.0:8443`**，否则新配置会被写成默认的 `0.0.0.0:443`，随后非 root 的 `run` 将无法绑定端口。
 
 ```bash
 docker compose -f deploy/docker-compose.yml stop
@@ -300,31 +300,31 @@ docker compose -f deploy/docker-compose.yml up -d
 
 ### 10.3 升级（0.2.x 小版本内）
 
-v0.2.x 的升级可以原地替换镜像并保留 v2 数据。**v0.2.5 是从 v0.2.0、v0.2.1、v0.2.2、v0.2.3 或 v0.2.4 升级的保数据功能版本**：协议仍 `gamelink/2`，服务端新增可选 VLAN 能力（默认启用，不新增监听端口或配置字段），`state_file` 仍 `version: 2`，仅新增可选 `vlan` 字段（v0.2.4 及更早的旧状态没有该字段也能正常加载为无 VLAN 数据；创建房间/租约后才写入）；不需要重新 `init`、不需要清空卷、不轮换证书/建房密钥，也不要重新分发仍有效的邀请码。Docker 默认端口仍是 **8443/udp**、非 root `65532:65532`、`cap_drop: [ALL]`、无 `cap_add`、只读根/healthcheck 语义未变。仍建议服务端与所有客户端一起升级到 **`0.2.5` / CLI `2.0.5` / 桌面 `0.2.5`**；启用虚拟局域网需服务端与桌面都为 `0.2.5`（旧服务端时桌面扩展页提示「需要升级服务端」，既有端口映射照常工作）。**历史外部证据**：v0.2.3 外部复测已完成 B4 v0.2.0→v0.2.3 与 C-upgrade，仅属历史；**v0.2.5 自身的 0.2.5 镜像实机冒烟与 v0.2.4→v0.2.5 保数据升级尚未执行（NOT RUN）**，按 [`server-retest-v0.2.5.md`](server-retest-v0.2.5.md) 阶段 B 复测（B1–B3 必跑，B4 在提供旧镜像/旧数据时抽检）。另：`external_port` 建议避开 OS 临时端口范围（Linux 默认 `32768–60999`、Windows 默认 `49152–65535`）；LN-R023-02 已知低风险边界在 v0.2.5 运行时仍未改，详见 [`faq.md`](faq.md) G4。先备份（第 9 节），再升级代码与镜像：
+v0.2.x 的升级可以原地替换镜像并保留 v2 数据。**v0.2.6 是从 v0.2.0、v0.2.1、v0.2.2、v0.2.3、v0.2.4 或 v0.2.5 升级的保数据版本**（v0.2.6 为稳定性补丁，协议仍 `gamelink/2`；`state_file` 仍 `version: 2`，可选 `vlan` 字段及房间/租约形状不变；v0.2.5 功能版本引入的可选 VLAN 能力继续默认启用，不新增监听端口或配置字段）：不需要重新 `init`、不需要清空卷、不轮换证书/建房密钥，也不要重新分发仍有效的邀请码。Docker 默认端口仍是 **8443/udp**、非 root `65532:65532`、`cap_drop: [ALL]`、无 `cap_add`、只读根/healthcheck 语义未变。服务端/客户端建议一起升级到 **`0.2.6` / CLI `2.0.6` / 桌面 `0.2.6`**；官方扩展 `virtual-lan 1.0.0` 不变、无需重装；启用虚拟局域网需服务端与桌面都 ≥ `0.2.5`（旧服务端时桌面扩展页提示「需要升级服务端」，既有端口映射照常工作）。**历史外部证据**：v0.2.3 外部复测已完成 B4 v0.2.0→v0.2.3 与 C-upgrade，仅属历史；v0.2.5 外部复测 A1/A2/A4/A5/C 系统级 PASS、B Docker 因测试机出口受限 BLOCKED、D/W NOT RUN；**v0.2.6 自身的 0.2.6 镜像实机冒烟、v0.2.5→v0.2.6 保数据升级与 v0.2.6 外部复测尚未执行（NOT RUN）**，按 [`server-retest-v0.2.6.md`](server-retest-v0.2.6.md) 阶段 B 复测（B1–B3 必跑，B4 在提供旧镜像/旧数据时按条件抽检；需可访问 `gcr.io`/模块代理或预加载镜像/缓存，否则如实 `BLOCKED`）。另：`external_port` 建议避开 OS 临时端口范围（Linux 默认 `32768–60999`、Windows 默认 `49152–65535`）；LN-R023-02 已知低风险边界在 v0.2.6 运行时仍未改，详见 [`faq.md`](faq.md) G4。先备份（第 9 节），再升级代码与镜像：
 
 ```bash
 # 以下命令在仓库根目录执行
 git pull                                                  # 或同步新版本 deploy/ 与源码
-docker compose -f deploy/docker-compose.yml build         # v0.2.x→v0.2.5：默认 VERSION=0.2.5
-docker run --rm gamelink-server:local version             # 期望：gamelink-server 0.2.5 (protocol v2)
+docker compose -f deploy/docker-compose.yml build         # v0.2.x→v0.2.6：默认 VERSION=0.2.6
+docker run --rm gamelink-server:local version             # 期望：gamelink-server 0.2.6 (protocol v2)
 docker compose -f deploy/docker-compose.yml stop          # 优雅停机，状态落盘
 grep -n '"listen"' deploy/data/server.json                # 核对当前监听地址
 ```
 
-确认 `server.json` 中 `"version": 2`、沿用原证书/私钥，`deploy/data` 保持不变，然后 `docker compose -f deploy/docker-compose.yml up -d`；检查 `healthy`、日志、端口、`sudo ss -lunp | grep -F ':8443'` 与客户端自动重连。只替换镜像/容器并保留 v2 数据时，原证书指纹不变、网络/成员/角色/隧道/邀请/封禁延续（`state_file` v2 加载时在线状态归零，客户端重连后恢复），端口与防火墙规则不变。升级后可用桌面 0.2.5 扩展页确认服务端支持 VLAN 并安装/启用官方扩展；真正的房间/租约/转发数据面与真实 Windows 行为请结合 QA 报告 §13 与人工清单验证，不在本机宣称真实 Wintun 已通过。**回退警告**：若已创建 VLAN 房间/租约，`state_file` 会含 `vlan`；回退到 v0.2.4 或更旧镜像前先备份并接受旧版可能丢弃 VLAN 数据（旧端口映射/邀请/角色/锁/配额不受影响）。若 `docker compose build` 后 `version` 仍显示旧版本，确认没有复用旧镜像标签（必要时 `docker compose build --pull --no-cache`，或删除本地 `gamelink-server:local` 后重建）。不要执行 `docker compose down -v` 或删除 `deploy/data`，除非你明确要丢弃状态。
+确认 `server.json` 中 `"version": 2`、沿用原证书/私钥，`deploy/data` 保持不变，然后 `docker compose -f deploy/docker-compose.yml up -d`；检查 `healthy`、日志、端口、`sudo ss -lunp | grep -F ':8443'` 与客户端自动重连。只替换镜像/容器并保留 v2 数据时，原证书指纹不变、网络/成员/角色/隧道/邀请/封禁延续（`state_file` v2 加载时在线状态归零，客户端重连后恢复），端口与防火墙规则不变。升级后可用桌面 0.2.6 扩展页确认服务端支持 VLAN 并安装/启用官方扩展；真正的房间/租约/转发数据面与真实 Windows 行为请结合 QA 报告 §13 与人工清单验证，不在本机宣称真实 Wintun 已通过。**回退警告**：若已创建 VLAN 房间/租约，`state_file` 会含 `vlan`；回退到 v0.2.4 或更旧镜像前先备份并接受旧版可能丢弃 VLAN 数据（旧端口映射/邀请/角色/锁/配额不受影响）。若 `docker compose build` 后 `version` 仍显示旧版本，确认没有复用旧镜像标签（必要时 `docker compose build --pull --no-cache`，或删除本地 `gamelink-server:local` 后重建）。不要执行 `docker compose down -v` 或删除 `deploy/data`，除非你明确要丢弃状态。
 
-### 10.4 从 v0.1.x 升级到 v0.2.5（不兼容，全新初始化）
+### 10.4 从 v0.1.x 升级到 v0.2.6（不兼容，全新初始化）
 
-**不要**把旧镜像替换成 v0.2.5 后直接 `up -d`：v0.2.5 遇到 v1 `server.json` 或 v1 `state_file` 会明确报错并拒绝启动（且不覆盖旧文件）。v0.2.5 不提供 v1→v2 数据迁移；旧建房密钥、证书、`GLI1` 邀请码、成员/邀请/封禁记录均不沿用。Docker 默认端口仍是 **8443/udp**，防火墙规则无需改变。
+**不要**把旧镜像替换成 v0.2.6 后直接 `up -d`：v0.2.6 遇到 v1 `server.json` 或 v1 `state_file` 会明确报错并拒绝启动（且不覆盖旧文件）。v0.2.6 不提供 v1→v2 数据迁移；旧建房密钥、证书、`GLI1` 邀请码、成员/邀请/封禁记录均不沿用。Docker 默认端口仍是 **8443/udp**，防火墙规则无需改变。
 
-1. **停止并备份旧数据**：`docker compose -f deploy/docker-compose.yml stop`；按第 9 节把整个 `deploy/data` 备份到受保护的位置（含旧 `server.json`、`certs/`、`data/state.json`（v1）），并确认旧建房密钥离线备份可用。把备份加密保存；它只用于审计或回滚到 v0.1.x，**不能**还原给 v0.2.5 使用。
+1. **停止并备份旧数据**：`docker compose -f deploy/docker-compose.yml stop`；按第 9 节把整个 `deploy/data` 备份到受保护的位置（含旧 `server.json`、`certs/`、`data/state.json`（v1）），并确认旧建房密钥离线备份可用。把备份加密保存；它只用于审计或回滚到 v0.1.x，**不能**还原给 v0.2.6 使用。
 2. **清空运行卷使其可全新初始化**：把旧的 `deploy/data/server.json`、`certs/` 与 `data/state.json` 移出/归档（或改用全新的空卷）。推荐停容器后对空目录 `sudo chown -R 65532:65532 deploy/data && sudo chmod 700 deploy/data`；若沿用旧目录，务必确认其中已无 `server.json`/`certs/server.*.pem`/`data/state.json` 等生成物（旧 `server.json` 存在时 `init` 会拒绝覆盖；旧 v1 状态存在时服务端会拒绝启动）。
-3. **构建并核对 v0.2.5 镜像**：
+3. **构建并核对 v0.2.6 镜像**：
 
    ```bash
    cd deploy
    docker compose build
-   docker run --rm gamelink-server:local version     # 期望：gamelink-server 0.2.5 (protocol v2)
+   docker run --rm gamelink-server:local version     # 期望：gamelink-server 0.2.6 (protocol v2)
    ```
 
 4. **全新 `init`（必须带 `--listen 0.0.0.0:8443`）**：
@@ -335,9 +335,9 @@ grep -n '"listen"' deploy/data/server.json                # 核对当前监听�
 
    stdout 输出**新**证书指纹、新 `host_key_id` 与**新**建房密钥（`glhost_...`，仅显示一次）；立即离线保存建房密钥并记下新指纹。生成的 `deploy/data/server.json` 为 `"version": 2`，`host_public_key` 是新派生公钥。旧的 v0.1.x 建房密钥不能用（v2 派生规则不同）；旧证书不被沿用，**新指纹必然与旧指纹不同**。
 5. **启动并验证 v2**：`docker compose up -d`；确认 `healthy`、`docker compose logs` 显示监听 `0.0.0.0:8443` 且无版本/状态错误、`sudo ss -lunp | grep -F ':8443'` 只看到 `gamelink-server` 的 UDP 监听。`deploy/data/data/state.json` 会在首次状态变更后以 v2 生成；`sudo grep -n '"version"' deploy/data/server.json` 应为 `2`。防火墙/云安全组继续放行 8443/udp。
-6. **重建网络与分发新邀请码**：房主客户端必须是 v0.2.5 并且使用**新的空数据目录**（旧的 `%APPDATA%\GameLink` 数据不兼容，见 [`release-v0.2.5.md`](release-v0.2.5.md)）→ 重新添加服务器（`宿主地址:8443`）与**新建房密钥** → 核对 `init` 输出的新指纹并 TOFU 固定 → 创建新网络、添加隧道 → 生成新的 `GLI2` 邀请码。成员同样清空旧客户端数据目录后重新导入 `GLI2` 码（一律先为访客）。旧 `GLI1` 码全部失效；旧成员记录、旧封禁、旧证书都不复存在（全新状态）。
+6. **重建网络与分发新邀请码**：房主客户端必须是 v0.2.6 并且使用**新的空数据目录**（旧的 `%APPDATA%\GameLink` 数据不兼容，见 [`release-v0.2.6.md`](release-v0.2.6.md)）→ 重新添加服务器（`宿主地址:8443`）与**新建房密钥** → 核对 `init` 输出的新指纹并 TOFU 固定 → 创建新网络、添加隧道 → 生成新的 `GLI2` 邀请码。成员同样清空旧客户端数据目录后重新导入 `GLI2` 码（一律先为访客）。旧 `GLI1` 码全部失效；旧成员记录、旧封禁、旧证书都不复存在（全新状态）。
 7. **旧数据处置**：确认新服务端运行正常并已备份新配置后，按数据保留策略处置旧 v1 备份（加密归档或安全销毁）。不要同时把 v1 文件放回运行目录。
-8. **回滚**：若要回到 v0.1.x，需同时恢复旧版镜像/仓库版本与备份的旧 `deploy/data`（旧配置/证书/v1 状态）和防火墙规则；v0.2.5 期间新建的网络/成员/邀请不会出现在 v0.1.x 中。v0.1.0 的 Docker 443 路径在 Linux 实机已失败，历史 v0.1.1 的迁移细节见归档的 [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md) 与 [server-retest-v0.1.1.md](server-retest-v0.1.1.md)，不建议回滚到没有 `state_file`/旧端口策略的版本。
+8. **回滚**：若要回到 v0.1.x，需同时恢复旧版镜像/仓库版本与备份的旧 `deploy/data`（旧配置/证书/v1 状态）和防火墙规则；v0.2.6 期间新建的网络/成员/邀请不会出现在 v0.1.x 中。v0.1.0 的 Docker 443 路径在 Linux 实机已失败，历史 v0.1.1 的迁移细节见归档的 [release-v0.1.1-checklist.md](release-v0.1.1-checklist.md) 与 [server-retest-v0.1.1.md](server-retest-v0.1.1.md)，不建议回滚到没有 `state_file`/旧端口策略的版本。
 
 ### 10.5 卸载
 
@@ -352,22 +352,22 @@ docker image rm gamelink-server:local
 | 现象 | 可能原因与处理 |
 |---|---|
 | 容器反复重启，日志 `permission denied`（写文件/创建状态） | `deploy/data` 属主不是 `65532`：`sudo chown -R 65532:65532 deploy/data`、`chmod 700 deploy/data`；确认卷挂载点为 `/var/lib/gamelink` |
-| 日志 `bind: permission denied` / `listen udp ...: permission denied`（容器启动失败或反复重启） | 配置里的 `listen` 是低端口：最常见是 `init` 时漏了 `--listen 0.0.0.0:8443`，或卷里残留了 v0.1.x 生成的 443 配置。用 `sudo grep -n '"listen"' deploy/data/server.json` 核对：全新 v0.2.5 部署按第 4 节带 `--listen 0.0.0.0:8443` 重新初始化；从 v0.1.x 升级按第 10.4 节全新初始化（不能只改 v1 配置的 `listen`，v2 会拒绝 v1 配置）。**不要**通过加回 `cap_add: [NET_BIND_SERVICE]`、`privileged: true` 或 `user: root` 解决（D1：非 root 容器在 host 网络下 `cap_add` 无效，且违背最小权限） |
+| 日志 `bind: permission denied` / `listen udp ...: permission denied`（容器启动失败或反复重启） | 配置里的 `listen` 是低端口：最常见是 `init` 时漏了 `--listen 0.0.0.0:8443`，或卷里残留了 v0.1.x 生成的 443 配置。用 `sudo grep -n '"listen"' deploy/data/server.json` 核对：全新 v0.2.6 部署按第 4 节带 `--listen 0.0.0.0:8443` 重新初始化；从 v0.1.x 升级按第 10.4 节全新初始化（不能只改 v1 配置的 `listen`，v2 会拒绝 v1 配置）。**不要**通过加回 `cap_add: [NET_BIND_SERVICE]`、`privileged: true` 或 `user: root` 解决（D1：非 root 容器在 host 网络下 `cap_add` 无效，且违背最小权限） |
 | 日志 `address already in use` | 宿主 `8443/udp` 被其他进程占用：`sudo ss -lunp \| grep ':8443'`；停止冲突进程或通过配置改端口（并同步防火墙、云安全组、客户端地址与邀请码） |
 | 构建镜像失败（拉取基础镜像/网络超时） | 配置 Docker 镜像源/代理后重试；不要换用来历不明的基础镜像 |
 | 状态一直是 `starting` 或 `unhealthy` | 查看 `logs` 与 `inspect` 的健康检查输出；确认 `server.json` 及证书文件存在、路径为容器内路径、`listen` 与实际端口一致（Docker 默认 `0.0.0.0:8443`，探针探测 `127.0.0.1:8443`）、容器以非 root 运行且端口不是低端口；是否因配置与命令行端口不一致导致探针打错端口 |
 | `docker compose ps` 显示 `exited`，日志提示找不到配置/证书 | `init` 未成功或卷路径不对；确认 `deploy/data/server.json` 存在且 `docker compose` 是在 `deploy/` 或仓库根以 `-f deploy/docker-compose.yml` 运行（相对路径按 compose 文件解析） |
-| 外网连不上但容器健康 | UFW/云安全组未放行 UDP **8443**；从另一台外网机器复测；确认客户端服务器地址与邀请码写的是 `宿主地址:8443`；确认 `listen` 为 `0.0.0.0:8443` 且 `sudo ss -lunp` 可见该监听；确认客户端/服务端版本均为 v0.2.5（CLI 2.0.5）且客户端使用的是新 `GLI2` 邀请码 |
-| 所有者重连/重启后请求者某条映射一直不可用，客户端 `ListenErrors` 报 `address already in use` | 可能该隧道的 `external_port` 落在 OS 临时端口范围（Linux 默认 `32768–60999`、Windows 默认 `49152–65535`）：Linux 上所有者重连/`StartNetwork` 新建的 QUIC 客户端 wildcard socket 可能抢占刚释放的同一端口，与请求者回环监听 `127.77.x.y:<port>` 互斥（已知低风险产品边界 LN-R023-02，Windows 未复现，**v0.2.5 未改产品运行时**）。处置：隧道所有者把 `external_port` 改为非临时范围（如 `20000–29999` 或 `8443`/`443` 等固定低位端口）并在请求者重新映射；或重启请求者客户端释放冲突 socket。详见 [`faq.md`](faq.md) G4 与 [`release-v0.2.5.md`](release-v0.2.5.md) §6 |
-| 升级后 `version` 仍显示 `0.1.x` 或容器行为像旧版本 | `gamelink-server:local` 未按新上下文重建或复用了旧镜像：`cd deploy && docker compose build --pull --no-cache` 后 `docker run --rm gamelink-server:local version`（应为 `gamelink-server 0.2.5 (protocol v2)`），再 `docker compose up -d --force-recreate` |
+| 外网连不上但容器健康 | UFW/云安全组未放行 UDP **8443**；从另一台外网机器复测；确认客户端服务器地址与邀请码写的是 `宿主地址:8443`；确认 `listen` 为 `0.0.0.0:8443` 且 `sudo ss -lunp` 可见该监听；确认客户端/服务端版本均为 v0.2.6（CLI 2.0.6）且客户端使用的是新 `GLI2` 邀请码 |
+| 所有者重连/重启后请求者某条映射一直不可用，客户端 `ListenErrors` 报 `address already in use` | 可能该隧道的 `external_port` 落在 OS 临时端口范围（Linux 默认 `32768–60999`、Windows 默认 `49152–65535`）：Linux 上所有者重连/`StartNetwork` 新建的 QUIC 客户端 wildcard socket 可能抢占刚释放的同一端口，与请求者回环监听 `127.77.x.y:<port>` 互斥（已知低风险产品边界 LN-R023-02，Windows 未复现，**v0.2.6 未改产品运行时**）。处置：隧道所有者把 `external_port` 改为非临时范围（如 `20000–29999` 或 `8443`/`443` 等固定低位端口）并在请求者重新映射；或重启请求者客户端释放冲突 socket。详见 [`faq.md`](faq.md) G4 与 [`release-v0.2.6.md`](release-v0.2.6.md) §6 |
+| 升级后 `version` 仍显示 `0.1.x` 或容器行为像旧版本 | `gamelink-server:local` 未按新上下文重建或复用了旧镜像：`cd deploy && docker compose build --pull --no-cache` 后 `docker run --rm gamelink-server:local version`（应为 `gamelink-server 0.2.6 (protocol v2)`），再 `docker compose up -d --force-recreate` |
 | 所有客户端看起来来自同一个 IP、限速互相拖累 | 不是 host 网络，或用了 `ports:` 发布经 docker-proxy；改用 `network_mode: host` 并移除 `ports`（见 [security.md](security.md) 第 6 节） |
 | UFW 显示拒绝但端口仍可从外网访问 | 使用了 `ports:` 发布端口，绕过 UFW；移除发布端口，改 host 网络 + UFW 显式放行 |
 | 重启后成员/网络/角色/禁止记录丢失，或纯内存重启后旧状态不存在 | `state_file` 未启用（`--no-state`/`state_file` 为空）或卷不是持久化路径；确认配置中 `state_file` 指向挂载卷内（默认 `data/state.json` → 宿主 `deploy/data/data/state.json`）且容器用户可写。注意 `init` 不写状态文件，需至少一次状态变更（如创建网络/首次启动后）才生成；纯内存模式重启会丢全部网络/成员/邀请/封禁（被拉黑指纹可重新加入），生产必须启用持久化 |
-| 启动失败，日志提示 `unsupported state version` / `parse state file` / `invalid character` / `version` 相关错误 | v0.2.5 明确拒绝 v1 或损坏的状态/配置且不覆盖旧文件。先备份并保留现场：若卷里是旧版升上来的 v1 数据，按第 10.4 节把旧配置/证书/v1 状态移出后全新 `init` 与空状态启动；若本应是 v2 备份却损坏，从可信的同版本 v2 备份恢复 `data/state.json`（并核对 `server.json` 为 `version: 2`）；确认要丢弃全部状态时才可移走该文件后重启（重建全新空状态，旧网络/成员/邀请/封禁全部失效） |
+| 启动失败，日志提示 `unsupported state version` / `parse state file` / `invalid character` / `version` 相关错误 | v0.2.6 明确拒绝 v1 或损坏的状态/配置且不覆盖旧文件。先备份并保留现场：若卷里是旧版升上来的 v1 数据，按第 10.4 节把旧配置/证书/v1 状态移出后全新 `init` 与空状态启动；若本应是 v2 备份却损坏，从可信的同版本 v2 备份恢复 `data/state.json`（并核对 `server.json` 为 `version: 2`）；确认要丢弃全部状态时才可移走该文件后重启（重建全新空状态，旧网络/成员/邀请/封禁全部失效） |
 | `init --force` / `init --rotate-host-key`（或运行期状态落盘）报错 `cannot preserve owner ... operation not permitted` | 覆盖写无法保留原文件属主/属组（出问题的文件未被替换）：先 `sudo chown -R 65532:65532 deploy/data` 并确认权限，再重试；首次 `init` 请始终用 `--user 65532:65532`（或 compose run），避免产生 root 属主的文件 |
-| 升级后客户端报证书指纹不匹配 / 旧邀请码连不上 | 从 v0.1.x 升级到 v0.2.5 必须全新 `init`，生成的是**新证书/新指纹**，旧 `GLI1` 邀请码与旧固定指纹全部作废：按第 10.4 节让房主客户端重新固定新指纹、创建网络并生成新的 `GLI2` 码，成员清空旧数据后导入新码。若在 v0.2.x 小版本升级中出现指纹变化，通常是证书被误覆盖/丢失（恢复原证书备份）或误用了 `init --force`（按第 10.1 节重新分发新码） |
-| 客户端报 `UNAUTHORIZED` / 房主无法认证 | 建房密钥与控制端 `host_public_key` 不匹配：确认使用 v0.2.5 `init` 输出的新密钥（旧 v0.1.x 密钥派生规则不同，不能用）；轮换后需重启服务端；若在轮换前启动的旧进程仍持旧公钥，重启即可 |
-| 客户端加入报 `INVITE_VERSION_UNSUPPORTED` / `INVITE_INVALID` | 客户端使用的是旧 `GLI1` 码或已被替换/撤销/失效的码；v0.2.5 只接受新 `GLI2` 码。由当前邀请者重新生成并分发。另请确认客户端也是 v0.2.5（CLI 2.0.5） |
+| 升级后客户端报证书指纹不匹配 / 旧邀请码连不上 | 从 v0.1.x 升级到 v0.2.6 必须全新 `init`，生成的是**新证书/新指纹**，旧 `GLI1` 邀请码与旧固定指纹全部作废：按第 10.4 节让房主客户端重新固定新指纹、创建网络并生成新的 `GLI2` 码，成员清空旧数据后导入新码。若在 v0.2.x 小版本升级中出现指纹变化，通常是证书被误覆盖/丢失（恢复原证书备份）或误用了 `init --force`（按第 10.1 节重新分发新码） |
+| 客户端报 `UNAUTHORIZED` / 房主无法认证 | 建房密钥与控制端 `host_public_key` 不匹配：确认使用 v0.2.6 `init` 输出的新密钥（旧 v0.1.x 密钥派生规则不同，不能用）；轮换后需重启服务端；若在轮换前启动的旧进程仍持旧公钥，重启即可 |
+| 客户端加入报 `INVITE_VERSION_UNSUPPORTED` / `INVITE_INVALID` | 客户端使用的是旧 `GLI1` 码或已被替换/撤销/失效的码；v0.2.6 只接受新 `GLI2` 码。由当前邀请者重新生成并分发。另请确认客户端也是 v0.2.6（CLI 2.0.6） |
 | 容器里没有 shell，无法排查 | 预期行为（distroless）；用 `logs`、`inspect`、`exec ... healthcheck`、宿主 `ss`/卷文件排障 |
 
 更多问题见 [faq.md](faq.md)；加固与泄露处置见 [security.md](security.md)。

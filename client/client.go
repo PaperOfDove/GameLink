@@ -1,4 +1,4 @@
-// Package client 是 Game Link（鸽链）v0.2.5（gamelink/2）客户端核心：被 cmd/gamelink-client
+// Package client 是 Game Link（鸽链）v0.2.6（gamelink/2）客户端核心：被 cmd/gamelink-client
 // （无 GUI 的测试/命令行入口）与 Windows 图形客户端共同调用。
 //
 // 职责范围（对应 docs/protocol.md §5.9 与 §9.3）：
@@ -34,8 +34,8 @@ import (
 	"github.com/game-link/game-link/pkg/protocol"
 )
 
-// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.5 发布约定一致：CLI/客户端核心 2.0.5；协议仍为 gamelink/2）。
-const ClientVersion = "2.0.5"
+// ClientVersion 是客户端在 HELLO 中上报的版本号（与 v0.2.6 发布约定一致：CLI/客户端核心 2.0.6；协议仍为 gamelink/2）。
+const ClientVersion = "2.0.6"
 
 // 邀请码有效期预设（秒；与 protocol.InviteTTL*Seconds 相同）。
 // 房主/管理员可选 1 日/3 日/7 日/长期有效（0）；玩家固定 10 分钟（600 秒），不可自选。
@@ -416,6 +416,10 @@ type testHooks struct {
 	// onOwnerDatagramAwaitingSync 在所有者侧 relayConn 收到 DATAGRAM 时网络视图尚未登记、进入短暂等待时调用；
 	// 用于确定性验证该窗口内的数据报被保留而不是丢弃。生产路径恒为 nil。
 	onOwnerDatagramAwaitingSync func(networkID protocol.NetworkID, serviceID protocol.ServiceID)
+	// beforeRelayArm 在 armVLANDataPlane 已计算/发布新活动租约（持有 Manager 状态锁）而尚未调用
+	// relay.setVLANLease 武装数据面时调用；仅用于确定性回归验证“公开 Active/SendVLANPacket 的可见性不早于
+	// relay 收发就绪”（LN-R025-03）。生产路径恒为 nil。
+	beforeRelayArm func(networkID protocol.NetworkID)
 }
 
 func (o Options) withDefaults() Options {

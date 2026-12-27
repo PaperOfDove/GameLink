@@ -292,17 +292,36 @@ func (s *session) afterNetworkOpened(cc *controlConn, nid protocol.NetworkID, sn
 
 // classifyHostAuthError 把 HOST_AUTH 失败分类为终态/可重试错误。
 func classifyHostAuthError(err error, cc *controlConn) *Error {
+	var closedErr error
+	if cc != nil {
+		closedErr = cc.closedError()
+	}
+	return classifyHostAuthFailure(err, closedErr)
+}
+
+// classifyHostAuthFailure 是 classifyHostAuthError 的分类核心（err=请求错误；closedErr=连接关闭原因）。
+//   - 优先使用失败响应帧（*protocol.APIError）：RATE_LIMITED/SERVER_BUSY 非终态（保留 retry_after_ms），
+//     其余（含 UNAUTHORIZED）按 mapAPIError 默认终态；
+//   - LN-R025-02（v0.2.6）：失败帧未送达时从 CONNECTION_CLOSE reason 的 `; code=<API错误码>` 兜底后缀
+//     还原等价 API 错误码，走与收到失败帧完全相同的映射（UNAUTHORIZED 终态、RATE_LIMITED/SERVER_BUSY
+//     非终态等）；有帧时始终以帧为准；
+//   - 无兜底后缀（旧服务端/事件关闭/无失败帧的立即关闭）：沿用既有按 QUIC 关闭码回退，行为不变。
+func classifyHostAuthFailure(err error, closedErr error) *Error {
 	var apiErr *protocol.APIError
-	if errors.As(err, &apiErr) {
+	if !errors.As(err, &apiErr) {
+		apiErr = failCloseAPIErrorFrom(closedErr)
+	}
+	if apiErr != nil {
 		ce := mapAPIError(apiErr)
 		if ce.Code == protocol.CodeRateLimited || ce.Code == protocol.CodeServerBusy {
-			return &Error{Code: ce.Code, Message: ce.Message, RetryAfterMS: ce.RetryAfterMS, Terminal: false, Err: apiErr}
+			ce.Terminal = false
+			ce.RetryAfterMS = apiErr.RetryAfterMS
 		}
 		return ce
 	}
 	ce := asClientError(err, nil)
 	if ce.Code == ErrCodeNetwork || ce.Code == ErrCodeTimeout || ce.Code == ErrCodeCanceled || ce.Code == ErrCodeConnectionLost {
-		if code, _, _, ok := appErrorOf(cc.closedError()); ok {
+		if code, _, _, ok := appErrorOf(closedErr); ok {
 			switch code {
 			case protocol.ConnErrAuthFailed:
 				return newError(ErrCodeUnauthorized, apiErrorText(protocol.CodeUnauthorized)+"（建房密钥与服务端不匹配）", true)

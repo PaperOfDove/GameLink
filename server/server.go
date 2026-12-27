@@ -40,6 +40,11 @@ const (
 	// DefaultFlushDelay 是关闭连接前等待已排队事件（EVENT_KICKED/EVENT_NETWORK_DELETED/
 	// EVENT_GOING_AWAY 等）被写出并送达的默认时间。
 	DefaultFlushDelay = 75 * time.Millisecond
+	// DefaultFailCloseGrace 是权威失败响应帧（如 MEMBER_JOIN 的 INVITE_INVALID/DEVICE_BANNED、
+	// HOST_AUTH/MEMBER_RESUME 的认证失败）写出后等待对端确认的默认宽限上限。
+	// 等待期间连接保持存活，QUIC 会重传未被确认的失败帧；对端读取失败响应后主动关闭连接
+	// （或服务端停机）会提前结束等待。到期后仍以携带 `; code=<API错误码>` 的 reason 关闭。
+	DefaultFailCloseGrace = 1 * time.Second
 	// controlQueueSize 是每连接控制流出站队列容量；队列满视为慢客户端并断开。
 	controlQueueSize = 256
 	// controlWriteTimeout 是控制流单帧写入期限。
@@ -70,9 +75,14 @@ type Options struct {
 	Now func() time.Time
 	// AuthTimeout 是连接建立后必须完成认证的时限；<=0 时使用 transport.AuthTimeout（15s）。
 	AuthTimeout time.Duration
-	// FlushDelay 是关闭连接前冲刷已排队事件的等待时间；0 使用 DefaultFlushDelay；
-	// 负值表示不等待（立即关闭）。
+	// FlushDelay 是“写出事件后关闭连接”（EVENT_KICKED/EVENT_NETWORK_DELETED/EVENT_GOING_AWAY
+	// 等，权威信号为关闭码）前冲刷事件的等待时间；0 使用 DefaultFlushDelay；负值表示不等待。
+	// 权威失败响应帧的交付不依赖该值（不再固定 sleep 后立即关闭），见 FailCloseGrace。
 	FlushDelay time.Duration
+	// FailCloseGrace 是权威失败响应帧写出后等待对端确认的宽限上限；0 使用
+	// DefaultFailCloseGrace（1s）；负值表示不等待确认、写出后立即关闭。
+	// 无论是否在宽限内获得确认，关闭 reason 都携带 `; code=<API错误码>` 兜底。
+	FailCloseGrace time.Duration
 	// VLANCapability 可选地覆盖服务端通告并执行的 VLAN 能力/限额（v0.2.5）。
 	// nil 时使用 protocol.DefaultVLANCapability()，并把 max_datagram_size 收缩为
 	// min(1200, limits.max_datagram_size)；非 nil 时必须通过 Validate 且
@@ -96,6 +106,7 @@ type Server struct {
 	now             func() time.Time
 	authTimeout     time.Duration
 	flushDelay      time.Duration
+	failCloseGrace  time.Duration
 	statePath       string
 	goingAwayReconn int
 	maxFragments    int
@@ -204,6 +215,14 @@ func New(cfg *config.ServerConfig, opts Options) (*Server, error) {
 		s.flushDelay = 0
 	default:
 		s.flushDelay = DefaultFlushDelay
+	}
+	switch {
+	case opts.FailCloseGrace > 0:
+		s.failCloseGrace = opts.FailCloseGrace
+	case opts.FailCloseGrace < 0:
+		s.failCloseGrace = 0
+	default:
+		s.failCloseGrace = DefaultFailCloseGrace
 	}
 
 	s.quicConf = transport.ServerQUICConfig(c.Limits)

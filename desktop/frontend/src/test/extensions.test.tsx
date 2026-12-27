@@ -72,7 +72,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('v0.2.5 扩展页：官方扩展管理与虚拟局域网', () => {
+describe('v0.2.6 扩展页（v0.2.5 引入）：官方扩展管理与虚拟局域网', () => {
   it('扩展安装/启用/运行中/停用/卸载确认与扩展日志（含确认弹窗不可撤销说明）', async () => {
     const user = await renderExtensions();
     // 打开扩展页自动在线刷新官方清单（Mock）；清单合法后展示可安装卡片
@@ -83,6 +83,9 @@ describe('v0.2.5 扩展页：官方扩展管理与虚拟局域网', () => {
     expect(within(card).getByTestId('extension-status')).toHaveTextContent('未安装');
     expect(within(card).getByText('可安装')).toBeInTheDocument();
     expect(within(card).getByText('1.91 MB')).toBeInTheDocument();
+    // Mock 扩展中心上报当前客户端版本 0.2.6；官方清单最低兼容版本仍为 0.2.5。
+    expect(within(card).getByText('v0.2.6')).toBeInTheDocument();
+    expect(within(card).getAllByText('v0.2.5')).toHaveLength(2);
     expect(screen.queryByTestId('helper-status')).toBeNull();
     expect(screen.getByTestId('extension-logs').textContent).toContain('已获取并验证官方扩展清单：虚拟局域网 1.0.0（演示）');
 
