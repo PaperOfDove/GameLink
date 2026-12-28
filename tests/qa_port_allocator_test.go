@@ -13,7 +13,7 @@ package tests
 // UDP socket 以 wildcard（0.0.0.0）自动绑定临时端口时可能选中这个刚释放的端口；随后请求者重新
 // 绑定 127.77.x.y:<external_port> 会持续 address already in use（Linux 上 wildcard 与特定地址冲突），
 // 直到占用它的 QUIC socket 关闭。真实用户把 external_port 选在临时端口范围内也可能遇到同类低概率
-// 问题（见 QA-REPORT v0.2.4 LN-R023-02）。测试夹具因此不再从 127.0.0.1:0 取候选，而是在固定的
+// 问题（见本地技术归档 docs-internal/tests/QA-REPORT-v0.2.4.md 的 LN-R023-02）。测试夹具因此不再从 127.0.0.1:0 取候选，而是在固定的
 // 非临时端口范围 [qaPortRangeStart, qaPortRangeEnd] = [20000, 29999]（低于 Linux 默认临时范围
 // 32768–60999、Windows/macOS 默认 49152–65535，且避开 443/8443 等常见服务端口）内，以随机起点
 // 顺序探测；每个候选都真实 bind 127.0.0.1:<port> 验证当前空闲（因此已被 wildcard/本地 socket

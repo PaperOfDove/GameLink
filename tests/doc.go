@@ -4,11 +4,9 @@
 // client.NewManager（公开 API 的客户端核心）、pkg/protocol / pkg/invite / pkg/config /
 // pkg/transport。测试不引用任何实现内部符号，也不修改实现代码；发现缺陷报告给实现负责人。
 //
-// 测试与验收项的对应关系（详见 tests/QA-REPORT.md v0.2.6；v0.2.5 全文归档于 tests/QA-REPORT-v0.2.5.md，
-// v0.2.4 全文归档于 tests/QA-REPORT-v0.2.4.md，
-// v0.2.3 全文归档于 tests/QA-REPORT-v0.2.3.md，
-// v0.2.2 全文归档于 tests/QA-REPORT-v0.2.2.md，
-// v0.2.1 全文归档于 tests/QA-REPORT-v0.2.1.md，v0.2.0 基线原文归档于 tests/QA-REPORT-v0.2.0.md）：
+// 测试与验收项的对应关系：各版本 QA 报告与技术验收/复测文档现只保存在本地被忽略的技术文档归档
+// （docs-internal/tests/QA-REPORT*.md 等，不提交到公开仓库，也不随公开源码归档分发）。公开测试代码
+// 仅保留必要的测试用例与回归，不依赖本地归档文件存在：
 //
 //	qa_harness_test.go            公共夹具：真实服务端环境/假时钟/日志缓冲、原始协议控制客户端（独立于 client 包）、
 //	                              公开 API 客户端驱动、TCP/UDP 回显后端、等待辅助；v0.2.1 起含真实 Manager

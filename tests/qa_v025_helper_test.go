@@ -5,8 +5,9 @@ package tests
 //   - helper.ManagedFirewallRules 规则集合（仅 Private+本适配器+房间子网由实现生成，本文件核对规则清单/协议/端口）；
 //   - helper.IPv4ConfigureCommands / IPv4ClearCommands / PrefixMask 的无网关/无 DHCP/无 DNS 策略与静态 IPv4/MTU/metric；
 //   - helper.ValidateSIDSyntax 的个人 SID 接受与宽泛内置主体拒绝。
-// 真实 Wintun 驱动/命名管道服务/SCM/防火墙生效/UAC/休眠恢复为 NOT RUN（由现有 helper 测试的 fake 执行器与
-// docs/MANUAL_VERIFICATION.md/scripts/manual-verify.ps1 人工清单补充，不把本文件当作真实系统集成已通过）。
+// 真实 Wintun 驱动/命名管道服务/SCM/防火墙生效/UAC/休眠恢复仍需真实 Windows 环境人工验证（本地技术归档
+// docs-internal/extensions/virtual-lan/docs/MANUAL_VERIFICATION.md 与 scripts/manual-verify.ps1 提供清单/诊断），
+// 不把本文件当作真实系统集成已通过。
 
 import (
 	"bytes"

@@ -5,7 +5,7 @@ name: Extension Release
 # GitHub Actions Secret EXT_VLAN_SIGNING_KEY 签名清单（私钥从不打印/入库）→ 用内嵌生产公钥验签
 # 清单与 zip（大小/SHA-256/结构/extension.json）→ 创建/更新独立 Release（ext-vlan-v<version>）并上传
 # zip 与签名清单副本 → 最后把已签名 extensions/manifest.json 提交到 main。
-# 契约见 docs/extensions.md、extensions/README.md、extensions/schema/*.json。
+# 机器契约见 extensions/schema/*.json；完整技术说明归档在本地 docs-internal/docs/extensions.md 与 extensions/README.md（不随公开仓库分发）。
 
 "on":
   workflow_dispatch:

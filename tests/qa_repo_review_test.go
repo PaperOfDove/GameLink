@@ -27,24 +27,18 @@ import (
 
 // QA09 敏感信息扫描使用的精确合成向量（非真实凭据）：
 //   - syntheticGLI1Vector：v0.1.x 旧合成向量，仅出现在本包 qa_general_test.go 的“旧码被拒绝”断言中；
-//   - syntheticGLI2Vector：pkg/invite/invite_test.go 与 docs/protocol.md 的 v0.2 已知答案向量（合成字段）；
-//   - syntheticHostKeyVector：docs/protocol.md / docs/protocol-v2-notes.md 的合成 host key（raw 01..20 派生）。
+//   - syntheticGLI2Vector：pkg/invite/invite_test.go 的 v0.2 已知答案向量（合成字段）；
+//   - syntheticHostKeyVector：历史协议文档中的合成 host key（raw 01..20 派生）；技术文档已移到本地
+//     忽略归档 docs-internal/（不进入公开仓库/CI 扫描集合），因此当前公开仓库期望 0 次命中。
 //
 // 扫描器只放行这些精确字面量前缀/值，其它任何真实格式的密钥/邀请码均视为疑似真实凭据。
 const syntheticGLI2Vector = "GLI2-yekzr-3mccf-h1h3m-acfsz-y5dff-3ts65-j4go4-dgyen-ycnyk-bo8by-rowna-cbw8y-6rytn-ejtef-esnhc-b1go5-doqth-83ywn-o4fe7-rwsuk-xkfji-ki43m-pqi7y-rno1d-etnwc-t4ejf-frsun-pj38i-ywk1k-pkfki-1zmbc-iws4h-mixf6-yyyyy-ygs1q-1yd54-f9c13-y"
 const syntheticHostKeyVector = "glhost_yrbygbyfyadoonekbcgy4doxnyetrrawnwmbqgy3depta8e6dhoy"
 
-// qaScannerSelfFiles 是扫描器自身与历史 QA 报告（必然含检测模式字面量或脱敏摘录，不参与文本扫描）。
+// qaScannerSelfFiles 是扫描器自身（含检测模式字面量，不参与文本扫描）。
+// 历史 QA 报告与验收/复测文档不在公开仓库；原文归档在本地被忽略的 docs-internal/，不参与候选集扫描。
 var qaScannerSelfFiles = map[string]bool{
 	"tests/qa_repo_review_test.go": true,
-	"tests/QA-REPORT.md":           true,
-	"tests/QA-REPORT-v0.2.5.md":    true,
-	"tests/QA-REPORT-v0.2.4.md":    true,
-	"tests/QA-REPORT-v0.2.3.md":    true,
-	"tests/QA-REPORT-v0.2.2.md":    true,
-	"tests/QA-REPORT-v0.2.0.md":    true,
-	"tests/QA-REPORT-v0.2.1.md":    true,
-	"tests/QA-REPORT-v0.1.1.md":    true,
 }
 
 // qaSecretStoreMagic 是 LN-001 的单一事实来源：当前非 Windows 测试专用文件回退容器（client/secret_other.go）
@@ -102,7 +96,7 @@ func qaCandidateFiles(t *testing.T, root string) []string {
 			return files
 		}
 	}
-	skipDirs := map[string]bool{".git": true, ".tools": true, ".agent-teams": true, "node_modules": true, "dist": true, "bin": true, ".gocache": true, ".gopath": true, "wailsjs": true}
+	skipDirs := map[string]bool{".git": true, ".tools": true, ".agent-teams": true, "docs-internal": true, "node_modules": true, "dist": true, "bin": true, ".gocache": true, ".gopath": true, "wailsjs": true}
 	var files []string
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -253,16 +247,15 @@ func TestQA09_RepositoryHygieneAndSecretScan(t *testing.T) {
 	// v0.2.5 VLAN：以下公网单播字面量只作为 RFC1918 边界/公网拒绝的测试向量或人工验证命令示例出现在指定文件。
 	// 采用“文件 + 精确字面量”白名单，不加入全局 allowedSpecialIPs，不放宽其它文件的真实公网单播检查。
 	allowedPublicTestVectors := map[string]map[string]bool{
-		"client/vlan_data_integration_test.go":               {"8.8.8.8": true},
-		"client/vlan_integration_test.go":                    {"8.8.8.0": true, "8.8.8.10": true, "8.8.8.20": true},
-		"client/vlan_unit_test.go":                           {"8.8.8.8": true, "192.169.0.0": true, "192.169.0.10": true, "192.169.0.20": true},
-		"cmd/gamelink-client/main_test.go":                   {"8.8.8.0": true, "8.8.8.10": true, "8.8.8.20": true},
-		"extensions/virtual-lan/docs/MANUAL_VERIFICATION.md": {"8.8.8.8": true},
-		"extensions/virtual-lan/helper/dataplane_test.go":    {"8.8.8.8": true},
-		"extensions/virtual-lan/helper/netconfig_test.go":    {"8.8.8.0": true},
-		"pkg/protocol/vlan_test.go":                          {"11.0.0.0": true, "172.15.0.0": true, "172.32.0.0": true, "192.169.0.0": true},
-		"server/vlan_datapath_test.go":                       {"8.8.8.8": true},
-		"server/vlan_test.go":                                {"8.8.8.0": true, "172.32.0.0": true, "192.169.0.0": true},
+		"client/vlan_data_integration_test.go":            {"8.8.8.8": true},
+		"client/vlan_integration_test.go":                 {"8.8.8.0": true, "8.8.8.10": true, "8.8.8.20": true},
+		"client/vlan_unit_test.go":                        {"8.8.8.8": true, "192.169.0.0": true, "192.169.0.10": true, "192.169.0.20": true},
+		"cmd/gamelink-client/main_test.go":                {"8.8.8.0": true, "8.8.8.10": true, "8.8.8.20": true},
+		"extensions/virtual-lan/helper/dataplane_test.go": {"8.8.8.8": true},
+		"extensions/virtual-lan/helper/netconfig_test.go": {"8.8.8.0": true},
+		"pkg/protocol/vlan_test.go":                       {"11.0.0.0": true, "172.15.0.0": true, "172.32.0.0": true, "192.169.0.0": true},
+		"server/vlan_datapath_test.go":                    {"8.8.8.8": true},
+		"server/vlan_test.go":                             {"8.8.8.0": true, "172.32.0.0": true, "192.169.0.0": true},
 	}
 	allowedInvitePrefixes := []string{syntheticGLI1Vector, syntheticGLI2Vector}
 	allowedTestVectorHits := 0
@@ -351,11 +344,14 @@ func TestQA09_RepositoryHygieneAndSecretScan(t *testing.T) {
 			textFindings = append(textFindings, rel+":"+itoaInt(line)+": non-example public IPv4 "+ipStr)
 		}
 	}
-	if allowedHostKeyHits != 2 {
-		textFindings = append(textFindings, "expected exactly 2 occurrences of the documented synthetic host key vector (docs/protocol.md, docs/protocol-v2-notes.md); got "+itoaInt(allowedHostKeyHits))
+	// 技术文档（protocol.md / protocol-v2-notes.md 等）现只保存在本地忽略归档 docs-internal/，
+	// 公开仓库/CI 候选集不应再出现协议文档里的合成 host key 向量；测试夹具的已知答案向量仍保留在
+	// pkg/invite/invite_test.go（只放行该精确前缀）。
+	if allowedHostKeyHits != 0 {
+		textFindings = append(textFindings, "unexpected occurrence of the historical documented synthetic host key vector outside docs-internal (got "+itoaInt(allowedHostKeyHits)+")")
 	}
-	if allowedHostKeyHits+allowedInviteHits < 3 {
-		textFindings = append(textFindings, "expected at least 3 documented synthetic invite vector occurrences; got "+itoaInt(allowedHostKeyHits+allowedInviteHits))
+	if allowedInviteHits < 1 {
+		textFindings = append(textFindings, "expected at least 1 documented synthetic invite vector occurrence (pkg/invite/invite_test.go known answer); got "+itoaInt(allowedInviteHits+allowedHostKeyHits))
 	}
 	if len(textFindings) > 0 {
 		t.Fatalf("repository secret/privacy scan findings (%d):\n  %s", len(textFindings), strings.Join(textFindings, "\n  "))
@@ -367,7 +363,7 @@ func TestQA09_RepositoryHygieneAndSecretScan(t *testing.T) {
 		t.Fatalf("read .gitignore: %v", err)
 	}
 	giText := string(gi)
-	for _, want := range []string{".tools/", ".agent-teams/", "/dist/", "*.exe", "node_modules/", "*.log", "*.pem", "*.key", "*.local.json", "desktop/frontend/dist/", "secrets.dat", "state.json"} {
+	for _, want := range []string{".tools/", ".agent-teams/", "docs-internal/", "/dist/", "*.exe", "node_modules/", "*.log", "*.pem", "*.key", "*.local.json", "desktop/frontend/dist/", "secrets.dat", "state.json"} {
 		if !strings.Contains(giText, want) {
 			t.Fatalf(".gitignore missing protection rule %q", want)
 		}

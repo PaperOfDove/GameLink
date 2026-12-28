@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   本脚本不安装/启动/停止服务，不修改适配器、注册表、防火墙或任何策略；只读取系统状态并
-  可选写出报告文件。真实 Wintun/UAC/防火墙/休眠/双机发现按 docs/MANUAL_VERIFICATION.md
+  可选写出报告文件。真实 Wintun/UAC/防火墙/休眠/双机发现按本地技术归档 docs-internal/extensions/virtual-lan/docs/MANUAL_VERIFICATION.md
   由测试人员手动操作并填写 NOT RUN/PASS/FAIL 记录。重复运行无副作用（仅覆盖 -OutFile）。
 
 .PARAMETER OutFile

@@ -6,7 +6,7 @@
 .DESCRIPTION
   版本与官方 SHA-256 来自 https://go.dev/dl/?mode=json。
   工具链、模块缓存与构建缓存都留在工作区内，不写入用户目录。
-  升级工具链时同时修改本脚本、go.mod 的 go 指令与 docs/development.md。
+ 升级工具链时同时修改本脚本、go.mod 的 go 指令与本地技术归档 docs-internal/docs/development.md。
 
 .EXAMPLE
   pwsh -NoProfile -File scripts/bootstrap-go.ps1

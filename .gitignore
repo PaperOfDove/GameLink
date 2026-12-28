@@ -76,6 +76,9 @@ config.local.*
 # --- Agent 协作状态（仅本地）---
 .agent-teams/
 
+# --- 本地技术文档归档（不公开到 GitHub）---
+docs-internal/
+
 # --- 编辑器与操作系统 ---
 .idea/
 .vscode/
