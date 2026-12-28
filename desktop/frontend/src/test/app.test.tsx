@@ -104,14 +104,14 @@ describe('Game Link v0.2 桌面界面：概览与昵称/设备名展示', () => 
     expect(within(card(ADMIN_NET)).queryByRole('button', { name: /删除网络/ })).toBeNull();
   });
 
-  it('关于页与侧边栏展示当前版本 v0.2.6', async () => {
+  it('关于页与侧边栏展示当前版本 v0.2.7', async () => {
     const user = await renderApp();
-    expect(document.querySelector('.mode-card__version')?.textContent).toBe('v0.2.6');
+    expect(document.querySelector('.mode-card__version')?.textContent).toBe('v0.2.7');
     const nav = screen.getByRole('navigation', { name: '主导航' });
     await user.click(within(nav).getByRole('button', { name: '关于' }));
     await screen.findByRole('heading', { name: '关于', level: 1 });
-    expect(document.querySelector('.about-hero .version-badge')?.textContent).toBe('v0.2.6');
-    expect(screen.getAllByText('v0.2.6').length).toBeGreaterThanOrEqual(2);
+    expect(document.querySelector('.about-hero .version-badge')?.textContent).toBe('v0.2.7');
+    expect(screen.getAllByText('v0.2.7').length).toBeGreaterThanOrEqual(2);
   });
 
   it('成员列表 / 隧道所有者 / 邀请创建者：有昵称主显示昵称并下方小字显示只读设备名；无昵称主显示设备名', async () => {
@@ -987,11 +987,11 @@ describe('创建网络与导入邀请码（GLI2 / 旧版拒绝 / 加入为访客
     const user = await renderApp();
     await user.click(screen.getByRole('button', { name: '导入邀请码' }));
     let dlg = screen.getByRole('dialog');
-    expect(within(dlg).getByText(/旧版 GLI1 邀请码不兼容 v0\.2\.6/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/旧版 GLI1 邀请码不兼容 v0\.2\.7/)).toBeInTheDocument();
     const box = within(dlg).getByLabelText(/邀请码（GLI2/);
     await user.type(box, 'GLI1-abcdefghijk');
     await user.click(within(dlg).getByRole('button', { name: '加入网络' }));
-    expect(await within(dlg).findByText(/旧版邀请码（GLI1）不兼容 v0\.2\.6/)).toBeInTheDocument();
+    expect(await within(dlg).findByText(/旧版邀请码（GLI1）不兼容 v0\.2\.7/)).toBeInTheDocument();
     expect(dlg.textContent).toContain('加入一律为访客');
 
     await user.clear(box);

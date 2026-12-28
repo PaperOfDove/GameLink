@@ -1,4 +1,4 @@
-// Package tests 是 Game Link（鸽链）v0.2.6（gamelink/2）的独立 QA 验证与安全审查测试包。
+// Package tests 是 Game Link（鸽链）v0.2.7（gamelink/2）的独立 QA 验证与安全审查测试包。
 //
 // 本包只通过各模块的公开 API 验证实现：server.New / server.Server（进程内真实 QUIC 服务端）、
 // client.NewManager（公开 API 的客户端核心）、pkg/protocol / pkg/invite / pkg/config /
@@ -35,8 +35,9 @@
 //	qa_general_test.go            (9) 旧版（GLI1/v1 配置/状态/ALPN/HELLO 版本）不兼容明确拒绝、畸形/未知请求、无 .git 源码副本测试。
 //	qa_repo_review_test.go        (9)(10) QA09 仓库卫生/敏感扫描（更新到 v0.2 新文档/新向量，未放宽真实密钥检查）、
 //	                              v0.2.5 放行 5 个只读官方扩展 JSON；组播/保留特殊范围与按文件精确测试向量白名单；
-//	                              QA10 部署清单静态审查（Dockerfile/compose/systemd/示例配置 v2、0.2.6 版本元数据：
-//	                              server 0.2.6 / client·CLI 2.0.6 / desktop 0.2.6（固定 0.2.6.0）/ Dockerfile·CI ARG 0.2.6）；
+//	                              QA10 部署清单静态审查（Dockerfile/compose/systemd/示例配置 v2、v0.2.7 混合版本元数据：
+//	                              desktop 0.2.7（固定 0.2.7.0，扩展中心上报桌面 appVersion 0.2.7）/ server 0.2.6 /
+//	                              client·CLI 2.0.6 / Dockerfile·CI ARG 0.2.6 / 官方扩展 virtual-lan 1.0.0 不变）；
 //	                              v0.2.1 LN-001：非 Windows 测试回退容器断言/扫描正则/日志同步为 GLFILE2，
 //	                              并以 TestQA09_SecretStoreMagicSync 静态核对实现魔数防止再次漂移。
 //	qa_v025_extension_test.go     v0.2.5 QA11：生产公钥验签官方清单、篡改 payload/signature/额外字段/错误公钥拒绝、

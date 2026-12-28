@@ -1,4 +1,4 @@
-import { Info, Puzzle, ScrollText, Settings2, Waypoints } from 'lucide-react';
+import { Info, Network, Puzzle, ScrollText, Settings2, Waypoints } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { PageKey } from '../api/types';
 import { useApp } from '../app/context';
@@ -28,14 +28,31 @@ const GROUPS: Array<{ caption: string; items: NavItem[] }> = [
   },
 ];
 
+const VLAN_NAV_ITEM: NavItem = { key: 'virtual-lan', label: '虚拟局域网', icon: Network };
+
+/** 虚拟局域网入口仅在扩展已安装时插入到「网络 / 隧道」与「扩展」之间；停用/更新中仍保留。 */
+function navGroups(extensionInstalled: boolean): Array<{ caption: string; items: NavItem[] }> {
+  if (!extensionInstalled) return GROUPS;
+  return GROUPS.map((group) => {
+    if (!group.items.some((item) => item.key === 'extensions')) return group;
+    const items: NavItem[] = [];
+    for (const item of group.items) {
+      if (item.key === 'extensions') items.push(VLAN_NAV_ITEM);
+      items.push(item);
+    }
+    return { ...group, items };
+  });
+}
+
 export interface SidebarProps {
   page: PageKey;
   onNavigate: (page: PageKey) => void;
 }
 
-/** 左侧固定侧边栏：品牌、导航（网络/隧道、日志、设置、关于）与底部运行状态。 */
+/** 左侧固定侧边栏：品牌、导航（网络/隧道、虚拟局域网（已安装扩展时）、扩展、日志、设置、关于）与底部运行状态。 */
 export function Sidebar({ page, onNavigate }: SidebarProps) {
   const { boot } = useApp();
+  const groups = navGroups(Boolean(boot.extensions?.installedVersion));
   const running = boot.networks.filter((n) => n.status === 'online').length;
   const activeIssues = boot.logs.filter((l) => l.level === 'error' || l.level === 'warn').length;
 
@@ -69,7 +86,7 @@ export function Sidebar({ page, onNavigate }: SidebarProps) {
       </button>
 
       <nav className="nav" aria-label="主导航">
-        {GROUPS.map((group) => (
+        {groups.map((group) => (
           <div className="nav__group" key={group.caption}>
             <div className="nav__caption">{group.caption}</div>
             <ul className="nav__list">

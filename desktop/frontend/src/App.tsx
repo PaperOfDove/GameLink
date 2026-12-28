@@ -14,6 +14,7 @@ import { ExtensionsPage } from './pages/ExtensionsPage';
 import { LogsPage } from './pages/LogsPage';
 import { NetworksPage } from './pages/NetworksPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { VirtualLanPage } from './pages/VirtualLanPage';
 
 const TOAST_DURATION: Record<ToastKind, number> = {
   success: 3800,
@@ -44,6 +45,13 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
   const closeSeq = useRef(0);
   const clientRef = useRef(client);
   clientRef.current = client;
+  // 虚拟局域网入口/页面仅在扩展已安装时有效；卸载或状态快照不再含 installedVersion 时立即回退扩展页。
+  const extensionInstalled = Boolean(boot?.extensions?.installedVersion);
+  const effectivePage: PageKey = page === 'virtual-lan' && !extensionInstalled ? 'extensions' : page;
+
+  useEffect(() => {
+    if (page === 'virtual-lan' && boot && !extensionInstalled) setPage('extensions');
+  }, [page, boot, extensionInstalled]);
 
   const dismissToast = useCallback((id: number) => {
     const timer = toastTimers.current.get(id);
@@ -180,7 +188,7 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
       boot,
       logs: boot.logs,
       mode: boot.mode,
-      page,
+      page: effectivePage,
       nowMs,
       refresh,
       replaceBoot,
@@ -191,7 +199,7 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
       pendingNetworkId,
       setPendingNetworkId,
     };
-  }, [client, boot, page, nowMs, refresh, replaceBoot, navigate, toast, dismissToast, toasts, pendingNetworkId]);
+  }, [client, boot, effectivePage, nowMs, refresh, replaceBoot, navigate, toast, dismissToast, toasts, pendingNetworkId]);
 
   if (!value) {
     return (
@@ -233,15 +241,16 @@ export default function App({ bridge: bridgeOverride }: AppProps = {}) {
           <span className="app__orb app__orb--violet" />
           <span className="app__orb app__orb--blue" />
         </div>
-        <Sidebar page={page} onNavigate={navigate} />
+        <Sidebar page={effectivePage} onNavigate={navigate} />
         <main className="main" aria-label="主内容">
           <div className="main__scroll" ref={scrollRef}>
             <div className="main__inner">
-              {page === 'networks' ? <NetworksPage /> : null}
-              {page === 'extensions' ? <ExtensionsPage /> : null}
-              {page === 'logs' ? <LogsPage /> : null}
-              {page === 'settings' ? <SettingsPage /> : null}
-              {page === 'about' ? <AboutPage /> : null}
+              {effectivePage === 'networks' ? <NetworksPage /> : null}
+              {effectivePage === 'virtual-lan' ? <VirtualLanPage /> : null}
+              {effectivePage === 'extensions' ? <ExtensionsPage /> : null}
+              {effectivePage === 'logs' ? <LogsPage /> : null}
+              {effectivePage === 'settings' ? <SettingsPage /> : null}
+              {effectivePage === 'about' ? <AboutPage /> : null}
             </div>
           </div>
         </main>

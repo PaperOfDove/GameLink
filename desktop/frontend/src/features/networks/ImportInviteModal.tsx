@@ -69,7 +69,7 @@ export function ImportInviteModal({ onClose, onImported }: ImportInviteModalProp
           label="邀请码（GLI2-…）"
           htmlFor="import-invite-code"
           error={error}
-          hint="邀请码包含服务器地址、证书指纹与一次性邀请密钥；本机核对指纹后才会连接。旧版 GLI1 邀请码不兼容 v0.2.6，请向房主索取新的邀请码。"
+          hint="邀请码包含服务器地址、证书指纹与一次性邀请密钥；本机核对指纹后才会连接。旧版 GLI1 邀请码不兼容 v0.2.7，请向房主索取新的邀请码。"
         >
           <textarea
             id="import-invite-code"

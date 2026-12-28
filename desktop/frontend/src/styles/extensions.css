@@ -1,14 +1,17 @@
 /* ============================================================
-   v0.2.5 引入、v0.2.6 沿用的扩展页（官方扩展 + 虚拟局域网房间/租约）
+   v0.2.5 引入；v0.2.7 拆分：扩展页（官方扩展管理）与独立虚拟局域网页
+   共用的卡片头部/错误条/代码样式保留在这里，虚拟局域网专属样式见 vlan.css
    ============================================================ */
 
-.page--extensions .ext-card .settings-card__head {
+.page--extensions .ext-card .settings-card__head,
+.page--virtual-lan .ext-card .settings-card__head {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 10px 16px;
 }
 
-.page--extensions .form-alert {
+.page--extensions .form-alert,
+.page--virtual-lan .form-alert {
   margin-bottom: 12px;
   word-break: break-word;
 }
@@ -35,10 +38,7 @@
   gap: 5px;
 }
 
-.ext-meta code,
-.ext-room__facts code,
-.ext-lease-table code,
-.ext-my-lease__ip {
+.ext-meta code {
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-1);
@@ -247,240 +247,4 @@
 
 .ext-log--error .ext-log__msg {
   color: #fecdd3;
-}
-
-/* ------------------------------ 虚拟局域网 ------------------------------ */
-
-.ext-vlan-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px 14px;
-  margin-bottom: 12px;
-}
-
-.ext-inline-field {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.ext-network-select {
-  min-width: 240px;
-  width: auto;
-}
-
-.ext-select-sm {
-  width: auto;
-  min-width: 116px;
-  padding-top: 5px;
-  padding-bottom: 5px;
-  font-size: 12.5px;
-}
-
-.ext-input-sm {
-  width: 170px;
-  padding-top: 5px;
-  padding-bottom: 5px;
-  font-size: 12.5px;
-}
-
-.ext-inline-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.ext-my-lease {
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  background: linear-gradient(135deg, rgba(240, 80, 155, 0.1), rgba(139, 92, 246, 0.08));
-  border: 1px solid rgba(255, 127, 176, 0.22);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ext-my-lease__main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-
-.ext-my-lease__label {
-  font-size: 11.5px;
-  font-weight: 650;
-  color: var(--pink-200);
-  letter-spacing: 0.02em;
-}
-
-.ext-my-lease__ip {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--pink-100);
-  background: rgba(240, 80, 155, 0.18);
-  padding: 2px 8px;
-}
-
-.ext-my-lease__room {
-  color: var(--text-2);
-}
-
-.ext-my-lease__hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-3);
-  word-break: break-word;
-}
-
-.ext-my-lease-none {
-  margin-bottom: 14px;
-}
-
-.ext-raw-reason {
-  display: block;
-  margin-top: 6px;
-  color: var(--text-3);
-  font-size: 12px;
-  word-break: break-word;
-}
-
-.ext-rooms-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 4px 0 10px;
-}
-
-.ext-rooms-head__title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ext-rooms-head__title h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-1);
-}
-
-.ext-rooms {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.ext-room {
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--line-1);
-}
-
-.ext-room.is-current {
-  border-color: rgba(255, 127, 176, 0.32);
-  background: linear-gradient(135deg, rgba(240, 80, 155, 0.06), rgba(255, 255, 255, 0.025) 55%);
-}
-
-.ext-room__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-}
-
-.ext-room__title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-.ext-room__title h4 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-1);
-}
-
-.ext-room__tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.ext-room__facts {
-  margin: 10px 0 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 8px 16px;
-}
-
-.ext-room__facts dt {
-  margin: 0 0 2px;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.ext-room__facts dd {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text-2);
-  word-break: break-word;
-}
-
-.ext-room__leases {
-  margin-top: 12px;
-}
-
-.ext-room__leases-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--text-2);
-}
-
-.ext-lease-table {
-  font-size: 12px;
-}
-
-.ext-lease-table code {
-  margin-right: 6px;
-}
-
-.ext-room__join {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line-2);
-}
-
-.ext-room__hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--amber-300);
-}
-
-.ext-room__leases .v2-table-wrap {
-  max-width: 100%;
-  overflow-x: auto;
 }

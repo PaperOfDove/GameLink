@@ -78,6 +78,7 @@ func TestQA09_OldVersionIncompatible(t *testing.T) {
 	if config.ConfigVersion != 2 || config.StateVersion != 2 {
 		t.Fatalf("config/state version constants = %d/%d, want 2/2", config.ConfigVersion, config.StateVersion)
 	}
+	// v0.2.7 仅桌面客户端 UI 更新：client 核心/CLI 版本期望保持 2.0.6。
 	if client.ClientVersion != "2.0.6" {
 		t.Fatalf("client.ClientVersion = %q, want 2.0.6", client.ClientVersion)
 	}

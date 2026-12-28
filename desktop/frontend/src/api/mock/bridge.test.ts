@@ -32,10 +32,10 @@ describe('TS Mock 适配器：v0.2 角色 / 邀请 / 隧道 / 托盘语义', () 
     const { bridge } = setup();
     const boot = await bridge.getBootstrap();
     expect(boot.mode).toBe('mock');
-    expect(boot.about.version).toBe('0.2.6');
-    expect(boot.logs.some((entry) => entry.message === 'Game Link v0.2.6 已启动（演示模式，不发起真实连接）')).toBe(true);
+    expect(boot.about.version).toBe('0.2.7');
+    expect(boot.logs.some((entry) => entry.message === 'Game Link v0.2.7 已启动（演示模式，不发起真实连接）')).toBe(true);
     // 当前桌面版本（Mock 与真实后端 appVersion 对齐）满足官方清单最低版本；清单最低兼容版本仍为 0.2.5。
-    expect(boot.extensions.clientVersion).toBe('0.2.6');
+    expect(boot.extensions.clientVersion).toBe('0.2.7');
     const center = await bridge.refreshExtensions();
     expect(center.extension?.minClientVersion).toBe('0.2.5');
     expect(center.extension?.minServerVersion).toBe('0.2.5');

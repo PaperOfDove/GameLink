@@ -1,5 +1,5 @@
 /**
- * Game Link（鸽链）v0.2.6（gamelink/2）桌面前端与桥接层之间的数据契约（v0.2.0 定义；v0.2.5 新增官方扩展中心与虚拟局域网房间/租约，v0.2.6 沿用）。
+ * Game Link（鸽链）v0.2.7（gamelink/2）桌面前端与桥接层之间的数据契约（v0.2.0 定义；v0.2.5 新增官方扩展中心与虚拟局域网房间/租约，v0.2.6 沿用，v0.2.7 仅客户端 UI 调整：虚拟局域网独立页面与入口按安装状态显示）。
  *
  * 所有字段使用 camelCase；Go 侧 DTO 通过 json tag 一一对应。
  * 前端只通过 `DesktopBridge`（见 api/index.ts）读写数据：
@@ -7,7 +7,7 @@
  *   - Wails 桌面外壳（真实模式）：window.go.main.App 绑定 → Go LiveBackend → client.Manager
  */
 
-export type PageKey = 'networks' | 'extensions' | 'logs' | 'settings' | 'about';
+export type PageKey = 'networks' | 'virtual-lan' | 'extensions' | 'logs' | 'settings' | 'about';
 export type Protocol = 'tcp' | 'udp';
 /** online=已连接；offline=已断开；connecting=连接中；reconnecting=重连中；error=异常 */
 export type NetworkStatus = 'online' | 'offline' | 'connecting' | 'reconnecting' | 'error';

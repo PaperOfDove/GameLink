@@ -1115,7 +1115,7 @@ export function createSeedState(nowMs: number = Date.now()): MockState {
     makeLog(now - 3 * HOUR, 'info', guestNetwork, '已加入网络「小周的星露谷牧场」，加入身份为访客'),
     makeLog(now - 4 * HOUR, 'info', adminNetwork, '已连接到中继服务器 198.51.100.24:443（演示）'),
     makeLog(now - 5 * HOUR, 'warn', playerNetwork, '玩家「小明」的邀请码将在 10 分钟后过期（演示提示）'),
-    makeLog(now - 6 * HOUR, 'info', null, 'Game Link v0.2.6 已启动（演示模式，不发起真实连接）'),
+    makeLog(now - 6 * HOUR, 'info', null, 'Game Link v0.2.7 已启动（演示模式，不发起真实连接）'),
   ];
 
   return {
